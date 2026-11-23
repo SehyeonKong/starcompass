@@ -1,8 +1,8 @@
 # 모아(moa) SRS — 소프트웨어 요구사항 명세
 
-- 문서 버전: v0.3 (2026-11-20) — 검색 속도 개선 반영
-- 상태: 초안, 사용자 검토 대기
-- 기준 문서: [PRD.md](PRD.md) v0.2 (성공 기준·위험 표 갱신)
+- 문서 버전: v0.4 (2026-11-23) — 받은 폴더·단축어·인스타, 카테고리 규칙, 연결 파일·곡 카드, 일정 추가
+- 상태: 초안, 사용자 검토 중
+- 기준 문서: [PRD.md](PRD.md) v0.3
 
 ---
 
@@ -21,6 +21,11 @@
 | 조각(Chunk) | 검색과 출처 표시를 위해 본문을 300~800자 단위로 나눈 것 |
 | 작업(Job) | 저장 뒤에 서버가 처리하는 일 하나 (추출, AI 정리, 색인 등) |
 | AI 호출기 | `claude -p`를 실행해 구독으로 Claude를 쓰는 부품 |
+| 받은 폴더 | iCloud Drive의 `모아 받은 폴더`. 여기에 들어온 파일을 모아가 저장한다 |
+| 연결 파일 | 복사하지 않고 위치와 정보만 기억하는 파일(로직 프로젝트·음원·영상) |
+| 묶음(Collection) | 여러 자료를 한 장으로 묶은 것. 첫 종류는 곡 카드(`song`) |
+| 일정(Event) | 모아에서 관리하는 일정. 연결 캘린더에 같이 저장된다 |
+| 연결 캘린더 | 일정을 같이 저장하는 바깥 캘린더(iCloud·구글). 설정에서 고르고 바꿀 수 있다 |
 
 ## 3. 시스템 구성
 
@@ -34,9 +39,14 @@
      SQLite (moa.db)   ← 자료·원문·AI 결과·찾을 말·이력·작업·색인(FTS5)
      data/archive/     ← 페이지 사본(HTML), 업로드 파일
           │
-          ├─ AI 호출기 → `claude -p` (구독) : 요약·분류·찾을 말·검색어 풀기·고르기·답변·문서
+          ├─ AI 호출기 → `claude -p` (구독) : 요약·분류·찾을 말·검색어 풀기·고르기·답변·문서·사진 읽기
           │              줄 2개: 백그라운드 줄(정리 작업) / 검색 줄(사용자가 기다리는 호출)
+          ├─ 감시기 → 받은 폴더(iCloud Drive), 음악 작업 폴더 : 새 파일을 접수로 넘김 (v0.1 / v0.2)
+          ├─ 인스타 받기 → gallery-dl + 맥 크롬 쿠키 : 설명글·사진 (v0.2)
+          ├─ 캘린더 동기화 → iCloud(EventKit 또는 CalDAV) / 구글 캘린더 API (v0.2)
           └─ (선택, 계획 없음) 임베딩기 → 로컬 모델 : 나중에 필요하면 붙이는 자리
+
+입구: 화면 입력칸·끌어다 놓기 / 받은 폴더 ← 단축어 "모아에 저장"(맥·아이폰) / 안드로이드 공유(v0.3) / 확장(v0.3)
 ```
 
 ### 3.1 설계 원칙
@@ -57,6 +67,12 @@
 | `SearchIndex` | 단어 색인과 조회 | FTS5 | 같은 SQLite 메모리 DB |
 | `Reranker` | 후보 중 질문에 맞는 것 고르기 | `ClaudeReranker` (`LLM` 사용) | 순서 그대로 반환 |
 | `Clock` | 현재 시각 | 시스템 시계 | 고정 시계 |
+| `FolderWatcher` | 폴더에 새 파일이 생기면 알림 | watchdog(FSEvents) | 손으로 이벤트 넣기 |
+| `SocialFetcher` | 인스타 게시물의 설명글·사진 받기 (v0.2) | gallery-dl + 크롬 쿠키 | 고정 결과 |
+| `MediaProbe` | 로직·음원·영상 정보 읽기 (v0.2) | plist 읽기, mutagen, ffprobe | 고정 정보 |
+| `FileLocator` | 연결 파일 위치 기억·다시 찾기 (v0.2) | macOS 북마크(pyobjc) + Spotlight(`mdfind`) | 메모리 지도 |
+| `CalendarProvider` | 일정 읽기·쓰기 (v0.2) | `ICloudCalendar`(EventKit, 안 되면 CalDAV), `GoogleCalendar`, `LocalOnly` | 메모리 캘린더 |
+| `SecretStore` | 쿠키 위치·캘린더 토큰 등 비밀 보관 | macOS 키체인(keyring) | 메모리 |
 
 ## 4. 실행 환경
 
@@ -68,19 +84,32 @@
 | DB | SQLite 3.4x, WAL 모드, FTS5 |
 | AI | Claude Code CLI 2.1.x, claude.ai 구독 로그인 상태 |
 | 데이터 위치 | `MOA_DATA_DIR` (기본 `~/MoaData`). 이 폴더 하나만 복사하면 다른 맥으로 옮겨짐 |
+| 받은 폴더 | `MOA_INBOX_DIR` (기본 `~/Library/Mobile Documents/com~apple~CloudDocs/모아 받은 폴더`) |
+| 바깥 프로그램 | gallery-dl(인스타, v0.2), ffprobe·ffmpeg(영상, v0.2~0.3). 이 인텔 맥은 brew가 소스 빌드로 빠지므로 미리 빌드된 실행 파일 우선 |
+| 맥 기능 | pyobjc(EventKit·북마크, v0.2). 처음 쓸 때 맥이 캘린더 접근 허용을 물어봄 |
 | 저장소 | GitHub 비공개 저장소. 데이터 폴더는 저장소에 넣지 않음 |
 
 ## 5. 데이터 모델 (요약)
 
 | 테이블 | 주요 칸 | 비고 |
 |---|---|---|
-| `items` | id, kind(link/note/file/document), status, source_url, canonical_url, created_at, saved_count, last_opened_at, deleted_at | 상태: received → extracted → enriched → indexed / failed |
-| `captures` | id, item_id, channel(input/drop/import/extension/share), raw_payload, captured_at, import_batch_id | 같은 자료를 여러 번 저장한 기록 |
-| `contents` | item_id, title, text, html_path, file_path, lang, content_hash, extracted_at | **불변** |
-| `enrichments` | id, item_id, version, model, title, summary_short, summary_long, item_type, category_id, entities_json, search_phrases_json, created_at | AI 결과 버전. search_phrases = 찾을 말 15개 |
+| `items` | id, kind(link/note/file/document/linked), status, source_url, canonical_url, origin(instagram/kakao/bookmark/web/file/shortcut…), created_at, saved_count, last_opened_at, deleted_at | 상태: received → extracted → enriched → indexed / failed. origin = 출처 갈래(PRD §6.8) |
+| `captures` | id, item_id, channel(input/drop/inbox/import/extension/share/finder), raw_payload, captured_at, import_batch_id | 같은 자료를 여러 번 저장한 기록 |
+| `contents` | item_id, title, text, html_path, file_path, image_paths_json, lang, content_hash, extracted_at | **불변**. 인스타 사진은 image_paths에 |
+| `enrichments` | id, item_id, version, model, title, summary_short, summary_long, item_type, category_id, category_confidence, category_alternatives_json, new_sub_suggestion, dates_json, entities_json, search_phrases_json, created_at | AI 결과 버전. search_phrases = 찾을 말 15개. dates = 뽑은 날짜 |
 | `field_overrides` | item_id, field, value, edited_at | 사용자가 직접 고친 값. 화면에는 이 값이 AI 결과보다 우선 |
 | `tags`, `item_tags` | name, source(ai/user) | 태그 이름 정규화(공백·대소문자) |
-| `categories` | id, parent_id, name, description, created_by(ai/user) | 2단계 |
+| `categories` | id, parent_id, name, description, sort, created_by(seed/ai/user), deleted_at | 2단계. 기본: 업무·개발·음악·공부·생활·기타 |
+| `category_suggestions` | id, parent_id, name, description, item_ids_json, state(pending/accepted/rejected), created_at | 새 소분류 제안 |
+| `review_queue` | item_id, reason(low_confidence), candidates_json, resolved_at | 확인 필요 |
+| `linked_files` | item_id, path, bookmark_blob, size, mtime, quick_hash, kept_copy_path, missing_since | 연결 파일 (v0.2) |
+| `media_meta` | item_id, format, duration_s, bpm, song_key, signature, track_count, sample_rate, track_names_json, audio_files_json | 로직·음원·영상 정보 (v0.2) |
+| `collections`, `collection_members` | id, type(song), title, note_md / collection_id, item_id, role(project/bounce/demo/lyrics/reference/memo), version_label, added_at | 곡 카드 (v0.2) |
+| `watched_folders` | id, path, purpose(inbox/music), enabled | 감시 폴더 |
+| `events` | id, title, start_at, end_at, all_day, tz, location, note_md, rrule, alarms_json, provider, calendar_id, external_id, etag, updated_at, deleted_at | 일정 (v0.2) |
+| `event_links` | event_id, item_id, collection_id | 일정에 묶은 자료 |
+| `calendar_settings` | provider, write_calendar_id, read_calendar_ids_json, last_sync_at, sync_token | 연결 캘린더. 비밀값은 키체인 |
+| `date_suggestions` | id, item_id, title, start_at, kind(deadline/event), state(pending/added/dismissed), event_id | 날짜 뽑기 → 일정 제안 |
 | `notes` | item_id, body_md, updated_at | 자료당 메모 |
 | `highlights` | item_id, chunk_id, start, end, text, note | v0.2 |
 | `documents`, `document_versions` | id, title / doc_id, version, body_md, author(user/ai), created_at | 문서도 `items`에 kind=document로 등록되어 검색됨 |
@@ -142,7 +171,9 @@ claude -p "<작업 지시>" \
 
 | 작업 | 기본 모델 | 출력 |
 |---|---|---|
-| `enrich` 요약·태그·카테고리·찾을 말 | haiku | title, summary_short, summary_long, tags[], category{path, is_new}, item_type, lang, entities[], search_phrases[15] |
+| `enrich` 요약·태그·카테고리·찾을 말·날짜 | haiku | title, summary_short, summary_long, tags[], category{path, confidence(0~1), alternatives[2], new_sub?{name, description}}, item_type, lang, entities[], search_phrases[15], dates[{title, start, kind}] |
+| `read_images` 사진 속 글 읽기 (v0.2) | haiku | 사진별 text, 사진 전체 한 줄 설명. 인스타 사진(최대 10장)·로직 편집 화면 사진. 결과는 `enrich` 입력 본문에 붙임. 방식은 SP-4 |
+| `group_files` 곡 카드 묶기 판단 (v0.2) | haiku | groups[{title, item_ids[], roles[]}]. 이름 규칙으로 못 정한 파일만 |
 | `parse_query` 검색어 풀기 (검색 줄) | haiku, effort low | 한 줄 JSON: keywords[8~12], date_from, date_to, kinds[], categories[], intent(find/answer) |
 | `rerank` 후보 고르기 (검색 줄) | haiku, effort low | 번호 목록 글자 (`0, 4, 8`) 또는 `없음` |
 | `scan_all` 더 찾아보기 (검색 줄) | haiku, effort low | 번호 목록 글자 (v0.2) |
@@ -150,7 +181,7 @@ claude -p "<작업 지시>" \
 | `write_doc` 문서 쓰기·다듬기 | sonnet | title, body_md, citations[] |
 | `reorganize` 정리 제안 | sonnet | merges[], renames[], duplicates[] |
 
-분류 품질을 위한 입력: 현재 카테고리 목록, 많이 쓰는 태그 상위 200개, 사용자가 최근 고친 사례 최대 20개.
+분류 품질을 위한 입력: 현재 카테고리 목록과 카테고리별 설명 한 줄, 많이 쓰는 태그 상위 200개, 사용자가 최근 고친 사례 최대 20개.
 
 ### 6.3 단어 검색과 한국어
 
@@ -226,7 +257,67 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | 카카오톡 대화 내보내기(.txt, PC·모바일) | 날짜 줄과 메시지 줄을 해석해 메시지 하나를 저장 후보 하나로 만든다. 링크가 있으면 링크 자료, 없으면 메모 자료. 날짜를 저장 시각으로 쓴다. **실제 내보내기 파일 샘플이 필요하다** |
 | 브라우저 북마크(.html, Netscape 형식) | 폴더 이름을 힌트 태그로 넣고, 추가한 날짜를 저장 시각으로 쓴다 |
 | 메모 파일(.txt, .md 여러 개) | 파일 하나를 메모 자료 하나로. 파일 수정 시각을 저장 시각으로 쓴다 |
+| 인스타 "저장됨"(내 정보 내보내기 JSON) | 저장한 게시물 링크와 저장 시각을 뽑아 인스타 링크 자료로 만든다. 컬렉션 이름은 힌트 태그. 내용 받기(§6.8)는 하루 처리 개수 제한을 둔다. **정확한 파일 이름·형식은 실제 내보내기 파일로 확인** (SP-8) |
 | 공통 | 저장 전에 미리보기(개수, 중복, 오류 줄)를 보여주고 확인을 받는다. 같은 파일을 다시 가져와도 중복이 생기지 않는다 |
+
+### 6.7 받은 폴더와 단축어 (v0.1)
+- 서버는 받은 폴더를 감시한다(`FolderWatcher`). 새 파일이 생기면 쓰기가 끝났는지(크기가 1초 동안 그대로인지) 확인한 뒤 접수한다.
+- 파일 처리:
+  - `.moa.txt`(단축어가 만든 파일): 첫 줄이 URL이면 link, 아니면 note. 둘째 줄부터는 메모로 붙인다.
+  - `.webloc`·`.url`(Finder로 끌어 놓은 링크): link.
+  - 그 외 지원 파일(txt·md·pdf, v0.2부터 이미지·docx): file. 50MB 넘는 파일은 거절하고 받은 폴더의 `실패/`로 옮겨 이유 파일을 남긴다.
+- 접수가 끝나면 원본을 `받은 폴더/.처리됨/`으로 옮기고 7일 뒤 지운다. 받은 폴더가 iCloud 용량을 계속 차지하지 않게 한다.
+- iCloud가 아직 내려받지 않은 파일(자리만 있는 파일)은 내려받기를 요청하고 기다린다(SP-11).
+- **단축어 "모아에 저장"** (사용자가 단축어 앱에서 만들고, 만드는 순서는 저장소 `docs/shortcut.md`에 둔다):
+  - 입력: 공유 시트·빠른 동작·서비스 메뉴(URL, 글, 파일). 단축키를 지정하면 클립보드 내용을 넣는다.
+  - 동작: 글·URL은 `날짜시각.moa.txt` 파일로, 파일은 그대로 받은 폴더에 저장한다.
+  - 같은 단축어가 iCloud로 아이폰에 넘어가서 아이폰 공유 시트에도 뜬다.
+- 맥에서는 받은 폴더가 내 디스크에 있어서 바로 들어온다. 아이폰에서 넣은 것은 iCloud 동기화 시간(보통 수 초~1분)만큼 늦다.
+
+### 6.8 인스타 링크 (v0.2, 링크 저장은 v0.1)
+- `instagram.com/p/…`, `/reel/…` 링크는 `SocialFetcher`로 처리한다. gallery-dl에 맥 크롬 쿠키(`--cookies-from-browser chrome`)를 줘서 설명글·작성자·올린 날짜·사진(넘기는 사진 전부, 최대 10장)을 받는다. 릴스는 설명글과 표지 사진만.
+- 사진은 `read_images`로 Claude가 읽고, 설명글 + 사진 속 글을 본문으로 `enrich`한다. `origin=instagram`, 종류는 Claude가 판단(대부분 팁).
+- 계정 보호: 인스타 요청은 한 번에 하나, 요청 사이 최소 30초, 하루 최대 100개(설정 가능). 실패가 3번 이어지면 인스타 받기를 하루 쉰다.
+- 실패하면 링크·제목만 저장하고 "내용 못 가져옴" 표시. 나중에 "다시 받기" 버튼.
+- 쿠키 값은 DB·로그·AI 입력에 절대 넣지 않는다. gallery-dl이 크롬에서 직접 읽게만 한다.
+
+### 6.9 카테고리 규칙 (결정 D5)
+- 처음 실행 때 기본 대분류 6개(업무·개발·음악·공부·생활·기타)와 설명 한 줄을 만든다. 소분류는 없다.
+- `enrich`는 기존 카테고리 중에서만 고른다. 대분류는 절대 만들지 않는다.
+- 맞는 소분류가 없으면 대분류에 바로 넣고 `new_sub` 후보를 남긴다. 같은(비슷한) 후보 이름이 3개 자료에 쌓이면 `category_suggestions`에 제안을 만들고 화면에 알린다. 승인하면 소분류를 만들고 그 3개를 옮긴다.
+- `category_confidence`가 0.6 미만이면 가장 가까운 곳에 넣고 `review_queue`에 후보 2개와 함께 넣는다. 사용자가 고르면 확정하고, 이 선택은 다음 분류의 예시가 된다(FR-P8).
+- 사용자 편집: 만들기·이름 바꾸기·옮기기·합치기·지우기·순서. 지우면 자료는 위 단계로(대분류면 "기타"로) 옮긴다. "기타"는 지울 수 없다. 모든 변경은 `history`에 남겨 되돌릴 수 있다.
+- 이름 바꾸기·합치기는 안의 자료가 자동으로 따라간다(카테고리 id 기준이라 자료를 다시 처리하지 않는다).
+
+### 6.10 연결 파일과 곡 카드 (v0.2, 잠정 결정 D8)
+- 등록 경로: Finder 빠른 동작 "모아에 연결"(단축어가 파일 경로만 API로 보냄), 설정의 음악 작업 폴더(감시), 화면에 끌어다 놓기(큰 파일은 복사하지 않고 연결).
+- 위치 기억: 경로 + macOS 북마크(파일을 옮겨도 따라감) + 크기·수정 시각·앞뒤 1MB 지문. 열 때·하루 한 번 확인해서 없으면 북마크 → Spotlight(이름·지문) 순으로 다시 찾는다. 못 찾으면 `missing_since`를 기록하고 "원본 없음" 표시.
+- 정보 읽기(`MediaProbe`):
+  - 로직(`.logicx` 패키지): `Alternatives/000/MetaData.plist`에서 템포(`BeatsPerMinute`), 키(`SongKey`, `SongGenderKey`), 박자, 트랙 수(`NumberOfTracks`), 샘플레이트. `Media/Audio Files/` 파일 이름 목록. `Alternatives/000/WindowImage.jpg`(편곡 화면 사진)는 `read_images`로 트랙 이름을 읽는다. 2026-11-23 이 맥의 프로젝트 2개에서 위 값이 읽히는 것을 확인했다.
+  - 음원·영상: mutagen(태그·길이), ffprobe(영상 길이·해상도).
+  - 개러지밴드(`.band`): 이름·날짜만(안 정보는 SP-10에서 확인).
+- 곡 카드 묶기: 파일 이름에서 날짜(`(26.11.20)`), 번호(`_first1`, `3 (1)`), 확장자를 떼고 비교해 같은 곡 후보를 찾는다. 애매하면 `group_files`. 묶기는 항상 제안 → 승인. 승인된 곡 카드에 같은 이름 규칙의 새 파일이 생기면 "붙일까?"를 묻는다.
+- 작은 음원 보관: 30MB 이하 음원(mp3·m4a)은 데이터 폴더에 복사한다(설정에서 끄기). 원본이 없어져도 들을 수 있다.
+- 재생: 음원·영상은 서버가 범위 요청(Range)을 지원하며 보내준다. "로직에서 열기"는 서버가 `open`으로 연다. 같은 맥에서 접속했을 때만 버튼을 보여준다.
+- 검색: 이름·메모·태그·템포·키·길이·날짜·트랙 이름·묶인 가사로 찾는다. 소리 자체로는 찾지 못한다.
+
+### 6.11 일정 (v0.2, 결정 D9)
+- 모아의 `events`가 화면의 기준이다. 연결 캘린더를 고르면 모아에서 만든·고친·지운 일정을 그 캘린더에 바로 반영하고, 그 캘린더에서 바뀐 것은 5분마다(그리고 일정 화면을 열 때) 가져온다.
+
+공급자(`CalendarProvider`):
+
+| 공급자 | 방식 | 비고 |
+|---|---|---|
+| iCloud(아이폰·맥 기본 캘린더) | EventKit(pyobjc). 서버 프로세스에서 권한을 못 받으면 CalDAV(앱 전용 암호) | 아이폰에 자동으로 넘어가 폰 알림이 옴. 타임트리도 이 캘린더를 보여줄 수 있음 |
+| 구글 캘린더 | Google Calendar API(OAuth, 데스크톱 앱 방식) | 처음 한 번 구글 로그인 연결 |
+| 모아만 | 연결 없음 | 알림 없음. 모아가 켜져 있을 때 맥 알림만 |
+| 타임트리 | 직접 연결 안 함(PRD D10) | iCloud 캘린더를 거쳐 타임트리에 보이게 안내 |
+
+- 설정: 저장할 캘린더 1개, 함께 보여줄 캘린더 여러 개. 공급자를 바꾸면 "기존 모아 일정을 새 캘린더로 옮길까?"를 묻고, 옮긴 결과(성공·실패 수)를 보여준다.
+- 충돌: 양쪽이 모두 바뀌었으면 나중에 고친 쪽(updated_at)을 따르고 진 값은 `history`에 남긴다.
+- 반복 일정은 RRULE로 저장한다. 반복 일정의 "이 일정만 고치기"는 v0.3.
+- 알림: 일정에 알림 시간을 넣으면 연결 캘린더의 알림으로 저장한다. 폰 알림은 그 캘린더 앱이 보낸다.
+- 날짜 뽑기: `enrich`의 `dates[]`를 `date_suggestions`로 저장하고 자료 카드에 "일정에 넣을까?"를 보여준다. 누르면 일정을 만들고 `event_links`로 자료를 묶는다. 지난 날짜는 제안하지 않는다.
 
 ## 7. 기능 요구사항
 
@@ -243,15 +334,22 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-C6 | 가져오기(§6.6): 미리보기 → 확인 → 낮은 우선순위로 처리, 진행률 표시 | 0.2 | 샘플 파일 테스트 |
 | FR-C7 | 클립보드 이미지 붙여넣기 저장 | 0.2 | 화면 확인 |
 | FR-C8 | 브라우저 확장: 현재 페이지 URL·제목·선택 글·화면 HTML 전송 | 0.3 | 수동 확인 |
-| FR-C9 | 폰 저장: PWA Web Share Target(안드로이드), iOS 단축어용 저장 API | 0.3 | 실기기 확인 |
+| FR-C9 | 안드로이드 저장: PWA Web Share Target. 맥에 닿지 않으면 폰(서비스 워커)에 쌓아 두고 다시 보냄 | 0.3 | 실기기 확인 |
 | FR-C10 | 유튜브 링크는 yt-dlp로 자막을 받아 본문으로 쓴다 | 0.3 | 통합 테스트 |
+| FR-C11 | 받은 폴더 감시: 새 파일을 접수하고 `.처리됨/`으로 옮김(§6.7). 쓰기가 끝나기 전 파일은 접수하지 않음 | 0.1 | 가짜 감시기 단위 테스트 + 실제 폴더 통합 테스트 |
+| FR-C12 | `.moa.txt`·`.webloc`·`.url` 해석 규칙 | 0.1 | 단위 테스트(샘플 파일) |
+| FR-C13 | 단축어 "모아에 저장" 만드는 순서 문서(`docs/shortcut.md`) 제공. 맥 공유·빠른 동작·서비스·단축키, 아이폰 공유에서 동작 | 0.1 | 실기기 확인(맥·아이폰) |
+| FR-C14 | 인스타 링크 내용 받기(§6.8): 설명글·사진 → `read_images` → `enrich`. 실패 시 링크만 + 상태 표시 + 다시 받기 | 0.2 | 고정 결과 단위 테스트 + SP-8 실제 링크 |
+| FR-C15 | 인스타 "저장됨" 가져오기(§6.6) | 0.2 | 샘플 파일 테스트 |
+| FR-C16 | 메뉴 막대 아이콘: 끌어 놓기 → 받은 폴더로, 대기·처리 중 개수 표시 | 0.3 | 수동 확인 |
+| FR-C17 | 자료의 출처(`origin`)를 링크 도메인·입구로 정한다(instagram.com → 인스타 등). 필터에 씀 | 0.1 | 단위 테스트 |
 
 ### 7.2 처리·AI 정리
 | ID | 요구사항 | 버전 | 확인 방법 |
 |---|---|---|---|
 | FR-P1 | 링크는 페이지를 받아 본문을 추출하고 HTML 사본을 보관한다. 실패하면 "본문을 직접 붙여넣기"를 안내 | 0.1 | 고정 HTML 테스트 |
 | FR-P2 | `enrich` 결과를 새 enrichment 버전으로 저장. 사용자가 고친 칸(field_overrides)은 덮어쓰지 않음 | 0.1 | FakeLLM 단위 테스트 |
-| FR-P3 | 카테고리는 기존 목록에서 고른다. `is_new`일 때만 새로 만들고 "AI가 만든 카테고리" 표시 | 0.1 | 단위 테스트 |
+| FR-P3 | 카테고리는 기존 목록에서만 고른다. 새 소분류는 제안만 남긴다(§6.9, FR-K4) | 0.1 | 단위 테스트 |
 | FR-P4 | 태그 정규화와 기존 태그 우선. 비슷한 태그(편집 거리·같은 어근)는 기존 태그로 합침 | 0.1 | 단위 테스트 |
 | FR-P5 | 외국어 자료도 요약은 한국어. 원문 언어는 `lang`에 기록 | 0.1 | FakeLLM 테스트 + 실제 영어 기사 수동 확인 |
 | FR-P6 | 작업 큐: 우선순위·재시도·쉬기·일시정지·재개 | 0.1 | 단위 테스트(고정 시계) |
@@ -262,6 +360,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-P11 | 다시 처리: 자료 하나 또는 조건에 맞는 자료 전체를 다시 AI 정리 | 0.1 | API 테스트 |
 | FR-P12 | `enrich`가 찾을 말 15개를 만들고 단어 색인에 넣는다. 사용자가 찾을 말을 보고 고칠 수 있다 | 0.1 | FakeLLM 테스트 |
 | FR-P13 | 찾을 말 일괄 재생성(전체 또는 조건), 낮은 우선순위 | 0.2 | API 테스트 |
+| FR-P14 | `enrich`의 `dates[]`로 날짜 제안을 만든다. 지난 날짜·중복 제안은 버림 | 0.2 | 고정 시계 + FakeLLM 테스트 |
+| FR-P15 | `read_images`: 사진 최대 10장, 결과를 본문 뒤에 "사진 속 글" 단락으로 붙임 | 0.2 | FakeLLM 테스트 + SP-4 |
 
 ### 7.3 검색
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -308,7 +408,44 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-M2 | 처리 속도 설정(시간당 최대 AI 호출 수), 일시정지·재개 | 0.1 | 단위 테스트 |
 | FR-M3 | 매일 자동 백업(SQLite 온라인 백업 + archive 폴더), 최근 14개 보관, 복원 명령 | 0.1 | 백업→복원 테스트 |
 | FR-M4 | 마크다운 폴더로 내보내기: 자료 하나 = md 파일 하나(앞부분에 태그·카테고리·원래 링크), 옵시디언에서 열림 | 0.2 | 내보내기 결과 테스트 |
-| FR-M5 | 설정: 작업별 모델, 요약 길이, 카테고리 목록 편집 | 0.1 | API 테스트 |
+| FR-M5 | 설정: 작업별 모델, 요약 길이, 카테고리 편집(0.1), 음악 작업 폴더·연결 캘린더(0.2) | 0.1/0.2 | API 테스트 |
+
+### 7.7 카테고리
+| ID | 요구사항 | 버전 | 확인 방법 |
+|---|---|---|---|
+| FR-K1 | 처음 실행 때 기본 대분류 6개와 설명을 만든다. 이미 있으면 다시 만들지 않는다 | 0.1 | 단위 테스트 |
+| FR-K2 | 카테고리 만들기·이름 바꾸기·옮기기·합치기·지우기·순서 바꾸기. "기타"는 지울 수 없음. 2단계를 넘는 옮기기는 거절 | 0.1 | API 테스트 |
+| FR-K3 | 지우기: 자료를 위 단계로(대분류면 "기타"로) 옮기고 이력 기록. 되돌리면 카테고리와 자료 위치가 함께 돌아옴 | 0.1 | 단위 테스트 |
+| FR-K4 | 새 소분류 제안: 같은 대분류 아래 비슷한 `new_sub` 이름이 3개 자료에 쌓이면 제안 생성. 승인 시 소분류를 만들고 그 자료들을 옮김, 거절 시 같은 이름은 30일간 다시 제안하지 않음 | 0.1 | 단위 테스트 |
+| FR-K5 | 확인 필요: confidence 0.6 미만이면 `review_queue`에 후보 2개와 함께 넣음. 한 번 눌러 확정 | 0.1 | FakeLLM 테스트 |
+| FR-K6 | AI는 대분류를 만들 수 없다. `enrich`가 목록에 없는 대분류를 돌려주면 "기타"로 넣고 확인 필요에 넣는다 | 0.1 | FakeLLM 테스트 |
+| FR-K7 | 카테고리 크기 안내(대분류 10·소분류 8 권장, 100개 초과·3개 미만 알림)를 정리 제안에 포함 | 0.3 | 단위 테스트 |
+
+### 7.8 연결 파일과 곡 카드
+| ID | 요구사항 | 버전 | 확인 방법 |
+|---|---|---|---|
+| FR-F1 | 파일 연결: 경로·북마크·크기·수정 시각·지문 저장. 복사하지 않음 | 0.2 | 단위 테스트(가짜 FileLocator) |
+| FR-F2 | 로직 정보 읽기: MetaData.plist(템포·키·박자·트랙 수), 녹음 파일 이름, 편곡 화면 사진 → 트랙 이름 | 0.2 | 실제 프로젝트 2개 골든 테스트 |
+| FR-F3 | 음원·영상 정보 읽기: 길이·태그·해상도 | 0.2 | 샘플 파일 테스트 |
+| FR-F4 | 위치 추적: 옮긴 파일 다시 찾기, 못 찾으면 "원본 없음" | 0.2 | 통합 테스트(임시 폴더에서 옮기기·지우기) |
+| FR-F5 | 곡 카드: 이름 규칙으로 묶기 제안 → 승인. 역할(프로젝트·내보내기·녹음·가사·참고곡·메모)과 버전 표시. 새 파일 붙이기 제안 | 0.2 | 단위 테스트(이름 규칙) |
+| FR-F6 | 음원·영상 재생(Range 지원), "로직에서 열기"(같은 맥 접속일 때만) | 0.2 | API 테스트 + 화면 확인 |
+| FR-F7 | 30MB 이하 음원 복사 보관(설정) | 0.2 | 단위 테스트 |
+| FR-F8 | 음악 작업 폴더 감시: 새 파일 연결 + 곡 카드 붙이기 제안 | 0.2 | 가짜 감시기 테스트 |
+| FR-F9 | 영상 화면 몇 장 뽑아 `read_images` | 0.3 | FakeLLM 테스트 |
+
+### 7.9 일정
+| ID | 요구사항 | 버전 | 확인 방법 |
+|---|---|---|---|
+| FR-T1 | 일정 화면: 월·주·목록, 첫 화면 오늘·이번 주 | 0.2 | 화면 확인 |
+| FR-T2 | 일정 만들기·고치기·지우기(제목·시간·종일·장소·메모·반복·알림) → 연결 캘린더에 반영 | 0.2 | 메모리 캘린더 단위 테스트 + 실제 캘린더 통합 테스트 |
+| FR-T3 | 연결 캘린더에서 바뀐 일정 가져오기(5분마다·화면 열 때). 충돌은 나중 수정 우선 + 이력 | 0.2 | 고정 시계 + 메모리 캘린더 테스트 |
+| FR-T4 | 공급자 고르기·바꾸기: iCloud / 구글 / 모아만. 바꿀 때 기존 일정 옮기기 선택 | 0.2 | API 테스트 |
+| FR-T5 | 함께 보여줄 캘린더 여러 개(읽기 전용 표시) | 0.2 | 화면 확인 |
+| FR-T6 | 일정에 자료·곡 카드 묶기, 일정 상세에서 묶인 자료 보기 | 0.2 | API 테스트 |
+| FR-T7 | 날짜 제안 → "일정에 넣기" → 일정 생성 + 자료 묶기 | 0.2 | FakeLLM + 메모리 캘린더 테스트 |
+| FR-T8 | 타임트리 안내: 설정 화면에 "타임트리에서 기기 캘린더 보기 켜기" 안내 | 0.2 | 화면 확인 |
+| FR-T9 | 말로 일정 만들기("28일 7시 합주") → 일정 후보 | 0.3 | 고정 시계 + FakeLLM 테스트 |
 
 ## 8. 외부 인터페이스 (HTTP API 초안)
 
@@ -326,7 +463,15 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | `GET /api/search?q=` | 검색(카드 목록 즉시) |
 | `POST /api/search/answer` | 출처 답변(나중에 채움) |
 | `GET/POST/PUT /api/documents...` | 문서 |
-| `GET /api/categories`, `GET /api/tags` | 분류 목록 |
+| `GET/POST/PATCH/DELETE /api/categories...`, `GET /api/tags` | 분류 목록·편집 |
+| `GET /api/category-suggestions`, `POST /api/category-suggestions/{id}/accept`, `.../reject` | 새 소분류 제안 |
+| `GET /api/review`, `POST /api/review/{item_id}` | 확인 필요 목록·확정 |
+| `POST /api/files/link` | 파일 경로로 연결 (Finder 빠른 동작, 같은 맥에서만) |
+| `GET /api/files/{item_id}/stream`, `POST /api/files/{item_id}/open` | 재생, 로직에서 열기 |
+| `GET/POST/PATCH /api/collections...` | 곡 카드 |
+| `GET/POST/PATCH/DELETE /api/events...`, `POST /api/events/{id}/links` | 일정, 자료 묶기 |
+| `GET/PUT /api/calendar/settings`, `POST /api/calendar/sync` | 연결 캘린더 설정·즉시 동기화 |
+| `POST /api/date-suggestions/{id}/add`, `.../dismiss` | 날짜 제안 처리 |
 | `GET /api/status` | 작업 큐·AI 사용량·쉬는 중 여부 |
 | `GET /archive/{item_id}` | 보관 사본 보기 (스크립트 제거, 격리 표시) |
 
@@ -347,6 +492,10 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | NFR-9 | 이식성 | 데이터 폴더 하나 복사로 다른 맥에서 실행. 경로는 모두 데이터 폴더 기준 상대 경로 |
 | NFR-10 | 유지보수 | 핵심 로직 테스트 커버리지 80% 이상. AI 호출은 어댑터 한 곳에만 |
 | NFR-11 | 관측 | 작업·AI 호출 로그를 DB와 파일에 남김. 오류 화면에서 원인 문구 확인 가능 |
+| NFR-12 | 보안 | 인스타 쿠키 값과 캘린더 토큰·암호는 DB·로그·AI 입력·백업에 넣지 않는다. 캘린더 비밀값은 macOS 키체인에만 |
+| NFR-13 | 보안 | `POST /api/files/link`, `/open`은 127.0.0.1에서 온 요청만 받는다. 연결 경로는 사용자 홈 아래만 허용 |
+| NFR-14 | 성능 | 받은 폴더에 들어온 파일은 5초 안에 카드 생성(맥에서 넣은 경우) |
+| NFR-15 | 신뢰성 | 받은 폴더 파일은 접수가 DB에 기록된 뒤에만 `.처리됨/`으로 옮긴다. 서버가 중간에 꺼져도 잃지 않는다 |
 
 ## 10. 테스트 전략
 
@@ -372,10 +521,14 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | SP-1 | 구독 한도 초과 시 `claude -p`의 출력 형태(오류 문구, 다시 쓸 수 있는 시각 포함 여부) | 오류 문구 패턴 + 고정 대기(30분) |
 | SP-2 | kiwipiepy가 Intel 맥 + Python 3.14(또는 3.12)에 설치되는지 | 한국어 bigram 색인 |
 | SP-3 | trafilatura로 한국 언론사·블로그(네이버 블로그 iframe 등) 본문 추출 품질 | 사이트별 규칙, 직접 붙여넣기 안내 |
-| SP-4 | 이미지 자료: `claude -p`에 이미지 파일 읽기만 허용(`--tools Read`, 전용 폴더)해서 글자 읽기가 되는지 | macOS 내장 글자 인식(Vision) |
+| SP-4 | 이미지 자료: `claude -p`에 이미지 파일 읽기만 허용(`--tools Read`, 전용 폴더)해서 글자 읽기가 되는지. 인스타 코드 사진 10장·로직 편집 화면 사진으로 정확도·시간·사용량 확인 | macOS 내장 글자 인식(Vision) |
 | SP-5 | (보류) 로컬 임베딩은 검색 평가가 기준 미달일 때만 확인 | — |
 | SP-7 | ~~켜 둔 Claude로 시작 시간 줄이기~~ → 2026-11-20 확인 완료(§6.4 속도 개선). 남은 확인: 미리 띄운 Claude가 몇 시간 기다려도 살아 있는지, 메모리 사용량 | 매번 새로 실행 |
 | SP-6 | 카카오톡 내보내기 txt 실제 형식 (PC/모바일) | 사용자에게 샘플 요청 |
+| SP-8 | 인스타: gallery-dl + 크롬 쿠키로 게시물(사진 여러 장)·릴스의 설명글·사진이 받아지는지, 걸리는 시간. 인스타 내 정보 내보내기에서 저장됨 파일 형식(사용자에게 내보내기 요청) | 링크만 저장(사용자 결정) |
+| SP-9 | 캘린더: 서버 프로세스에서 EventKit 권한을 받아 iCloud 일정 읽기·쓰기가 되는지, 아이폰·타임트리에 보이는지. 타임트리 직접 연결 가능 여부 최종 확인 | CalDAV(앱 전용 암호), 구글 캘린더 |
+| SP-10 | 연결 파일: macOS 북마크가 파일 이동·이름 변경을 따라가는지, 로직 프로젝트 여러 개의 MetaData.plist 키가 같은지, 개러지밴드 `.band` 안 정보 | Spotlight로 다시 찾기, 이름·날짜만 |
+| SP-11 | 받은 폴더: 아이폰 단축어 → iCloud → 맥 도착까지 시간, 아직 안 내려받은 파일 처리, 한글 파일 이름 | 맥에서는 API 직접 호출로 대체 |
 
 ## 12. 바뀐 내용
 
@@ -384,3 +537,4 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | v0.1 | 2026-11-20 | 첫 초안 |
 | v0.2 | 2026-11-20 | 뜻 검색을 Claude만 사용하도록 변경(찾을 말·검색어 풀기·고르기), 측정 결과와 단점 추가, 로컬 임베딩은 선택 자리만 남김 |
 | v0.3 | 2026-11-20 | 검색 속도 개선: 부가 통신 끄기, 검색 줄은 짧은 글자 답변 + 미리 켜 둔 Claude. 질문 검색 6~10초 → 약 2초 (AI-10, AI-12~14) |
+| v0.4 | 2026-11-23 | 받은 폴더·단축어(v0.1), 인스타 링크·저장됨 가져오기(v0.2), 메뉴 막대(v0.3) / 카테고리 규칙(기본 6개·편집·소분류 제안·확인 필요) / 연결 파일·곡 카드(v0.2) / 일정과 캘린더 연결(v0.2) / 포트·테이블·API·스파이크 SP-8~11 추가 |
