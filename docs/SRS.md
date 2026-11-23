@@ -1,8 +1,8 @@
 # 모아(moa) SRS — 소프트웨어 요구사항 명세
 
-- 문서 버전: v0.5.2 (2026-11-23) — 비서 기능(브리핑·시리·일정 준비·Claude Code 연결), 확인(승인 대기·자동 허용)·보안 요구사항 추가
+- 문서 버전: v0.6 (2026-11-23) — 쓸모 기능 8개(코드 조각·주제 노트·해볼 것·빠른 찾기·오래된 정보·스크린샷·복습 카드·보내기용 요약) 추가
 - 상태: 초안, 사용자 검토 중
-- 기준 문서: [PRD.md](PRD.md) v0.4.2
+- 기준 문서: [PRD.md](PRD.md) v0.5
 
 ---
 
@@ -129,6 +129,11 @@
 | `proposals` | id, source(ai/claude_code/siri/automation), action, target_entity, target_id, payload_json, preview_md, state(pending/approved/rejected/expired), created_at, decided_at | 승인 대기. 30일 지나면 expired |
 | `api_tokens` | id, name, scope(read/save/propose), token_hash, created_at, last_used_at, revoked_at | 단축어·시리·Claude Code용. 원래 값은 만들 때 한 번만 보여주고 해시만 저장 |
 | `briefings` | id, kind(daily/weekly), for_date, body_md, created_at | 아침 브리핑·주간 회고 (v0.2) |
+| `snippets` | id, item_id, lang, code, from_image, line_count, created_at | 코드 조각 (v0.2). FTS에 code 칸 추가(형태소 분석 없이 unicode61) |
+| `topic_notes` | id, doc_id, topic_key, item_ids_json, last_suggested_at | 주제 노트와 문서 연결 (v0.2) |
+| `todos` | id, item_id, step_no, text, state(open/done), done_note, done_at | 해볼 것 (v0.2) |
+| `recall_cards` | id, item_id, question, answer, interval_days, due_at, last_result | 복습 카드 (v0.3) |
+| `screenshot_inbox` | id, path, text_len, seen_at, state(new/saved/ignored) | 새 스크린샷 후보 (v0.2). 원본 파일은 건드리지 않음 |
 | `settings` | key, value | 모델·속도·요약 길이 등 |
 
 ## 6. 처리 방식 상세
@@ -180,12 +185,17 @@ claude -p "<작업 지시>" \
 
 | 작업 | 기본 모델 | 출력 |
 |---|---|---|
-| `enrich` 요약·태그·카테고리·찾을 말·날짜 | haiku | title, summary_short, summary_long, tags[], category{path, confidence(0~1), alternatives[2], new_sub?{name, description}}, item_type, lang, entities[], search_phrases[15], dates[{title, start, kind}] |
+| `enrich` 요약·태그·카테고리·찾을 말·날짜 | haiku | title, summary_short, summary_long, tags[], category{path, confidence(0~1), alternatives[2], new_sub?{name, description}}, item_type, lang, entities[], search_phrases[15], dates[{title, start, kind}], published_at?, stale?{reason}, has_code |
 | `read_images` 사진 속 글 읽기 (v0.2) | haiku | 사진별 text, 사진 전체 한 줄 설명. 인스타 사진(최대 10장)·로직 편집 화면 사진. 결과는 `enrich` 입력 본문에 붙임. 방식은 SP-4 |
 | `group_files` 곡 카드 묶기 판단 (v0.2) | haiku | groups[{title, item_ids[], roles[]}]. 이름 규칙으로 못 정한 파일만 |
 | `brief` 아침 브리핑·주간 회고 (v0.2) | sonnet | title, sections[{heading, lines[]}], 한 줄 요약. 입력은 제목·한 줄 요약·일정 제목만 |
 | `prep_event` 일정 전날 준비 (v0.2) | haiku | 일정 하나 + 후보 자료 최대 30개 한 줄 요약 → 번호 목록 글자(검색 줄과 같은 방식) |
 | `short_answer` 시리로 묻기 (v0.2, 검색 줄) | haiku, effort low | 2~3문장 글자. 출처 제목 1~2개를 말로 덧붙임 |
+| `extract_code` 코드 뽑기 (v0.2) | haiku | snippets[{lang, code}]. 글은 규칙으로 먼저 뽑고 애매할 때만, 사진은 `read_images`와 같은 호출에서 |
+| `topic_note` 주제 노트 쓰기·더하기 (v0.2) | sonnet | title, body_md, citations[] (`write_doc`과 같은 형식) |
+| `action_steps` 해볼 것 (v0.2) | haiku | steps[1~3] |
+| `recall_cards` 복습 카드 (v0.3) | haiku | cards[{question, answer}] 2~3장 |
+| `share_summary` 보내기용 요약 (v0.2) | haiku | text(600자 이하, 링크 포함) |
 | `parse_query` 검색어 풀기 (검색 줄) | haiku, effort low | 한 줄 JSON: keywords[8~12], date_from, date_to, kinds[], categories[], intent(find/answer) |
 | `rerank` 후보 고르기 (검색 줄) | haiku, effort low | 번호 목록 글자 (`0, 4, 8`) 또는 `없음` |
 | `scan_all` 더 찾아보기 (검색 줄) | haiku, effort low | 번호 목록 글자 (v0.2) |
@@ -377,6 +387,16 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
   - 한 규칙 또는 전체 자동 처리가 1시간에 20건(설정)을 넘으면 `paused_until`을 1시간 뒤로 하고 그동안은 다시 제안으로 돌린다. 화면과 맥 알림으로 알린다.
   - 아침 브리핑에 전날 자동 처리 건수와 "되돌리기" 바로가기를 넣는다.
 
+### 6.14 더 쓸모 있게 (결정 D14)
+- **코드 조각(v0.2)**: 글 자료는 마크다운 코드 블록, `<pre>`, 들여쓰기 덩어리를 규칙으로 먼저 뽑는다(AI 호출 없음). 사진은 `read_images` 지시에 "코드는 줄바꿈·들여쓰기 그대로 옮겨 적기"를 더해 같은 호출로 뽑는다. 언어는 규칙(첫 줄 `git`·`$`·키워드)으로 정하고 애매하면 `extract_code`. 사진에서 읽은 조각은 `from_image=1`로 표시하고 화면에서 원본 사진과 나란히 보여준다. 코드 칸은 형태소 분석을 하지 않는다.
+- **주제 노트(v0.2)**: 하루 한 번 같은 대분류 안에서 태그·찾을 말이 많이 겹치는 자료 묶음(5개 이상)을 찾아 `proposals`(action=create_topic_note)를 만든다. 승인되면 `topic_note`로 문서(kind=document)를 만들고 `topic_notes`에 연결한다. 이후 그 묶음에 맞는 새 자료가 indexed 되면 action=update_topic_note 제안(바뀌는 부분 미리보기). 문서의 문단 중 사용자가 고친 문단은 표시해 두고 AI가 바꾸지 않는다.
+- **해볼 것(v0.2)**: "해볼 것"을 누르면 `action_steps` → `todos`. 아침 브리핑의 "오늘 해볼 것"은 가장 오래된 open 할 일 1개. 완료할 때 결과 한 줄(`done_note`)을 받는다.
+- **빠른 찾기(v0.2 단축어판 / v0.3 창)**: v0.2는 macOS 단축어 "모아에서 찾기"가 입력을 받아 `GET /api/search?q=&format=list`(읽기 토큰)를 부르고, 목록에서 고르면 브라우저로 열거나 클립보드에 복사(코드 조각이면 코드)한다. v0.3은 메뉴 막대 앱의 전역 단축키 창으로, 입력할 때마다 단어 검색만(Claude 없이, 0.2초 안) 보여주고 Enter=열기, ⌘C=복사, ⌘Enter=Claude로 뜻 검색.
+- **오래된 정보(v0.1)**: `enrich`가 본문·메타에서 작성 시점(`published_at`)을 찾고, 개발·도구처럼 바뀌기 쉬운 주제이면서 2년이 넘었으면 `stale`을 준다. 카드에 작성 연도와 경고를 보여주고, 사용자가 "아직 유효"를 누르면 끈다(field_overrides).
+- **스크린샷(v0.2, 기본 꺼짐)**: 감시 폴더는 맥 스크린샷 저장 위치(`com.apple.screencapture location`, 없으면 바탕화면). 새 캡처는 `screenshot_inbox`에만 넣고 화면에 썸네일을 보여준다. 이 단계에서는 AI를 부르지 않는다. 사용자가 고른 것만 접수해 `read_images`. 선택 옵션으로 맥 내장 글자 인식(Vision, 기기 안에서 처리)으로 글자 수를 세어 거의 없는 캡처는 숨긴다. 7일이 지난 후보는 목록에서 빠진다.
+- **복습 카드(v0.3)**: "기억할 것"을 켠 자료에 `recall_cards`. 간격 1→3→7→14→30일, "맞힘"이면 다음 간격, "헷갈림"이면 1일로. 브리핑에 하루 최대 3장.
+- **보내기용 요약(v0.2)**: 고른 자료 10개 이하 → `share_summary` → 복사 버튼. 외부로 보내는 기능은 없다. 개인 메모는 기본 제외(넣기 선택 가능).
+
 ## 7. 기능 요구사항
 
 형식: ID · 내용 · 버전 · 확인 방법.
@@ -532,6 +552,19 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-G8 | 자동 허용 목록 화면: 규칙별 사용 횟수·마지막 사용·끄기. 위험한 일은 규칙 생성 거절. 브라우저에서만 | 0.1 | API 테스트(토큰 요청 403, 위험 action 거절) |
 | FR-G9 | 자동 처리 1시간 20건 초과 시 일시정지 → 제안으로 전환 + 알림 | 0.1 | 고정 시계 테스트 |
 
+### 7.12 더 쓸모 있게
+| ID | 요구사항 | 버전 | 확인 방법 |
+|---|---|---|---|
+| FR-U1 | 코드 조각: 글은 규칙으로, 사진은 `read_images`로 뽑아 저장. 언어별 찾기, 복사 버튼, 사진 출처 표시 | 0.2 | 샘플 글·사진 골든 테스트 + SP-15 |
+| FR-U2 | 주제 노트: 5개 이상 묶음 제안 → 승인 시 출처 달린 문서, 새 자료 더하기 제안, 사용자 문단 보존 | 0.2 | FakeLLM + 유스케이스 테스트 |
+| FR-U3 | 해볼 것: 단계 3개 이하 할 일, 완료와 결과 한 줄, 브리핑 1개 | 0.2 | FakeLLM 테스트 |
+| FR-U4 | 빠른 찾기: `format=list` 검색 응답(제목·종류·링크·코드 여부), 단축어 순서 문서 | 0.2 | API 테스트 + 실기기 확인 |
+| FR-U5 | 빠른 찾기 창(메뉴 막대): 전역 단축키, 0.2초 단어 검색, 열기·복사·뜻 검색 | 0.3 | 수동 확인 |
+| FR-U6 | 오래된 정보: `published_at`·`stale` 저장, 카드 표시, "아직 유효"로 끄기 | 0.1 | FakeLLM 테스트 |
+| FR-U7 | 스크린샷 후보: 감시·썸네일·고른 것만 접수, AI는 고른 뒤에만, 7일 만료 | 0.2 | 가짜 감시기 테스트(고르기 전 LLM 호출 0회 확인) |
+| FR-U8 | 복습 카드: 생성·간격·하루 3장 | 0.3 | 고정 시계 테스트 |
+| FR-U9 | 보내기용 요약: 10개 이하, 600자 이하, 개인 메모 기본 제외, 복사 | 0.2 | FakeLLM 테스트 |
+
 ## 8. 외부 인터페이스 (HTTP API 초안)
 
 | 메서드·경로 | 용도 |
@@ -563,6 +596,13 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | `GET /api/ask/short?q=` | 시리로 묻기 (읽기 토큰) |
 | `GET /api/briefings/latest` | 브리핑 |
 | `GET /api/items/lookup?url=` | 이미 저장한 페이지 (v0.3) |
+| `GET /api/search?q=&format=list` | 빠른 찾기용 짧은 목록 (읽기 토큰) |
+| `GET /api/snippets?lang=&q=` | 코드 조각 |
+| `POST /api/items/{id}/todos`, `PATCH /api/todos/{id}` | 해볼 것 |
+| `GET /api/topic-notes` | 주제 노트 목록 |
+| `GET /api/screenshots/inbox`, `POST /api/screenshots/{id}/save`, `.../ignore` | 새 스크린샷 후보 (브라우저 세션만) |
+| `GET /api/recall/today`, `POST /api/recall/{id}/answer` | 복습 카드 (v0.3) |
+| `POST /api/share-summary` | 보내기용 요약 |
 | `GET /api/status` | 작업 큐·AI 사용량·쉬는 중 여부 |
 | `GET /archive/{item_id}` | 보관 사본 보기 (스크립트 제거, 격리 표시) |
 
@@ -593,6 +633,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | NFR-19 | 개인정보 | iCloud 브리핑 파일에는 일정·자료 제목만. 본문·메모·장소는 넣지 않는다. 설정에서 끌 수 있다 |
 | NFR-20 | 보안 | 바깥 프로그램(gallery-dl, timetree-exporter, ffmpeg)과 Python 패키지는 버전 고정(잠금 파일). 올릴 때 변경 내역 확인 |
 | NFR-21 | 보안 | 백업은 데이터 폴더 안에만. 내보내기·다른 곳 복사는 암호화 선택지 제공 |
+| NFR-23 | 개인정보 | 스크린샷은 사용자가 고르기 전에는 AI로 보내지 않는다. 보내기용 요약은 개인 메모를 기본으로 넣지 않는다 |
 | NFR-22 | 화면 | 색·글꼴·간격은 CSS 변수 한 곳(디자인 토큰, PRD §7.1)에서 정의하고 화면 코드는 변수만 쓴다. 나중에 우주 지도 디자인이 정해져도 토큰만 바꾸면 전체가 따라온다. `prefers-reduced-motion`을 따른다 |
 
 ## 10. 테스트 전략
@@ -628,6 +669,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | SP-10 | 연결 파일: macOS 북마크가 파일 이동·이름 변경을 따라가는지, 로직 프로젝트 여러 개의 MetaData.plist 키가 같은지, 개러지밴드 `.band` 안 정보 | Spotlight로 다시 찾기, 이름·날짜만 |
 | SP-11 | 받은 폴더: 아이폰 단축어 → iCloud → 맥 도착까지 시간, 아직 안 내려받은 파일 처리, 한글 파일 이름 | 맥에서는 API 직접 호출로 대체 |
 | SP-12 | 시리·단축어: 한국어 받아쓰기 품질, 아이폰 "매일 08:00 바로 실행" 자동화가 iCloud 파일을 묻지 않고 읽는지, 말하기 동작 | 알림만(말하기 빼기) |
+| SP-14 | 스크린샷: 저장 위치 읽기, 새 파일 감지, 맥 내장 글자 인식(pyobjc Vision) 속도 | 글자 수 필터 빼고 썸네일만 |
+| SP-15 | 사진 속 코드 읽기: 인스타 코드 사진 10장으로 줄바꿈·들여쓰기 보존 정확도 | 낮으면 "사진에서 읽음" 경고를 강하게, 고치기 쉬운 편집기 |
 | SP-13 | `moa-mcp`를 Claude Code에 등록해 도구 목록·검색·감싸기 표시가 기대대로 보이는지, 저장 제안이 모아 승인 대기에 뜨는지 | HTTP API를 Claude Code가 직접 부르는 방식은 쓰지 않음 |
 
 ## 12. 바뀐 내용
@@ -640,5 +683,6 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | v0.4 | 2026-11-23 | 받은 폴더·단축어(v0.1), 인스타 링크·저장됨 가져오기(v0.2), 메뉴 막대(v0.3) / 카테고리 규칙(기본 6개·편집·소분류 제안·확인 필요) / 연결 파일·곡 카드(v0.2) / 일정과 캘린더 연결(v0.2) / 포트·테이블·API·스파이크 SP-8~11 추가 |
 | v0.4.1 | 2026-11-23 | 곡 카드 확정(D8), 기본 저장 캘린더 = iCloud, 타임트리 보기(읽기 전용·선택, 비공식 도구) 추가 — 공식 API 2023-12-22 종료 확인 |
 | v0.5 | 2026-11-23 | 비서 기능(§6.12, FR-B): 시리로 저장(0.1), 아침 브리핑·주간 회고·일정 전날 준비·마감 알림·비슷한 옛 자료·`moa-mcp`·시리로 묻기 맥(0.2) / 확인과 보안(§6.13, FR-G, NFR-16~21): 승인 대기(proposals), 브라우저에서만 승인, 접속 토큰 권한, MCP 읽기 기본·고치기 도구 없음 / SP-12~13 |
+| v0.6 | 2026-11-23 | 쓸모 기능 8개(§6.14, FR-U1~9): 코드 조각·주제 노트·해볼 것·빠른 찾기·오래된 정보·스크린샷(고른 것만 AI)·복습 카드·보내기용 요약 / 테이블·AI 작업·API·NFR-23·SP-14~15 |
 | v0.5.2 | 2026-11-23 | 디자인 토큰 요구사항(NFR-22), PRD §7.1 디자인 방향 반영 |
 | v0.5.1 | 2026-11-23 | 자동 허용: 승인 창 [앞으로 자동 허용], (누가×무엇을) 규칙, 끌 때까지 유지, 위험한 일 제외, 브라우저에서만 설정, 1시간 20건 초과 시 일시정지 (FR-G7~9) |
