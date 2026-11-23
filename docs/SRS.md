@@ -1,8 +1,8 @@
 # 모아(moa) SRS — 소프트웨어 요구사항 명세
 
-- 문서 버전: v0.5 (2026-11-23) — 비서 기능(브리핑·시리·일정 준비·Claude Code 연결), 확인(승인 대기)·보안 요구사항 추가
+- 문서 버전: v0.5.1 (2026-11-23) — 비서 기능(브리핑·시리·일정 준비·Claude Code 연결), 확인(승인 대기·자동 허용)·보안 요구사항 추가
 - 상태: 초안, 사용자 검토 중
-- 기준 문서: [PRD.md](PRD.md) v0.4
+- 기준 문서: [PRD.md](PRD.md) v0.4.1
 
 ---
 
@@ -56,7 +56,7 @@
 - **가벼운 헥사고날 구조**: 핵심 로직(도메인·유스케이스)은 바깥 기술을 모른다. 바깥 기술은 포트(인터페이스) 뒤의 어댑터로 붙인다. 테스트에서는 가짜 어댑터로 바꿔 끼운다.
 - **입력 검증은 입구에서**: 링크 형식, 파일 크기·종류, 가져오기 파일 형식은 저장 API에서 검사하고 거절 이유를 돌려준다.
 - **원문 불변, 결과는 버전으로**: 원문은 한 번 쓰면 끝. AI 결과와 사용자 수정은 새 버전으로 쌓는다.
-- **바꾸는 일은 제안 → 승인**: AI·Claude Code·시리·자동 기능이 시작한 변경은 `proposals`에 제안으로만 남고, 사용자가 미리보기를 보고 승인해야 반영된다(§6.13). 이 규칙은 유스케이스 층에서 지킨다(입구마다 따로 구현하지 않음).
+- **바꾸는 일은 제안 → 승인**: AI·Claude Code·시리·자동 기능이 시작한 변경은 `proposals`에 제안으로만 남고, 사용자가 미리보기를 보고 승인해야 반영된다(§6.13). 사용자가 자동 허용한 종류는 바로 반영한다. 이 규칙은 유스케이스 층에서 지킨다(입구마다 따로 구현하지 않음).
 
 ### 3.2 포트(인터페이스) 목록
 | 포트 | 하는 일 | v0.1 어댑터 | 테스트용 |
@@ -124,7 +124,8 @@
 | `search_log` | id, query, keywords_json, candidate_ids, picked_ids, opened_item_id, mode(full/keyword_only), at | 검색 품질 개선·시험 문제 만들기용 |
 | `jobs` | id, item_id, type, priority, state, attempts, run_after, last_error | 작업 큐 |
 | `ai_calls` | id, task, model, duration_ms, input_tokens, output_tokens, est_cost_usd, ok, error_kind, created_at | 사용량 보기 |
-| `history` | id, entity, entity_id, field, before, after, actor(user/ai/claude_code/siri/automation), proposal_id, at | 되돌리기용. 누가 바꿨는지 |
+| `history` | id, entity, entity_id, field, before, after, actor(user/ai/claude_code/siri/automation), proposal_id, auto_rule_id, at | 되돌리기용. 누가 바꿨는지, 자동 허용으로 처리됐는지 |
+| `auto_allow_rules` | id, source, action, created_at, revoked_at, use_count, last_used_at, paused_until | 자동 허용 목록. source × action 하나당 한 줄 |
 | `proposals` | id, source(ai/claude_code/siri/automation), action, target_entity, target_id, payload_json, preview_md, state(pending/approved/rejected/expired), created_at, decided_at | 승인 대기. 30일 지나면 expired |
 | `api_tokens` | id, name, scope(read/save/propose), token_hash, created_at, last_used_at, revoked_at | 단축어·시리·Claude Code용. 원래 값은 만들 때 한 번만 보여주고 해시만 저장 |
 | `briefings` | id, kind(daily/weekly), for_date, body_md, created_at | 아침 브리핑·주간 회고 (v0.2) |
@@ -368,6 +369,13 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - 승인하면 그때 유스케이스를 actor=원래 주체, proposal_id와 함께 실행하고 `history`에 남긴다. 거절·만료는 아무것도 바꾸지 않는다.
 - 위험한 일(영구 삭제, 백업 복원, 캘린더 옮기기, 토큰 만들기)은 화면에서 한 번 더 확인 창을 띄운다.
 - 연결 원본 파일에 쓰는 코드 경로를 두지 않는다. `FileLocator`·`MediaProbe` 포트에는 읽기 메서드만 있다.
+- **자동 허용**:
+  - 승인 요청에 `remember=true`를 주면(화면의 [앞으로 자동 허용]) 그 제안을 반영하고 `auto_allow_rules`에 (source, action)을 만든다.
+  - 유스케이스는 제안을 만들기 전에 규칙을 찾는다. 켜진 규칙이 있고 위험한 일이 아니면 제안을 만들지 않고 바로 실행하고, `history.auto_rule_id`를 남기고 `use_count`를 올린다.
+  - 위험한 일의 action(영구 삭제, 복원, 캘린더 옮기기, 토큰 만들기)은 규칙을 만들 수 없게 목록으로 막는다(서버에서 거절).
+  - 규칙 만들기·끄기는 브라우저 세션 + CSRF로만 받는다. API 토큰으로는 할 수 없다.
+  - 한 규칙 또는 전체 자동 처리가 1시간에 20건(설정)을 넘으면 `paused_until`을 1시간 뒤로 하고 그동안은 다시 제안으로 돌린다. 화면과 맥 알림으로 알린다.
+  - 아침 브리핑에 전날 자동 처리 건수와 "되돌리기" 바로가기를 넣는다.
 
 ## 7. 기능 요구사항
 
@@ -519,7 +527,10 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-G3 | 승인은 브라우저 세션 + CSRF 토큰으로만. API 토큰으로 승인 요청하면 403 | 0.1 | API 테스트 |
 | FR-G4 | 접속 토큰 만들기·이름·권한(read/save/propose)·끊기·마지막 사용 시각. 원래 값은 한 번만 표시, 해시만 저장 | 0.1 | API 테스트 |
 | FR-G5 | 위험한 일은 화면에서 한 번 더 확인 | 0.1 | 화면 확인 |
-| FR-G6 | 이력에 actor·proposal_id 기록, 되돌리기 | 0.1 | 단위 테스트 |
+| FR-G6 | 이력에 actor·proposal_id·auto_rule_id 기록, 되돌리기 | 0.1 | 단위 테스트 |
+| FR-G7 | 승인 창 [이번만 승인]·[앞으로 자동 허용]·[거절]. 자동 허용은 (source, action) 규칙으로 저장하고 이후 같은 종류는 바로 실행 | 0.1 | 유스케이스 단위 테스트(규칙 있음/없음) |
+| FR-G8 | 자동 허용 목록 화면: 규칙별 사용 횟수·마지막 사용·끄기. 위험한 일은 규칙 생성 거절. 브라우저에서만 | 0.1 | API 테스트(토큰 요청 403, 위험 action 거절) |
+| FR-G9 | 자동 처리 1시간 20건 초과 시 일시정지 → 제안으로 전환 + 알림 | 0.1 | 고정 시계 테스트 |
 
 ## 8. 외부 인터페이스 (HTTP API 초안)
 
@@ -546,7 +557,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | `GET/POST/PATCH/DELETE /api/events...`, `POST /api/events/{id}/links` | 일정, 자료 묶기 |
 | `GET/PUT /api/calendar/settings`, `POST /api/calendar/sync` | 연결 캘린더 설정·즉시 동기화 |
 | `POST /api/date-suggestions/{id}/add`, `.../dismiss` | 날짜 제안 처리 |
-| `GET /api/proposals`, `POST /api/proposals/{id}/approve`, `.../reject` | 승인 대기 (승인은 브라우저 세션만) |
+| `GET /api/proposals`, `POST /api/proposals/{id}/approve?remember=`, `.../reject` | 승인 대기 (승인은 브라우저 세션만, remember=true면 자동 허용 규칙 생성) |
+| `GET /api/auto-allow`, `DELETE /api/auto-allow/{id}` | 자동 허용 목록·끄기 (브라우저 세션만) |
 | `GET/POST/DELETE /api/tokens...` | 접속 토큰 (화면에서만) |
 | `GET /api/ask/short?q=` | 시리로 묻기 (읽기 토큰) |
 | `GET /api/briefings/latest` | 브리핑 |
@@ -627,3 +639,4 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | v0.4 | 2026-11-23 | 받은 폴더·단축어(v0.1), 인스타 링크·저장됨 가져오기(v0.2), 메뉴 막대(v0.3) / 카테고리 규칙(기본 6개·편집·소분류 제안·확인 필요) / 연결 파일·곡 카드(v0.2) / 일정과 캘린더 연결(v0.2) / 포트·테이블·API·스파이크 SP-8~11 추가 |
 | v0.4.1 | 2026-11-23 | 곡 카드 확정(D8), 기본 저장 캘린더 = iCloud, 타임트리 보기(읽기 전용·선택, 비공식 도구) 추가 — 공식 API 2023-12-22 종료 확인 |
 | v0.5 | 2026-11-23 | 비서 기능(§6.12, FR-B): 시리로 저장(0.1), 아침 브리핑·주간 회고·일정 전날 준비·마감 알림·비슷한 옛 자료·`moa-mcp`·시리로 묻기 맥(0.2) / 확인과 보안(§6.13, FR-G, NFR-16~21): 승인 대기(proposals), 브라우저에서만 승인, 접속 토큰 권한, MCP 읽기 기본·고치기 도구 없음 / SP-12~13 |
+| v0.5.1 | 2026-11-23 | 자동 허용: 승인 창 [앞으로 자동 허용], (누가×무엇을) 규칙, 끌 때까지 유지, 위험한 일 제외, 브라우저에서만 설정, 1시간 20건 초과 시 일시정지 (FR-G7~9) |
