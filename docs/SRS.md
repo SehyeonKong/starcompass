@@ -1,8 +1,8 @@
 # 모아(moa) SRS — 소프트웨어 요구사항 명세
 
-- 문서 버전: v0.4 (2026-11-23) — 받은 폴더·단축어·인스타, 카테고리 규칙, 연결 파일·곡 카드, 일정 추가
+- 문서 버전: v0.4.1 (2026-11-23) — 받은 폴더·단축어·인스타, 카테고리 규칙, 연결 파일·곡 카드, 일정·타임트리 보기 추가
 - 상태: 초안, 사용자 검토 중
-- 기준 문서: [PRD.md](PRD.md) v0.3
+- 기준 문서: [PRD.md](PRD.md) v0.3.1
 
 ---
 
@@ -71,7 +71,7 @@
 | `SocialFetcher` | 인스타 게시물의 설명글·사진 받기 (v0.2) | gallery-dl + 크롬 쿠키 | 고정 결과 |
 | `MediaProbe` | 로직·음원·영상 정보 읽기 (v0.2) | plist 읽기, mutagen, ffprobe | 고정 정보 |
 | `FileLocator` | 연결 파일 위치 기억·다시 찾기 (v0.2) | macOS 북마크(pyobjc) + Spotlight(`mdfind`) | 메모리 지도 |
-| `CalendarProvider` | 일정 읽기·쓰기 (v0.2) | `ICloudCalendar`(EventKit, 안 되면 CalDAV), `GoogleCalendar`, `LocalOnly` | 메모리 캘린더 |
+| `CalendarProvider` | 일정 읽기·쓰기 (v0.2) | `ICloudCalendar`(EventKit, 안 되면 CalDAV), `GoogleCalendar`, `LocalOnly`, `TimeTreeReader`(읽기 전용) | 메모리 캘린더 |
 | `SecretStore` | 쿠키 위치·캘린더 토큰 등 비밀 보관 | macOS 키체인(keyring) | 메모리 |
 
 ## 4. 실행 환경
@@ -85,7 +85,7 @@
 | AI | Claude Code CLI 2.1.x, claude.ai 구독 로그인 상태 |
 | 데이터 위치 | `MOA_DATA_DIR` (기본 `~/MoaData`). 이 폴더 하나만 복사하면 다른 맥으로 옮겨짐 |
 | 받은 폴더 | `MOA_INBOX_DIR` (기본 `~/Library/Mobile Documents/com~apple~CloudDocs/모아 받은 폴더`) |
-| 바깥 프로그램 | gallery-dl(인스타, v0.2), ffprobe·ffmpeg(영상, v0.2~0.3). 이 인텔 맥은 brew가 소스 빌드로 빠지므로 미리 빌드된 실행 파일 우선 |
+| 바깥 프로그램 | gallery-dl(인스타, v0.2), ffprobe·ffmpeg(영상, v0.2~0.3), timetree-exporter(타임트리 보기, v0.2, 비공식). 이 인텔 맥은 brew가 소스 빌드로 빠지므로 미리 빌드된 실행 파일 우선 |
 | 맥 기능 | pyobjc(EventKit·북마크, v0.2). 처음 쓸 때 맥이 캘린더 접근 허용을 물어봄 |
 | 저장소 | GitHub 비공개 저장소. 데이터 폴더는 저장소에 넣지 않음 |
 
@@ -106,7 +106,7 @@
 | `media_meta` | item_id, format, duration_s, bpm, song_key, signature, track_count, sample_rate, track_names_json, audio_files_json | 로직·음원·영상 정보 (v0.2) |
 | `collections`, `collection_members` | id, type(song), title, note_md / collection_id, item_id, role(project/bounce/demo/lyrics/reference/memo), version_label, added_at | 곡 카드 (v0.2) |
 | `watched_folders` | id, path, purpose(inbox/music), enabled | 감시 폴더 |
-| `events` | id, title, start_at, end_at, all_day, tz, location, note_md, rrule, alarms_json, provider, calendar_id, external_id, etag, updated_at, deleted_at | 일정 (v0.2) |
+| `events` | id, title, start_at, end_at, all_day, tz, location, note_md, rrule, alarms_json, provider, calendar_id, external_id, etag, read_only, updated_at, deleted_at | 일정 (v0.2). 타임트리에서 가져온 일정은 read_only |
 | `event_links` | event_id, item_id, collection_id | 일정에 묶은 자료 |
 | `calendar_settings` | provider, write_calendar_id, read_calendar_ids_json, last_sync_at, sync_token | 연결 캘린더. 비밀값은 키체인 |
 | `date_suggestions` | id, item_id, title, start_at, kind(deadline/event), state(pending/added/dismissed), event_id | 날짜 뽑기 → 일정 제안 |
@@ -289,7 +289,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - 사용자 편집: 만들기·이름 바꾸기·옮기기·합치기·지우기·순서. 지우면 자료는 위 단계로(대분류면 "기타"로) 옮긴다. "기타"는 지울 수 없다. 모든 변경은 `history`에 남겨 되돌릴 수 있다.
 - 이름 바꾸기·합치기는 안의 자료가 자동으로 따라간다(카테고리 id 기준이라 자료를 다시 처리하지 않는다).
 
-### 6.10 연결 파일과 곡 카드 (v0.2, 잠정 결정 D8)
+### 6.10 연결 파일과 곡 카드 (v0.2, 결정 D8)
 - 등록 경로: Finder 빠른 동작 "모아에 연결"(단축어가 파일 경로만 API로 보냄), 설정의 음악 작업 폴더(감시), 화면에 끌어다 놓기(큰 파일은 복사하지 않고 연결).
 - 위치 기억: 경로 + macOS 북마크(파일을 옮겨도 따라감) + 크기·수정 시각·앞뒤 1MB 지문. 열 때·하루 한 번 확인해서 없으면 북마크 → Spotlight(이름·지문) 순으로 다시 찾는다. 못 찾으면 `missing_since`를 기록하고 "원본 없음" 표시.
 - 정보 읽기(`MediaProbe`):
@@ -311,8 +311,14 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | iCloud(아이폰·맥 기본 캘린더) | EventKit(pyobjc). 서버 프로세스에서 권한을 못 받으면 CalDAV(앱 전용 암호) | 아이폰에 자동으로 넘어가 폰 알림이 옴. 타임트리도 이 캘린더를 보여줄 수 있음 |
 | 구글 캘린더 | Google Calendar API(OAuth, 데스크톱 앱 방식) | 처음 한 번 구글 로그인 연결 |
 | 모아만 | 연결 없음 | 알림 없음. 모아가 켜져 있을 때 맥 알림만 |
-| 타임트리 | 직접 연결 안 함(PRD D10) | iCloud 캘린더를 거쳐 타임트리에 보이게 안내 |
+| 타임트리(보기만, 선택) | 비공식 timetree-exporter로 30분마다 `.ics`를 받아 읽기 전용 일정으로 넣음. 공식 API는 2023-12-22 종료 | 고치기·만들기 불가. 모아 일정은 iCloud를 거쳐 타임트리에 보이게 안내 |
 
+- **기본 저장 캘린더는 iCloud(아이폰·맥 기본 캘린더)**다.
+- 타임트리 보기(`TimeTreeReader`):
+  - 이메일·비밀번호는 키체인에만 두고 도구에 환경변수로 넘긴다. 받을 캘린더(공유 캘린더 포함)를 설정에서 고른다.
+  - 30분마다 + "지금 가져오기" 버튼. 가져온 일정은 `read_only=1`로 바꿔 넣는다(같은 외부 id는 덮어쓰기, 사라진 일정은 지움).
+  - 모아 화면에서 고치기·지우기 버튼을 숨기고 "타임트리 앱에서 고치기" 안내를 보여준다. 자료·곡 카드 묶기(`event_links`)는 모아 안에서만 허용한다.
+  - 실패가 3번 이어지면 자동으로 끄고 "타임트리 읽기 멈춤(마지막 성공 시각)"을 표시한다. 이미 가져온 일정은 남긴다.
 - 설정: 저장할 캘린더 1개, 함께 보여줄 캘린더 여러 개. 공급자를 바꾸면 "기존 모아 일정을 새 캘린더로 옮길까?"를 묻고, 옮긴 결과(성공·실패 수)를 보여준다.
 - 충돌: 양쪽이 모두 바뀌었으면 나중에 고친 쪽(updated_at)을 따르고 진 값은 `history`에 남긴다.
 - 반복 일정은 RRULE로 저장한다. 반복 일정의 "이 일정만 고치기"는 v0.3.
@@ -444,7 +450,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-T5 | 함께 보여줄 캘린더 여러 개(읽기 전용 표시) | 0.2 | 화면 확인 |
 | FR-T6 | 일정에 자료·곡 카드 묶기, 일정 상세에서 묶인 자료 보기 | 0.2 | API 테스트 |
 | FR-T7 | 날짜 제안 → "일정에 넣기" → 일정 생성 + 자료 묶기 | 0.2 | FakeLLM + 메모리 캘린더 테스트 |
-| FR-T8 | 타임트리 안내: 설정 화면에 "타임트리에서 기기 캘린더 보기 켜기" 안내 | 0.2 | 화면 확인 |
+| FR-T8 | 타임트리 보기(선택): 30분마다 가져와 읽기 전용으로 표시, 고치기 버튼 숨김, 3번 실패 시 자동 끄기·표시. 설정에 "타임트리에서 기기 캘린더 보기 켜기" 안내 | 0.2 | 고정 `.ics` 단위 테스트 + SP-9 실제 계정 |
 | FR-T9 | 말로 일정 만들기("28일 7시 합주") → 일정 후보 | 0.3 | 고정 시계 + FakeLLM 테스트 |
 
 ## 8. 외부 인터페이스 (HTTP API 초안)
@@ -492,7 +498,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | NFR-9 | 이식성 | 데이터 폴더 하나 복사로 다른 맥에서 실행. 경로는 모두 데이터 폴더 기준 상대 경로 |
 | NFR-10 | 유지보수 | 핵심 로직 테스트 커버리지 80% 이상. AI 호출은 어댑터 한 곳에만 |
 | NFR-11 | 관측 | 작업·AI 호출 로그를 DB와 파일에 남김. 오류 화면에서 원인 문구 확인 가능 |
-| NFR-12 | 보안 | 인스타 쿠키 값과 캘린더 토큰·암호는 DB·로그·AI 입력·백업에 넣지 않는다. 캘린더 비밀값은 macOS 키체인에만 |
+| NFR-12 | 보안 | 인스타 쿠키 값, 캘린더 토큰·암호, 타임트리 이메일·비밀번호는 DB·로그·AI 입력·백업에 넣지 않는다. 비밀값은 macOS 키체인에만 |
 | NFR-13 | 보안 | `POST /api/files/link`, `/open`은 127.0.0.1에서 온 요청만 받는다. 연결 경로는 사용자 홈 아래만 허용 |
 | NFR-14 | 성능 | 받은 폴더에 들어온 파일은 5초 안에 카드 생성(맥에서 넣은 경우) |
 | NFR-15 | 신뢰성 | 받은 폴더 파일은 접수가 DB에 기록된 뒤에만 `.처리됨/`으로 옮긴다. 서버가 중간에 꺼져도 잃지 않는다 |
@@ -526,7 +532,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | SP-7 | ~~켜 둔 Claude로 시작 시간 줄이기~~ → 2026-11-20 확인 완료(§6.4 속도 개선). 남은 확인: 미리 띄운 Claude가 몇 시간 기다려도 살아 있는지, 메모리 사용량 | 매번 새로 실행 |
 | SP-6 | 카카오톡 내보내기 txt 실제 형식 (PC/모바일) | 사용자에게 샘플 요청 |
 | SP-8 | 인스타: gallery-dl + 크롬 쿠키로 게시물(사진 여러 장)·릴스의 설명글·사진이 받아지는지, 걸리는 시간. 인스타 내 정보 내보내기에서 저장됨 파일 형식(사용자에게 내보내기 요청) | 링크만 저장(사용자 결정) |
-| SP-9 | 캘린더: 서버 프로세스에서 EventKit 권한을 받아 iCloud 일정 읽기·쓰기가 되는지, 아이폰·타임트리에 보이는지. 타임트리 직접 연결 가능 여부 최종 확인 | CalDAV(앱 전용 암호), 구글 캘린더 |
+| SP-9 | 캘린더: 서버 프로세스에서 EventKit 권한을 받아 iCloud 일정 읽기·쓰기가 되는지, 아이폰·타임트리에 보이는지. 타임트리 보기: 사용자 계정으로 timetree-exporter가 공유 캘린더·반복 일정을 받아오는지, 소셜 로그인 계정이면 이메일 로그인 추가가 필요한지 | iCloud: CalDAV(앱 전용 암호)·구글 캘린더. 타임트리: 보기 기능 빼고 안내만 |
 | SP-10 | 연결 파일: macOS 북마크가 파일 이동·이름 변경을 따라가는지, 로직 프로젝트 여러 개의 MetaData.plist 키가 같은지, 개러지밴드 `.band` 안 정보 | Spotlight로 다시 찾기, 이름·날짜만 |
 | SP-11 | 받은 폴더: 아이폰 단축어 → iCloud → 맥 도착까지 시간, 아직 안 내려받은 파일 처리, 한글 파일 이름 | 맥에서는 API 직접 호출로 대체 |
 
@@ -538,3 +544,4 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | v0.2 | 2026-11-20 | 뜻 검색을 Claude만 사용하도록 변경(찾을 말·검색어 풀기·고르기), 측정 결과와 단점 추가, 로컬 임베딩은 선택 자리만 남김 |
 | v0.3 | 2026-11-20 | 검색 속도 개선: 부가 통신 끄기, 검색 줄은 짧은 글자 답변 + 미리 켜 둔 Claude. 질문 검색 6~10초 → 약 2초 (AI-10, AI-12~14) |
 | v0.4 | 2026-11-23 | 받은 폴더·단축어(v0.1), 인스타 링크·저장됨 가져오기(v0.2), 메뉴 막대(v0.3) / 카테고리 규칙(기본 6개·편집·소분류 제안·확인 필요) / 연결 파일·곡 카드(v0.2) / 일정과 캘린더 연결(v0.2) / 포트·테이블·API·스파이크 SP-8~11 추가 |
+| v0.4.1 | 2026-11-23 | 곡 카드 확정(D8), 기본 저장 캘린더 = iCloud, 타임트리 보기(읽기 전용·선택, 비공식 도구) 추가 — 공식 API 2023-12-22 종료 확인 |
