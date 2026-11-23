@@ -1,7 +1,7 @@
 """Claude만으로 뜻 검색 측정 (SRS §6.4). 실행하면 구독 사용량을 조금 씀.
 사용: python3 tools/search_probe.py"""
 import json, subprocess, time, os, sys, tempfile
-EMPTY = tempfile.mkdtemp(prefix="moa-ai-")  # 빈 폴더에서 실행해 개인 설정이 섞이지 않게
+EMPTY = tempfile.mkdtemp(prefix="starcompass-ai-")  # 빈 폴더에서 실행해 개인 설정이 섞이지 않게
 def call(prompt, stdin, schema, model="haiku"):
     cmd = ["claude","-p",prompt,"--model",model,"--tools","","--setting-sources","","--strict-mcp-config",
            "--disable-slash-commands","--no-session-persistence",
