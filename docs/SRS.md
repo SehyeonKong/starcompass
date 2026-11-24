@@ -1,8 +1,8 @@
 # Starcompass(스타컴퍼스) SRS — 소프트웨어 요구사항 명세
 
-- 문서 버전: v0.6.2 (2026-11-24) — 전체 검토 반영(바뀐 내용은 §12)
+- 문서 버전: v0.7 (2026-11-24) — 문서 파일 받기(§6.16): 어떤 파일이든 받기, 형식별 글 꺼내기, 맥 글자 인식, 원본 돌려주기, 이 자료에 묻기, 비공개 자료 (바뀐 내용은 §12)
 - 상태: 초안, 사용자 검토 중
-- 기준 문서: [PRD.md](PRD.md) v0.5.2
+- 기준 문서: [PRD.md](PRD.md) v0.6
 
 ---
 
@@ -30,6 +30,8 @@
 | 제안(Proposal) | AI·바깥 연결이 시작한 변경. 승인 전에는 아무것도 바뀌지 않는다. 승인 창구는 `proposals` 하나다 |
 | 작업 묶음(op) | 한 번의 동작으로 같이 바뀐 변경들. 이력과 되돌리기의 단위 |
 | 동기화 / 정해진 청소 | 제안을 만들지 않는 두 변경 등급(§6.13). 동기화 = 내 캘린더·감시 폴더에서 들어온 변경, 정해진 청소 = 보관 기간에 따른 삭제 |
+| 비공개 자료 | 사용자가 비공개로 넣은 자료(`items.private=1`). 맥 안에서만 글을 꺼내고 단어 검색만 된다. Claude·Claude Code·iCloud로 내용·제목·파일 이름 어느 것도 나가지 않는다(§6.16) |
+| 맥 글자 인식 | macOS 내장 Vision 글자 인식(`VNRecognizeTextRequest`, 한국어·영어). 맥 안에서 처리하고 구독 사용량을 쓰지 않는다 |
 
 ## 3. 시스템 구성
 
@@ -72,7 +74,9 @@
 | 포트 | 하는 일 | v0.1 어댑터 | 테스트용 |
 |---|---|---|---|
 | `PageFetcher` | URL에서 HTML 받기 | httpx | 고정 HTML 반환 |
-| `ContentExtractor` | HTML·PDF·txt에서 제목·본문 추출 | trafilatura, pypdf | 고정 결과 |
+| `ContentExtractor` | 웹페이지·문서 파일에서 제목·본문·위치(쪽·슬라이드·시트) 추출. 형식별 어댑터(§6.16) | trafilatura, pypdf, textutil(맥 내장), python-pptx, openpyxl, hwpx(XML), hwp(pyhwp·olefile) | 형식별 샘플 파일 골든 |
+| `TextRecognizer` | 사진·스캔 쪽의 글자 인식 | `VisionOCR`(맥 내장 Vision, pyobjc) | 고정 결과 |
+| `PageRenderer` | PDF 쪽을 사진으로 그리기(스캔본 글자 인식용) | PDFKit(맥 내장, pyobjc) | 고정 이미지 |
 | `Archiver` | 페이지 사본 저장 | 파일 저장 | 메모리 |
 | `LLM` | 구조화된 AI 작업 실행. 사진은 stream-json 입력에 직접 넣음(SP-4) | `ClaudeCodeLLM` (`claude -p`) | `FakeLLM` (정해진 JSON) |
 | `Embedder` | 글을 벡터로 (선택) | `NullEmbedder` (기본, 아무것도 안 함). 로컬 임베딩은 필요해질 때만 | 고정 벡터 |
@@ -107,21 +111,22 @@
 | 바깥 백업 | `STARCOMPASS_OFFSITE_DIR` (기본 `~/Library/Mobile Documents/com~apple~CloudDocs/스타컴퍼스 백업`). 암호화한 디스크 이미지 파일만 둔다 |
 | 바깥 프로그램 | gallery-dl(인스타, v0.2), ffprobe·ffmpeg(영상, v0.2~0.3), timetree-exporter(타임트리 보기, v0.2, 비공식), hdiutil(맥 내장, 백업), Tailscale(폰 접속, v0.3). 이 인텔 맥은 brew가 소스 빌드로 빠지므로 미리 빌드된 실행 파일 우선 |
 | 폰 접속 (v0.3) | `tailscale serve`로 사설망 전용 HTTPS 주소(`*.ts.net`)를 만들어 폰용 포트로 연결. 안드로이드 PWA 공유(FR-C9)와 서비스 워커는 HTTPS가 필수라 `http://100.x…`로는 안 됨 |
-| 맥 기능 | pyobjc(EventKit·북마크, v0.2). 처음 쓸 때 맥이 캘린더 접근 허용을 물어봄 |
+| 맥 기능 | pyobjc: Vision·PDFKit(문서 읽기, v0.1), EventKit·북마크(v0.2). 처음 쓸 때 맥이 캘린더 접근 허용을 물어봄 |
+| 문서 읽기 | 맥 내장: `textutil`(Word·rtf·odt·html), Vision(글자 인식), PDFKit(PDF 쪽 그리기). 파이썬 패키지: pypdf, python-pptx, openpyxl, olefile, defusedxml, pyhwp(SP-18 결과에 따라). 2026-11-24 이 맥에서 `textutil`로 docx 글 꺼내기 확인 |
 | 저장소 | GitHub 비공개 저장소. 데이터 폴더는 저장소에 넣지 않음 |
 
 ## 5. 데이터 모델 (요약)
 
 | 테이블 | 주요 칸 | 비고 |
 |---|---|---|
-| `items` | id, kind(link/note/file/document/linked), extract_state, ai_state, index_state, source_url, canonical_url, origin(instagram/kakao/bookmark/web/file/shortcut…), ai_opt_out, has_secret, created_at, saved_count, last_opened_at, deleted_at | 단계 상태 3칸(각각 pending/running/done/failed/skipped, §6.1). ai_opt_out = 이 자료는 AI로 보내지 않음(NFR-7). has_secret = 비밀값 같은 부분을 찾아 가렸음. origin = 출처 갈래(PRD §6.8) |
+| `items` | id, kind(link/note/file/document/linked), extract_state, ai_state, index_state, source_url, canonical_url, origin(instagram/kakao/bookmark/web/file/shortcut…), ai_opt_out, private, has_secret, file_format, created_at, saved_count, last_opened_at, deleted_at | 단계 상태 3칸(각각 pending/running/done/failed/skipped, §6.1). ai_opt_out = 이 자료는 AI로 보내지 않음(NFR-7). private = 비공개 자료(§6.16, ai_opt_out보다 강함: Claude Code·브리핑·요약에도 안 나감). file_format = 내용으로 판별한 형식(pdf/hwp/hwpx/docx/doc/pptx/xlsx/csv/image/txt/md/html/zip/eml/unknown…). has_secret = 비밀값 같은 부분을 찾아 가렸음. origin = 출처 갈래(PRD §6.8) |
 | `captures` | id, item_id, channel(input/drop/inbox/import/extension/share/finder), raw_payload, captured_at, import_batch_id | 같은 자료를 여러 번 저장한 기록 |
-| `contents` | item_id, title, text, html_path, file_path, image_paths_json, lang, content_hash, extracted_at | **불변**. 인스타 사진은 image_paths에 |
+| `contents` | item_id, title, text, html_path, file_path, file_name, mime, size, image_paths_json, lang, content_hash, extract_method, page_count, extract_note, extracted_at | **불변**. file_path = 데이터 폴더 `files/`에 보관한 원본 파일. extract_method = text/textutil/pptx/xlsx/csv/hwpx/hwp/hwp_preview/ocr_vision/ocr_claude/none. extract_note = "배포용 문서라 못 읽음" 같은 이유. 인스타 사진은 image_paths에 |
 | `enrichments` | id, item_id, version, model, title, summary_short, summary_long, item_type, category_id, category_confidence, category_alternatives_json, new_sub_suggestion, dates_json, entities_json, search_phrases_json, created_at | AI 결과 버전. search_phrases = 찾을 말 15개. dates = 뽑은 날짜 |
 | `field_overrides` | item_id, field, value, edited_at | 사용자가 직접 고친 값. 화면에는 이 값이 AI 결과보다 우선 |
 | `tags`, `item_tags` | name, source(ai/user) | 태그 이름 정규화(공백·대소문자) |
 | `categories` | id, parent_id, name, description, sort, created_by(seed/ai/user), deleted_at | 2단계. 기본: 업무·개발·음악·공부·생활·기타 |
-| `review_queue` | item_id, reason(low_confidence), candidates_json, resolved_at | 확인 필요. 이미 반영된 분류를 확인하는 것이라 제안이 아님. 화면에서는 승인 대기와 같은 "확인할 것"에 보임 |
+| `review_queue` | item_id, reason(low_confidence/private_uncategorized), candidates_json, resolved_at | 확인 필요. 이미 반영된 분류를 확인하는 것이라 제안이 아님. 화면에서는 승인 대기와 같은 "확인할 것"에 보임 |
 | `linked_files` | item_id, path, bookmark_blob, size, mtime, quick_hash, is_package, is_local, meta_state(done/waiting_local), kept_copy_path, missing_since | 연결 파일 (v0.2). is_local = 맥에 내려와 있음. iCloud에만 있으면 quick_hash 없이 meta_state=waiting_local |
 | `media_meta` | item_id, format, duration_s, bpm, song_key, signature, track_count, sample_rate, track_names_json, audio_files_json | 로직·음원·영상 정보 (v0.2) |
 | `collections`, `collection_members` | id, type(song), title, note_md / collection_id, item_id, role(project/bounce/demo/lyrics/reference/memo), version_label, added_at | 곡 카드 (v0.2) |
@@ -133,7 +138,7 @@
 | `highlights` | item_id, chunk_id, start, end, text, note | v0.2 |
 | `documents`, `document_versions` | id, title / doc_id, version, body_md, author(user/ai), created_at | 문서도 `items`에 kind=document로 등록되어 검색됨 |
 | `citations` | doc_version_id, ref_no, item_id, chunk_id | 문서·답변의 출처 |
-| `chunks` | id, item_id, ord, text, char_start, char_end | 출처 표시 단위 |
+| `chunks` | id, item_id, ord, text, char_start, char_end, loc_label, page_no | 출처 표시 단위. loc_label = "3쪽"·"슬라이드 5"·"시트 '예산' A1:F40". 조각은 쪽·슬라이드·시트 경계를 넘지 않음 |
 | `items_fts` | FTS5 가상 테이블, 자료 단위 (제목·요약·태그·찾을 말·메모·코드 조각 + 한국어 색인 칸) | §6.3 |
 | `chunks_fts` | FTS5 가상 테이블, 조각 단위 (본문 + 한국어 색인 칸) | §6.3 |
 | `search_log` | id, query, keywords_json, candidate_ids, picked_ids, opened_item_id, mode(full/keyword_only), at | 검색 품질 개선·시험 문제 만들기용 |
@@ -164,7 +169,8 @@ received → fetch(링크일 때) → extract → archive → dedupe → 색인�
 - 상태는 한 줄이 아니라 갈래 3칸으로 둔다: `extract_state`(받기·추출·보관), `ai_state`(AI 정리), `index_state`(색인). 화면의 "정리 중… / 정리 실패 / AI 쉬는 중" 표시는 이 셋에서 만든다.
 - 각 단계는 별도 작업이다. 실패하면 그 단계만 다시 시도한다 (지수 대기: 1분, 5분, 30분, 2시간 → 실패 표시).
 - **본문 색인(①)은 AI 정리 전에 한다.** AI가 실패하거나 쉬는 중이어도 단어 검색은 바로 된다. AI 결과가 붙으면 ②에서 자료 단위 색인을 다시 쓴다.
-- `ai_opt_out`인 자료는 enrich를 건너뛴다(`ai_state=skipped`).
+- `ai_opt_out`인 자료는 enrich를 건너뛴다(`ai_state=skipped`). 비공개 자료(`private`)도 같고, 그 밖에 Claude를 부르는 모든 단계(Claude 글자 읽기·고르기·답변·이 자료에 묻기)에서 빠진다(§6.16).
+- 파일 자료의 extract는 형식별 어댑터가 한다(§6.16). 글자가 없는 PDF 쪽·사진은 extract 안에서 맥 글자 인식까지 하고, 그래도 글이 거의 없으면 `read_images`(Claude) 작업을 따로 건다(비공개면 걸지 않음).
 - 우선순위: 사용자가 방금 저장한 것(높음) > 다시 처리 요청(중간) > 가져오기 묶음(낮음).
 
 ### 6.2 AI 호출기 규격 (`ClaudeCodeLLM`)
@@ -194,7 +200,7 @@ claude -p "<작업 지시>" \
 | AI-5 | 줄을 둘로 나눈다. 백그라운드 줄(정리 작업)은 동시 1개, 검색 줄(검색어 풀기·고르기·답변)은 동시 1개. 검색은 정리 작업 뒤에서 기다리지 않는다 |
 | AI-6 | 한도 초과로 보이는 오류는 `error_kind=rate_limit`로 분류하고 큐 전체를 일정 시간 쉰다. 정확한 오류 문구는 스파이크에서 확인(§11) |
 | AI-7 | 짧은 자료(본문 1,500자 이하)는 최대 10개를 묶어 한 번에 분류한다. 결과는 자료별로 검사해서, 형식이 틀린 자료만 하나씩 다시 처리한다(묶음 전체를 버리지 않음) |
-| AI-8 | 긴 본문은 앞부분과 소제목 위주로 최대 약 3만 자까지만 넣고, 넣은 범위를 기록한다 |
+| AI-8 | 긴 본문은 앞부분과 소제목 위주로 최대 약 3만 자까지만 넣고, 넣은 범위를 기록한다. PowerPoint는 슬라이드 제목 전부 + 앞 슬라이드 본문, 엑셀·csv는 시트마다 열 이름 + 앞 20행. 3만 자가 넘는 문서는 v0.2부터 부분별 요약(`summarize_long`)으로 전체를 본다. 검색 색인은 길이와 상관없이 본문 전체 |
 | AI-9 | 모든 호출을 `ai_calls`에 기록한다 (`total_cost_usd`는 구독에서는 실제 청구액이 아닌 추정치로 표시) |
 | AI-10 | 모든 호출에 환경변수 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`을 준다. 프로그램 시작 시간이 약 2초에서 약 0.5초로 줄었다(§6.4 측정) |
 | AI-11 | 같은 질문이라도 Claude가 고르는 결과가 조금씩 다를 수 있다. 같은 질문을 10분 안에 다시 하면 이전 결과를 재사용한다(캐시) |
@@ -211,7 +217,7 @@ claude -p "<작업 지시>" \
 | 작업 | 기본 모델 | 출력 |
 |---|---|---|
 | `enrich` 요약·태그·카테고리·찾을 말·날짜 | haiku | title, summary_short, summary_long, tags[], category{path, confidence(0~1), alternatives[2], new_sub?{name, description}}, item_type, lang, entities[], search_phrases[15], dates[{title, start, kind}], published_at?, stale?{reason}, has_code |
-| `read_images` 사진 속 글 읽기 (v0.2) | haiku | 사진별 text, 사진 전체 한 줄 설명. 인스타 사진(최대 10장)·로직 편집 화면 사진. 결과는 `enrich` 입력 본문에 붙임. 도구 없이 stream-json 입력에 사진을 직접 넣는 방식이 1순위(SP-4) |
+| `read_images` 사진 속 글 읽기 (v0.2) | haiku | 사진별 text, 사진 전체 한 줄 설명. 인스타 사진(최대 10장)·로직 편집 화면 사진. 결과는 `enrich` 입력 본문에 붙임. 도구 없이 stream-json 입력에 사진을 직접 넣는 방식이 1순위(SP-4). 스캔 PDF 쪽·사진 문서는 맥 글자 인식 결과가 거의 없을 때만(쪽 최대 10장, 설정). 비공개 자료는 안 함 |
 | `group_files` 곡 카드 묶기 판단 (v0.2) | haiku | groups[{title, item_ids[], roles[]}]. 이름 규칙으로 못 정한 파일만 |
 | `brief` 아침 브리핑·주간 회고 (v0.2) | sonnet | title, sections[{heading, lines[]}], 한 줄 요약. 입력은 제목·한 줄 요약·일정 제목만 |
 | `prep_event` 일정 전날 준비 (v0.2) | haiku | 일정 하나 + 후보 자료 최대 30개 한 줄 요약 → 번호 목록 글자(검색 줄과 같은 방식) |
@@ -221,14 +227,16 @@ claude -p "<작업 지시>" \
 | `action_steps` 해볼 것 (v0.2) | haiku | steps[1~3] |
 | `recall_cards` 복습 카드 (v0.3) | haiku | cards[{question, answer}] 2~3장 |
 | `share_summary` 보내기용 요약 (v0.2) | haiku | text(600자 이하, 링크 포함) |
-| `parse_query` 검색어 풀기 (검색 줄) | haiku, effort low | 한 줄 JSON: keywords[8~12], date_from, date_to, kinds[], categories[], intent(find/answer) |
+| `parse_query` 검색어 풀기 (검색 줄) | haiku, effort low | 한 줄 JSON: keywords[8~12], date_from, date_to, kinds[](문서 종류 포함), formats[]("한글 파일"→hwp·hwpx, "엑셀"→xlsx·csv), categories[], intent(find/answer) |
 | `rerank` 후보 고르기 (검색 줄) | haiku, effort low | 번호 목록 글자 (`0, 4, 8`) 또는 `없음` |
 | `scan_all` 더 찾아보기 (검색 줄) | haiku, effort low | 번호 목록 글자 (v0.2) |
 | `answer` 출처 답변 | sonnet | answer_md, citations[{ref, chunk_id}] |
+| `ask_item` 이 자료에 묻기·다시 요약 | sonnet | answer_md, citations[{ref, chunk_id}] (`answer`와 같은 형식). 입력은 그 자료의 조각만(§6.16) |
+| `summarize_long` 긴 문서 부분별 요약 (v0.2) | haiku | 구간마다 summary(5~8줄). 모아서 `enrich` 입력으로 |
 | `write_doc` 문서 쓰기·다듬기 | sonnet | title, body_md, citations[] |
 | `reorganize` 정리 제안 | sonnet | merges[], renames[], duplicates[] |
 
-분류 품질을 위한 입력: 현재 카테고리 목록과 카테고리별 설명 한 줄, 많이 쓰는 태그 상위 200개, 사용자가 최근 고친 사례 최대 20개.
+분류 품질을 위한 입력: 현재 카테고리 목록과 카테고리별 설명 한 줄, 많이 쓰는 태그 상위 200개, 사용자가 최근 고친 사례 최대 20개. 파일 자료는 파일 이름·형식·쪽 수도 넣는다. 자료 종류(`item_type`)는 PRD §6.2 목록(문서 종류 포함)에서만 고른다.
 
 ### 6.3 단어 검색과 한국어
 
@@ -302,6 +310,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 4. 어느 단계든 실패하거나 시간 제한(8초)을 넘으면, 그때까지의 단어 검색 결과로 끝내고 "Claude 정리 실패" 표시를 한다.
 5. 모든 검색은 `search_log`에 남긴다. 내가 연 자료는 시험 문제 후보가 된다.
 6. 검색은 Enter를 누를 때만 한다(글자를 칠 때마다 하지 않음). 검색 중에 새 검색이 오면 앞 검색은 버린다: 쓰던 Claude는 닫고 새로 띄운다(시작 약 0.5초).
+7. 비공개 자료는 단어 검색 결과에만 나온다(자물쇠 표시). Claude 고르기·답변 후보에는 넣지 않고, 결과 아래 "비공개 자료" 묶음으로 따로 보여준다.
 
 ### 6.6 가져오기 형식
 | 형식 | 처리 |
@@ -317,7 +326,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - 파일 처리:
   - `.starcompass.txt`(단축어가 만든 파일): 첫 줄이 URL이면 link, 아니면 note. 둘째 줄부터는 메모로 붙인다.
   - `.webloc`·`.url`(Finder로 끌어 놓은 링크): link.
-  - 그 외 지원 파일(txt·md·pdf, v0.2부터 이미지·docx): file. 50MB 넘는 파일은 거절하고 받은 폴더의 `실패/`로 옮겨 이유 파일을 남긴다.
+  - 그 외 모든 파일: file(형식은 §6.16에서 판별, 모르는 형식도 받음). 200MB(설정) 넘는 파일은 받은 폴더의 `실패/`로 옮겨 이유 파일을 남긴다.
+  - 받은 폴더 안 `비공개/` 폴더에 넣은 파일(단축어 글 포함)은 비공개 자료로 접수한다(§6.16).
 - 접수(DB 기록 + 데이터 폴더로 복사·해시 확인)가 끝나면 원본을 **데이터 폴더의 `inbox_done/`으로 옮긴다**(iCloud에서 빠짐). 7일 뒤 지운다(정해진 청소). iCloud 용량을 차지하지 않고, 아이폰 "파일" 앱에서도 받은 폴더가 비어 보인다.
 - iCloud가 아직 내려받지 않은 파일(자리만 있는 파일)은 내려받기를 요청하고 기다린다(SP-11). 받은 폴더는 내가 넣은 파일이므로 내려받아도 된다(음악 폴더와 다름).
 - 파일 이름은 비교·저장 전에 NFC로 통일한다. 아이폰에서 온 이름과 맥 Finder 이름의 한글 자모 방식이 다를 수 있어서다.
@@ -344,7 +354,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - 이름 바꾸기·합치기는 안의 자료가 자동으로 따라간다(카테고리 id 기준이라 자료를 다시 처리하지 않는다).
 
 ### 6.10 연결 파일과 곡 카드 (v0.2, 결정 D8)
-- 등록 경로: Finder 빠른 동작 "스타컴퍼스에 연결"(단축어가 파일 경로만 API로 보냄), 설정의 음악 작업 폴더(여러 곳, 감시), 화면에 끌어다 놓기(큰 파일은 복사하지 않고 연결).
+- 등록 경로: Finder 빠른 동작 "스타컴퍼스에 연결"(단축어가 파일 경로만 API로 보냄), 설정의 음악 작업 폴더(여러 곳, 감시). 화면 끌어다 놓기는 브라우저가 파일 위치를 알려주지 않아 업로드(복사)가 되므로 연결에는 쓰지 않는다. 음원·영상을 화면에 놓으면 200MB 이하는 복사 보관하고, 넘으면 Finder 빠른 동작을 안내한다.
 - 지원 형식: `.logicx`, `.band`, mp3·m4a·wav·aif·aiff, mp4. 2026-11-23 이 맥 집계: wav 46, mp3 22, m4a 19, aif 2, mp4 1, 로직 프로젝트 8.
 - 음악 작업 폴더: 여러 곳을 지정할 수 있다. 바탕화면처럼 다른 파일이 섞인 곳도 지정할 수 있도록 지원 형식만 보고, 하위 폴더는 3단계까지 본다(`watched_folders.exts_json`, `max_depth`). 이 맥은 최근 로직 프로젝트가 바탕화면 바로 위에, 예전 것은 `디어도트 작업물/곡이름/` 안에 있다.
 - **iCloud에만 있는 파일** (2026-11-23 확인: 바탕화면·문서가 iCloud 동기화 중이고 `디어도트 작업물`의 음원 대부분이 `dataless`, wav는 하나에 67MB):
@@ -482,7 +492,52 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | 타임트리 가져오기 (v0.2) | 30분마다 | 바로 1번 |
 
 - 여러 작업이 한꺼번에 밀리면 AI를 쓰는 작업은 백그라운드 줄의 우선순위와 예산(AI-15)을 따른다.
-- 백업: SQLite 온라인 백업 + archive 폴더 → 데이터 폴더 안 `backups/`(최근 14개). 그다음 같은 내용을 `hdiutil create -encryption AES-256 -stdinpass`로 암호화한 디스크 이미지 1개로 만들어 임시 이름으로 쓴 뒤 `STARCOMPASS_OFFSITE_DIR`로 옮긴다(최근 3개). 이미지 파일 하나라 iCloud가 반쯤 올린 상태로 깨지지 않고, Finder에서 더블클릭 + 암호로 열 수 있다. 암호는 처음 설정할 때 만들어 키체인에 두고, 화면에 한 번 보여주며 다른 곳(아이폰 "암호" 앱 등)에 적어 두라고 안내한다. 결과는 `backups`에 남기고 화면에 마지막 성공 시각을 보인다. 3일 연속 실패하면 맥 알림.
+- 백업: SQLite 온라인 백업 + archive 폴더 → 데이터 폴더 안 `backups/`(최근 14개). 그다음 같은 내용을 `hdiutil create -encryption AES-256 -stdinpass`로 암호화한 디스크 이미지 1개로 만들어 임시 이름으로 쓴 뒤 `STARCOMPASS_OFFSITE_DIR`로 옮긴다(최근 3개). 이미지 파일 하나라 iCloud가 반쯤 올린 상태로 깨지지 않고, Finder에서 더블클릭 + 암호로 열 수 있다. 암호는 처음 설정할 때 만들어 키체인에 두고, 화면에 한 번 보여주며 다른 곳(아이폰 "암호" 앱 등)에 적어 두라고 안내한다. 결과는 `backups`에 남기고 화면에 마지막 성공 시각을 보인다. 3일 연속 실패하면 맥 알림. 바깥 사본이 커지면(기본 10GB) 알리고, 큰 원본 파일(기본 50MB 넘는 것)은 설정에서 바깥 백업에서 뺄 수 있다(맥 안 백업에는 남음).
+
+### 6.16 문서 파일 받기 (v0.1~0.3, 결정 D18·D19)
+- **거절하지 않는다.** 어떤 파일이든 원본을 데이터 폴더 `files/`에 보관하고(`contents.file_path`), 글을 꺼낼 수 있으면 꺼낸다. 못 꺼내면 `extract_method=none`으로 이름·크기·날짜·형식만으로 자료를 만들고 카드에 "내용 못 읽음(이유)"을 보인다. 이름·메모로는 찾을 수 있다. 꺼내지 못한 파일은 Claude에게 파일 이름·형식만 보내 종류·카테고리를 짐작하게 한다(비공개면 보내지 않음. 확신이 낮으면 확인 필요).
+- 한 파일 최대 200MB(설정). 넘으면 이유와 함께 거절하고, v0.2부터는 Finder 빠른 동작 "연결"(§6.10)로 넣으라고 안내한다. 여러 파일을 한꺼번에 놓으면 파일마다 자료 하나.
+- **형식은 내용으로 판별한다**: 확장자만 믿지 않고 파일 앞부분을 본다. PDF `%PDF`, OLE `D0CF11E0`(hwp·doc·xls), zip 안 `mimetype`·`[Content_Types].xml`(hwpx·docx·pptx·xlsx), 이미지 머리. 확장자와 다르면 내용을 따른다.
+- 형식별 꺼내기:
+
+| 형식 | 방법 | 위치 표시 | 버전 |
+|---|---|---|---|
+| PDF | pypdf로 쪽마다 글. 쪽 글이 20자 미만이면 PDFKit로 그 쪽을 그려 맥 글자 인식(한국어·영어). 그래도 글이 거의 없으면 `read_images`(쪽 최대 10장) | "n쪽" | 0.1 |
+| hwpx | zip 안 `Contents/section*.xml`의 글 요소만 읽기(defusedxml) | 문단 순서 | 0.1 |
+| hwp(5.0) | ① pyhwp(`hwp5txt`) ② 직접 읽기: olefile로 `BodyText/Section*`를 열어 압축을 풀고 문단 글 레코드만 뽑기 ③ 최소한 `PrvText`(미리보기 글, 앞부분만). 배포용·암호 문서는 "내용 못 읽음(배포용 문서)" | 문단 순서 | 0.1 (방법은 SP-18 결과로) |
+| Word(docx·doc)·rtf·odt | 맥 내장 `textutil -convert txt -stdout` | 문단 순서 | 0.1 |
+| html 파일 | trafilatura, 안 되면 `textutil` | 문단 순서 | 0.1 |
+| PowerPoint(pptx) | python-pptx: 슬라이드마다 제목·글 상자·표·발표자 노트 | "슬라이드 n" | 0.1 |
+| 엑셀(xlsx) | openpyxl(읽기 전용, 값만): 시트 이름, 열 이름, 셀 글(시트당 최대 5,000칸). 요약 입력은 시트마다 열 이름 + 앞 20행 표 | "시트 '이름' 범위" | 0.1 |
+| csv | 인코딩 자동 판단(UTF-8 → CP949. 엑셀에서 저장한 한국어 csv는 CP949가 많음), 엑셀과 같은 방식 | "n~m행" | 0.1 |
+| 사진(jpg·png·heic)·스크린샷 | 맥 글자 인식. 글자가 30자 미만이면 `read_images`로 무엇인지 한 줄 설명(설정에서 끄기) | — | 0.1 |
+| txt·md | 인코딩 자동 판단(UTF-8 → CP949) | 문단 순서 | 0.1 |
+| ppt·xls(옛 형식) | 이름만("내용 못 읽음"). 이 맥에는 없음 | — | 0.1 |
+| zip | 안의 파일 목록 미리보기 → 확인 → 파일마다 자료(같은 묶음 표시). 1단계만, 최대 1,000개, 풀었을 때 합계 2GB | — | 0.2 |
+| eml | 제목·보낸 사람·날짜·본문, 첨부는 각각 자료로 묶음 | — | 0.2 |
+| Pages·Keynote·Numbers | 패키지 안 미리보기 PDF가 있으면 그걸로, 없으면 이름만 | 쪽 | 0.3 |
+| 그 외 | 이름·크기·날짜·형식만 | — | 0.1 |
+
+- **안전**: 글만 읽고 매크로·스크립트·외부 연결은 실행하지 않는다. XML은 defusedxml로, zip은 개수·크기 제한을 걸고 읽는다. 글 꺼내기는 서버와 떨어진 작업 프로세스에서 시간 60초(스캔 PDF는 쪽당 10초 추가)·메모리 제한을 걸고 한다. 넘으면 그 파일만 "내용 못 읽음"으로 끝나고 서버는 멈추지 않는다.
+- **조각과 위치**: 조각은 쪽·슬라이드·시트 경계를 넘지 않게 자르고 `loc_label`을 붙인다. 답변 출처와 "원문 위치로 이동"이 이 위치를 보여준다(PDF는 그 쪽을 열어 줌).
+- **원본 돌려주기**: `GET /api/items/{id}/file`이 원본 파일을 돌려준다.
+  - PDF·사진은 화면에서 바로 보고, 내려받기 버튼을 함께 둔다.
+  - html·svg 파일은 스크립트가 돌지 않게 격리 화면(CSP sandbox)으로 보인다(NFR-4).
+  - 한글·Office 파일은 꺼낸 글 보기 + "맥에서 열기"(`open`, 맥 화면용 포트에서만) + 내려받기.
+- **이 자료에 묻기(v0.1)**: `POST /api/items/{id}/ask`.
+  - 그 자료의 조각만 대상으로 한다. 질문으로 단어 검색해 상위 8조각(짧은 자료는 전체)을 `ask_item`에 넣는다. 답의 출처는 넘긴 조각 안에서만 인정한다(§6.5 3번 규칙).
+  - 버튼: "5줄 요약", "핵심만", "쉬운 말로", "할 일·마감만".
+  - 답은 저장하지 않는다. [메모로 저장]을 누르면 메모에 붙는다.
+  - 비공개 자료는 403과 함께 "비공개를 풀어야 쓸 수 있음".
+- **문서 종류·형식으로 찾기**: `enrich.item_type`은 PRD §6.2 목록에서 고른다. "작년 계약서", "한글 파일로 받은 공지", "PDF로 저장한 것"처럼 종류(`kinds`)와 형식(`formats`)을 검색 조건으로 쓴다.
+- **문서 새 버전 묶기(v0.2)**: 이름에서 `최종`·`final`·`v2`·`(1)`·날짜를 떼면 같고, 본문 앞부분이 비슷하면(문자 유사도 0.6 이상) `proposals`(action=group_versions)로 묶기를 제안한다. 묶이면 최신본(수정 시각 기준)이 위에 오고, 검색 결과에는 최신본 하나만 보이며 "버전 3개"로 펼친다.
+- **긴 문서(v0.2)**: 본문이 3만 자를 넘으면 2만 자 구간마다 `summarize_long`(haiku)으로 요약하고, 그 요약들을 모아 `enrich`에 넣는다. 사용량 예산(AI-15)을 따르고 설정에서 끌 수 있다. v0.1은 AI-8대로 앞부분·소제목 위주로 요약하고, 검색은 처음부터 본문 전체로 된다.
+- **비공개 자료 (결정 D19)**:
+  - 넣는 법: 화면에 ⌥를 누른 채 끌어다 놓기, 입력칸 옆 자물쇠를 켜고 저장, 받은 폴더 안 `비공개/` 폴더, 자료 화면의 "비공개로 바꾸기".
+  - 효과: `private=1`이면 Claude를 부르는 모든 작업(enrich·read_images·rerank·answer·ask_item·brief 입력·share_summary)에서 빠지고, MCP 결과·iCloud 브리핑 파일에도 나오지 않는다. 내용·제목·파일 이름 모두 해당한다. 유스케이스에서 한 번 거르고, AI 호출기 앞의 "밖으로 나가는 글 거르기"(§3.1)에서 한 번 더 막는다(두 겹).
+  - 맥 안 처리는 한다: 글 꺼내기, 맥 글자 인식, 단어 색인. 검색하면 단어 검색 결과에 자물쇠와 함께 나온다.
+  - 카테고리는 사용자가 고른다. 처음엔 카테고리 없이 `review_queue`(reason=private_uncategorized)에 넣어 "확인할 것"에 띄운다.
+  - 비공개를 풀면 그때 AI 정리 작업을 건다. 정리된 자료를 비공개로 바꾸면 "AI가 만든 요약·태그·찾을 말을 지울까?"를 묻는다(원문은 그대로).
 
 ## 7. 기능 요구사항
 
@@ -493,11 +548,11 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 |---|---|---|---|
 | FR-C1 | 입력칸에 URL을 넣으면 link 자료를 만들고 1초 안에 응답한다 | 0.1 | API 테스트: 응답 시간 < 1초, 상태 received |
 | FR-C2 | URL이 아닌 글은 note 자료로 저장한다. 글 속에 URL이 하나뿐이고 나머지가 짧으면 link로 저장하고 나머지는 메모로 붙인다 | 0.1 | 단위 테스트(분류 규칙) |
-| FR-C3 | 파일 끌어다 놓기: txt·md·pdf(0.1), 이미지·docx(0.2). 최대 50MB, 그 외 형식은 이유와 함께 거절 | 0.1/0.2 | API 테스트 |
+| FR-C3 | 파일 끌어다 놓기(여러 개 한꺼번에): **어떤 형식이든 받음**. 주요 형식은 글을 꺼내고(§6.16), 모르는 형식은 이름·크기·날짜만으로 저장. 최대 200MB(설정), 넘으면 이유와 함께 거절 | 0.1 | API 테스트(형식별 샘플 + 모르는 확장자 파일) |
 | FR-C4 | 같은 정규화 URL(추적 파라미터 제거, 끝 `/` 통일)이면 새 자료를 만들지 않고 capture만 추가하고 "이미 있음"으로 응답 | 0.1 | 단위 테스트 |
 | FR-C5 | 본문 해시가 같거나, 제목·본문 앞부분이 아주 비슷하면(문자 단위 유사도 0.9 이상) 중복 후보로 표시 | 0.2 | 단위 테스트 |
 | FR-C6 | 가져오기(§6.6): 미리보기 → 확인 → 낮은 우선순위로 처리, 진행률 표시 | 0.2 | 샘플 파일 테스트 |
-| FR-C7 | 클립보드 이미지 붙여넣기 저장 | 0.2 | 화면 확인 |
+| FR-C7 | 클립보드 이미지 붙여넣기(⌘V) 저장 | 0.1 | 화면 확인 |
 | FR-C8 | 브라우저 확장: 현재 페이지 URL·제목·선택 글·화면 HTML 전송 | 0.3 | 수동 확인 |
 | FR-C9 | 안드로이드 저장: PWA Web Share Target. 맥에 닿지 않으면 폰(서비스 워커)에 쌓아 두고 다시 보냄 | 0.3 | 실기기 확인 |
 | FR-C10 | 유튜브 링크는 yt-dlp로 자막을 받아 본문으로 쓴다 | 0.3 | 통합 테스트 |
@@ -508,6 +563,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-C15 | 인스타 "저장됨" 가져오기(§6.6) | 0.2 | 샘플 파일 테스트 |
 | FR-C16 | 메뉴 막대 아이콘: 끌어 놓기 → 받은 폴더로, 대기·처리 중 개수 표시 | 0.3 | 수동 확인 |
 | FR-C17 | 자료의 출처(`origin`)를 링크 도메인·입구로 정한다(instagram.com → 인스타 등). 필터에 씀 | 0.1 | 단위 테스트 |
+| FR-C18 | 파일 형식은 앞부분 내용으로 판별(확장자와 다르면 내용 기준) | 0.1 | 단위 테스트(확장자를 바꾼 샘플) |
+| FR-C19 | 비공개로 넣기: ⌥ 끌어다 놓기·입력칸 자물쇠·받은 폴더 `비공개/`·나중에 바꾸기(AI 결과 지울지 물음) | 0.1 | API 테스트 + 화면 확인 |
 
 ### 7.2 처리·AI 정리
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -532,6 +589,12 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-P18 | 내 Claude Code 사용 중이면 낮은 우선순위 작업 쉬기(AI-16) | 0.1 | 가짜 UserActivity 테스트 |
 | FR-P19 | Claude Code 버전 감지 → 계약 테스트 1회 → 실패 표시·검색 줄 대체(AI-17) | 0.1 | 가짜 버전 문자열 테스트 |
 | FR-P20 | 비밀값 가리기(AI-18): AI 입력·MCP 결과·보내기용 요약·iCloud 브리핑. `has_secret` 표시 | 0.1 | 골든 테스트(키 모양 샘플 → 가린 결과, 비슷하지만 아닌 글은 그대로) |
+| FR-P21 | 형식별 글 꺼내기(§6.16 표): PDF·hwpx·hwp·Word·rtf·odt·html·pptx·xlsx·csv·사진·txt·md, 위치 표시(`loc_label`), 못 꺼내면 이유 표시 | 0.1 | 형식별 샘플 골든 테스트 + 이 맥 실제 파일로 수동 확인(PRD §10) |
+| FR-P22 | 스캔 PDF 쪽·사진은 맥 글자 인식, 글이 거의 없으면 `read_images` | 0.1 | 가짜 TextRecognizer 테스트 + SP-19 |
+| FR-P23 | 글 꺼내기 격리: 떨어진 프로세스, 시간·메모리 제한, 실패하면 그 파일만 "내용 못 읽음" | 0.1 | 깨진 파일·오래 걸리는 파일 흉내 테스트 |
+| FR-P24 | 긴 문서 부분별 요약(`summarize_long`) | 0.2 | FakeLLM 테스트 |
+| FR-P25 | 문서 새 버전 묶기 제안(action=group_versions), 검색에는 최신본만 | 0.2 | 단위 테스트(이름 규칙·유사도) |
+| FR-P26 | zip·eml 풀기(미리보기 → 확인 → 파일마다 자료, 개수·크기 제한) | 0.2 | 샘플 파일 테스트(압축 폭탄 흉내 포함) |
 
 ### 7.3 검색
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -550,6 +613,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-S12 | 더 찾아보기: 전체 자료 한 줄 요약을 200개씩 나눠 `scan_all`로 훑기. 실행 전 예상 호출 수 표시 | 0.2 | FakeLLM 테스트 |
 | FR-S13 | 단어 색인 두 개(자료 단위·조각 단위)와 자료 점수 합치기(큰 값) 규칙(§6.3). 긴 글이 조각 수 때문에 위로 오지 않음 | 0.1 | 단위 테스트(짧은 글·긴 글 같은 내용 비교) |
 | FR-S14 | 새 검색이 오면 앞 검색을 버림(§6.5) | 0.1 | 가짜 LLM 지연 테스트 |
+| FR-S15 | 검색 조건에 문서 종류·파일 형식("계약서", "한글 파일", "엑셀"). 비공개 자료는 단어 검색 결과에만, 자물쇠 표시 | 0.1 | FakeLLM 테스트 |
 
 ### 7.4 읽기·메모·편집
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -561,6 +625,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-E5 | 삭제는 휴지통으로, 30일 뒤 영구 삭제. 휴지통 자료는 검색에서 빠짐 | 0.1 | 고정 시계 테스트 |
 | FR-E6 | 하이라이트(본문 범위 + 메모) | 0.2 | 화면 확인 |
 | FR-E7 | AI 다듬기 요청: 바뀌는 부분 미리보기 → 승인 시 반영 | 0.2 | FakeLLM 테스트 |
+| FR-E8 | 원본 파일 돌려주기: 내려받기, PDF·사진은 화면에서 바로 보기, html·svg는 격리, "맥에서 열기"(맥 화면용 포트만) | 0.1 | API 테스트 |
+| FR-E9 | 이 자료에 묻기·다시 요약(`ask_item`): 그 자료 조각만, 위치 표시 출처, 버튼 4개, 메모로 저장. 비공개면 403 | 0.1 | FakeLLM 테스트(다른 자료 조각이 섞이지 않음) |
 
 ### 7.5 문서
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -652,6 +718,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | FR-G10 | 승인 창구 하나: 소분류·날짜·일정 묶기·곡 카드·주제 노트·Claude Code 제안이 모두 `proposals`. dedupe_key 중복 막기, 거절 30일 | 0.1 | 유스케이스 단위 테스트 |
 | FR-G11 | 동기화(actor=sync)·정해진 청소(actor=cleanup)는 제안 없이 반영하고 op·이력만 남김. 청소 보관 기간은 설정에 표시 | 0.1 | 유스케이스 단위 테스트(proposals 0건, op 기록 확인) |
 | FR-G12 | 폰용 포트: 보기·검색·저장 경로만. 승인·자동 허용·토큰·파일 연결·열기 경로는 404 | 0.3 | API 테스트(폰용 포트로 각 경로 요청) |
+| FR-G13 | 비공개 자료는 Claude를 부르는 모든 작업·MCP 결과·iCloud 브리핑·보내기용 요약에서 빠짐(두 겹 검사) | 0.1 | 유스케이스 테스트(비공개 자료만 있을 때 FakeLLM 호출 0회, MCP 결과 0건, 브리핑 파일에 제목 없음) |
 
 ### 7.12 더 쓸모 있게
 | ID | 요구사항 | 버전 | 확인 방법 |
@@ -676,6 +743,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | `GET /api/items`, `GET /api/items/{id}` | 목록(필터·정렬·페이지), 상세 |
 | `PATCH /api/items/{id}` | 제목·요약·태그·카테고리 수정 |
 | `PUT /api/items/{id}/note` | 메모 |
+| `GET /api/items/{id}/file` | 원본 파일(내려받기·바로 보기) |
+| `POST /api/items/{id}/ask` | 이 자료에 묻기·다시 요약 |
 | `POST /api/items/{id}/reprocess` | 다시 처리 |
 | `DELETE /api/items/{id}`, `POST /api/items/{id}/restore` | 휴지통 |
 | `GET /api/items/{id}/history`, `POST /api/ops/{op_id}/revert` | 이력·되돌리기(작업 묶음 단위) |
@@ -685,7 +754,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | `GET/POST/PATCH/DELETE /api/categories...`, `GET /api/tags` | 분류 목록·편집 |
 | `GET /api/review`, `POST /api/review/{item_id}` | 확인 필요 목록·확정 |
 | `POST /api/files/link` | 파일 경로로 연결 (Finder 빠른 동작, 같은 맥에서만) |
-| `GET /api/files/{item_id}/stream`, `POST /api/files/{item_id}/open` | 재생, 로직에서 열기 |
+| `GET /api/files/{item_id}/stream`, `POST /api/files/{item_id}/open` | 재생, 맥에서 열기(로직 프로젝트·연결 파일·보관한 문서 파일) |
 | `GET/POST/PATCH /api/collections...` | 곡 카드 |
 | `GET/POST/PATCH/DELETE /api/events...`, `POST /api/events/{id}/links` | 일정, 자료 묶기 |
 | `GET/PUT /api/calendar/settings`, `POST /api/calendar/sync` | 연결 캘린더 설정·즉시 동기화 |
@@ -717,7 +786,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | NFR-1 | 성능 | 저장 응답 1초 이내. 단어 검색 응답 0.5초 이내(자료 1만 개 기준). Claude가 고른 결과는 보통 3초 안, 최대 8초. 출처 답변은 카드 먼저, 답변은 20초 안에 |
 | NFR-2 | 처리량 | 한도에 걸리지 않으면 링크 하나 처리(받기~AI 정리~색인) 1분 이내 |
 | NFR-3 | 보안 | 127.0.0.1에만 열림(다른 주소에 바인드하지 않음). 폰 접속(v0.3)은 `tailscale serve`(사설망 전용 HTTPS)가 폰용 포트로만 연결하고, 접속 토큰으로 로그인 |
-| NFR-4 | 보안 | 보관 사본은 스크립트를 제거하고 별도 경로·CSP로 보여줘서 저장한 페이지가 스타컴퍼스 화면을 조작하지 못하게 함 |
+| NFR-4 | 보안 | 보관 사본은 스크립트를 제거하고 별도 경로·CSP로 보여줘서 저장한 페이지가 스타컴퍼스 화면을 조작하지 못하게 함. 사용자가 넣은 html·svg 파일도 같다 |
 | NFR-5 | 보안 | 페이지 받기는 http/https만, 응답 크기 20MB·시간 20초 제한. **모든 링크 받기**(입력칸·받은 폴더·가져오기)에서 내부망 주소(localhost, 사설 IP, 링크 로컬, Tailscale 100.64.0.0/10)는 받지 않고, 넘겨주기(리다이렉트)마다 새 주소를 다시 검사한다 |
 | NFR-6 | 보안 | 저장한 자료 내용은 AI에게 "자료"로만 전달하고 지시로 따르지 않게 시스템 지시에 명시. AI 호출에는 도구가 없으므로 자료 속 지시가 컴퓨터를 조작할 수 없음 |
 | NFR-7 | 개인정보 | AI 처리 시 본문이 Anthropic으로 전송됨을 설정 화면에 명시. 자료별 "AI 처리 안 함"(`ai_opt_out`) 선택 가능, 가져오기 미리보기에서도 |
@@ -742,6 +811,9 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | NFR-26 | 신뢰성 | 로그인하면 자동 실행, 멈추면 다시 시작. 잠자기로 놓친 예약 작업은 깨어나면 규칙대로 한 번씩 따라잡는다(§6.15) |
 | NFR-27 | 보안 | 밖으로 나가는 모든 글(AI 입력·MCP 결과·보내기용 요약·iCloud 브리핑)은 비밀값 가리기를 거친다(AI-18). 원문은 맥에 그대로 |
 | NFR-28 | 개인정보 | 접속 기록(웹서버 로그)에는 경로·상태·시간만 남기고 검색어·본문·토큰은 남기지 않는다. 시리 질문은 주소(`?q=`)가 아니라 본문으로 받는다. `GET /api/search?q=`처럼 주소에 검색어가 들어가는 요청은 로그에서 `q`를 지운다 |
+| NFR-29 | 개인정보 | 비공개 자료는 어떤 경로로도 Claude·Claude Code·iCloud로 나가지 않는다(내용·제목·파일 이름 모두). 밖으로 나가는 글 거르기에서 한 번 더 막는다 |
+| NFR-30 | 성능 | 글 있는 문서(50쪽 PDF·슬라이드 50장·시트 5,000칸) 글 꺼내기 10초 이내. 스캔 PDF는 쪽당 약 2초(SP-19에서 확인). 꺼내기가 끝나면 단어 검색 바로 가능 |
+| NFR-31 | 보안 | 문서 파일의 매크로·스크립트·외부 연결은 실행하지 않는다. XML은 defusedxml, zip은 개수·크기 제한, 글 꺼내기는 격리 프로세스·시간·메모리 제한 |
 
 ## 10. 테스트 전략
 
@@ -755,6 +827,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - **iCloud에만 있는 파일 시험**: 가짜 `FileLocator`가 dataless를 돌려줄 때 내용 읽기·복사 호출이 0회인지 본다.
 - **비밀값 가리기 골든 파일**: 키 모양 샘플 → 가린 결과. 비슷하지만 키가 아닌 글(예: `sk-` 뒤가 짧은 일반 단어, "password"라는 낱말만 있는 문장)은 그대로인지도 본다.
 - **백업 복원 시험**: 암호화 사본 만들기 → 임시 폴더에 복원 → 자료 수·원문 해시 비교. 실제 iCloud 사본 복원은 한 달에 한 번 수동.
+- **형식별 샘플 골든**: `tests/fixtures/docs/`에 직접 만든 샘플(글 있는 PDF·스캔 PDF, hwpx, hwp, docx, pptx, xlsx, CP949 csv, 사진 문서, 확장자를 바꾼 파일, 모르는 형식)을 두고 꺼낸 글·위치 표시를 비교한다. 사용자의 실제 파일은 저장소에 넣지 않고, 이 맥의 실제 파일로는 수동으로 확인한다(PRD §10).
 
 ## 11. 확인된 사실과 스파이크(먼저 확인할 것)
 
@@ -771,6 +844,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - 로직 패키지 안: `Alternatives/000/`에 `MetaData.plist`·`ProjectData`·`WindowImage.jpg`·`PreviewMovie.mp4`·`Project File Backups`·`Undo Data.nosync`. 셸의 `망각4:4버전.logicx`는 Finder 이름 `망각4/4버전`이다.
 - 타임머신 꺼져 있음(`tmutil destinationinfo`: 대상 없음). 이 맥북(`MacBookPro16,4`)에 Touch ID 있음.
 - Claude Code 2.1.330(11/20엔 2.1.328). 이 맥에 ChatGPT·Claude 데스크톱 앱이 설치되어 있다(⌥Space 빠른 입력과 겹칠 수 있음).
+- 이 맥(바탕화면·문서·다운로드, 4단계) 파일 집계(2026-11-24): jpg 253, pdf 93, png 51, html 27, m4a 25, txt 22, md 21, zip 18, mp3 18, docx 17, pptx 16, hwp 15, csv 3, jpeg 3, mp4 3, xlsx 2, hwpx 2, doc 2.
+- 맥 내장 `textutil`로 이 맥의 docx 글 꺼내기 확인(1,264자). 이 맥의 hwp는 HWP 5.0(OLE 형식, 머리 `D0CF11E0`)이다.
 
 ### 스파이크 (v0.1 개발 첫 단계에서 확인)
 | # | 확인할 것 | 실패 시 대안 |
@@ -792,6 +867,8 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | SP-15 | 사진 속 코드 읽기: 인스타 코드 사진 10장으로 줄바꿈·들여쓰기 보존 정확도 | 낮으면 "사진에서 읽음" 경고를 강하게, 고치기 쉬운 편집기 |
 | SP-16 | 늘 켜 두기: launchd로 켠 파이썬 서버가 ① 바탕화면·문서(iCloud 동기화)·iCloud Drive 받은 폴더 접근 ② 키체인(keyring) ③ `hdiutil` 암호화 이미지 만들기를 할 수 있는지. 맥 권한 허용 창이 뜨는지, 어떤 이름으로 뜨는지, 파이썬 경로를 바꾸면 권한이 초기화되는지. 잠자기·깨어나기 뒤 감시가 이어지는지 | 서버를 작은 앱 묶음(.app)으로 감싸 권한을 한 이름으로 받기 / 해당 폴더만 권한 안내 |
 | SP-17 | `--json-schema`의 사용량: 같은 자료 10개로 `--json-schema` 방식과 "JSON 글자로 받고 서버가 검사" 방식의 입력·출력·캐시 토큰, 시간, 형식 오류율 비교(구독 사용량 조금, 약 10분). AI-15 예산 기본값도 이 결과로 정함 | 차이가 1.5배 미만이면 `--json-schema` 유지 |
+| SP-18 | 한글(hwp) 읽기: 이 맥의 hwp 15개·hwpx 2개로 ① pyhwp가 Intel 맥 + Python 3.14(또는 3.12)에서 설치·동작하는지 ② 직접 읽기(olefile + 압축 풀기)로 본문·표 안 글이 나오는지 ③ 배포용·암호 문서 비율 | 직접 읽기 → 미리보기 글(`PrvText`) → 이름만 |
+| SP-19 | 맥 글자 인식(Vision): 스캔 PDF·휴대폰으로 찍은 문서·스크린샷의 한국어 정확도와 쪽당 시간(Intel i9), launchd 백그라운드에서도 되는지. Claude 사진 읽기와 비교 | Claude 사진 읽기(사용량) |
 
 ## 12. 바뀐 내용
 
@@ -808,3 +885,4 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 | v0.6 | 2026-11-23 | 쓸모 기능 8개(§6.14, FR-U1~9): 코드 조각·주제 노트·해볼 것·빠른 찾기·오래된 정보·스크린샷(고른 것만 AI)·복습 카드·보내기용 요약 / 테이블·AI 작업·API·NFR-23·SP-14~15 |
 | v0.6.1 | 2026-11-23 | 이름 변경: 모아 → Starcompass(스타컴퍼스). `STARCOMPASS_DATA_DIR`(기본 `~/StarcompassData`), `starcompass.db`, `.starcompass.txt`, `starcompass-mcp`, 도구 `starcompass_*` |
 | v0.6.2 | 2026-11-24 | 전체 검토 반영(PRD v0.5.2, 결정 D4·D15~D17). **늘 켜 두기**: launchd 실행·놓친 작업 따라잡기(§6.15, FR-M7~8, NFR-26, SP-16). **백업**: iCloud Drive 암호화 사본(hdiutil), 데이터 폴더 iCloud 금지(FR-M3·M6, NFR-21·24, `backups`). **확인**: 승인 창구 `proposals` 하나(`category_suggestions`·`date_suggestions` 없앰, action 목록, dedupe_key), 동기화·정해진 청소 등급(FR-G10~11), 되돌리기 op 단위(`ops` 테이블, FR-E4), 셸 권한 프로그램 한계·Claude Code 금지 규칙 권장·Touch ID는 나중 선택지, 폰용 포트 분리(FR-G12), 토큰 v0.2로(FR-G4). **음악 파일**: iCloud에만 있는 파일은 내용 안 읽음(FR-F10), aif, 여러 음악 폴더·형식 필터, 로직 패키지 60초 묶음 처리·최근 Alternative·옆 `Audio Files`, 이름 규칙(NFC·`:`→`/`·같은 이름 다른 형식). **AI**: 사용량 예산(AI-15)·Claude Code 사용 중 양보(AI-16)·버전 감지(AI-17)·비밀값 가리기(AI-18, NFR-27), 묶음 정리 자료별 검사, `--verbose`, 사진은 stream-json 직접(SP-4). **검색**: 입력칸 Enter/⌘Enter(FR-S1), 색인 둘(`items_fts`·`chunks_fts`, FR-S13), 앞 검색 버리기(FR-S14), 단계 상태 3칸(FR-P16). **기타**: 받은 폴더 → 데이터 폴더 `inbox_done/`, 파일 이름 겹침 방지·NFC(NFR-25), 내부 주소 막기 모든 링크·리다이렉트(NFR-5), MCP 감싸기 탈출 방지, 시리 묻기 POST·로그에 검색어 안 남김(NFR-28), 번호 순서 정리, 확인된 사실 추가, SP-17 |
+| v0.7 | 2026-11-24 | 문서 파일 받기(PRD v0.6, 결정 D18·D19). §6.16 신설: 거절 없이 어떤 파일이든 받기, 내용으로 형식 판별, 형식별 글 꺼내기(PDF·스캔본·hwp·hwpx·Word·rtf·odt·html·pptx·xlsx·csv·사진·txt·md v0.1 / zip·eml v0.2 / Pages류 v0.3), 맥 글자 인식(Vision)·PDF 쪽 그리기(PDFKit), 위치 표시(`loc_label`), 원본 돌려주기, 이 자료에 묻기(`ask_item`), 문서 종류·형식으로 찾기, 문서 새 버전 묶기·긴 문서 부분별 요약(v0.2), 비공개 자료(`private`, 두 겹 검사). 포트 `TextRecognizer`·`PageRenderer`, 칸 추가(`items.private`·`file_format`, `contents.extract_method` 등, `chunks.loc_label`), FR-C3 다시 쓰기·C7 v0.1·C18~19·P21~26·S15·E8~9·G13, API 2개, NFR-29~31, SP-18~19, 파일 최대 200MB, 화면 끌어다 놓기는 연결에 안 씀 |
