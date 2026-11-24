@@ -223,8 +223,9 @@ class Search:
         results = []
         for s, it in scored[:limit]:
             snip = snippet(it, terms)
-            if normalize("".join(t for t, _ in snip)).strip(" …") == normalize(it["title"]).strip():
-                snip = []   # 제목과 똑같은 줄은 두 번 보이지 않게
+            title_n = normalize(it["title"])
+            if normalize("".join(t for t, _ in snip)).strip(" …") == title_n.strip() or any(t in title_n for t in terms):
+                snip = []   # 제목에 이미 보이면 요약 줄은 숨김(글자 적게)
             results.append(dict(item=it, score=round(s, 1), snippet=snip))
         subs = []
         for sid in related:

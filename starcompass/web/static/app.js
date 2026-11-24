@@ -46,7 +46,7 @@
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
     }).then(function (d) {
       add.value = ''; grow(add); pendingFly.push(d.id);
-      toast(URL_RE.test(text) ? '링크를 저장했어요' : '저장했어요');
+      toast('저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
   }
@@ -66,7 +66,7 @@
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
     }).then(function (d) {
       pendingFly = pendingFly.concat(d.ids);
-      toast('파일 ' + d.ids.length + '개를 저장했어요' + (priv ? ' · 비공개' : ''));
+      toast('파일 ' + d.ids.length + '개 저장됨' + (priv ? ' · 비공개' : ''));
       if (body.dataset.tab !== 'add') show('add');
       changed();
     }).catch(function (e) { toast(e.message); });
@@ -163,7 +163,7 @@
   $('seed').addEventListener('click', function () {
     $('seed').disabled = true;
     fetch('/api/seed', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
-      toast('예시 자료 ' + d.added + '개를 넣었어요'); $('seed').hidden = true; $('gear-pop').hidden = true; changed();
+      toast('예시 ' + d.added + '개 추가됨'); $('seed').hidden = true; $('gear-pop').hidden = true; changed();
     });
   });
 
@@ -181,7 +181,7 @@
     fetch('/api/categories', { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '만들지 못했어요'); return d; });
     }).then(function (d) {
-      toast((d.top ? d.cat : d.cat + ' › ' + d.sub) + ' 분류를 만들었어요');
+      toast((d.top ? d.cat : d.sub) + ' 추가됨');
       $('cat-name').value = ''; closeCatPop();
       if (d.top) {   // 다음에 열 때 '안에' 목록에도 보이게
         var o = document.createElement('option'); o.value = d.id; o.textContent = d.cat + ' 안에'; $('cat-parent').appendChild(o);
@@ -245,6 +245,7 @@
         variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
+        labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
           var w = window.innerWidth, free = Math.max(320, w - 500);
           return (free / 2) / w * 2 - 1;

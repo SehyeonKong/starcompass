@@ -1,16 +1,15 @@
 {% if items %}
-<p class="list-h">분류가 맞는지 봐 주세요 · {{ items|length }}</p>
 {% for it in items %}
 <form class="check" hx-post="/review/{{ it.id }}" hx-swap="none">
   <button type="button" class="check-title" data-item="{{ it.id }}">
-    <span class="shape {{ type_code(it.kind, it.file_name) }}" aria-hidden="true"></span><span>{{ it.title or '제목 없음' }}</span>
+    <span class="shape {{ type_code(it.kind, it.file_name) }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span><span>{{ it.title or '제목 없음' }}</span>
     {% if it.private %}<span class="tag">비공개</span>{% endif %}
   </button>
   <label class="sr" for="r{{ it.id }}">분류</label>
   <select id="r{{ it.id }}" name="sub_id">
     {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}
   </select>
-  <button class="pill" type="submit">확인</button>
+  <button class="ok" type="submit" aria-label="맞아요"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </form>
 {% endfor %}
 {% else %}

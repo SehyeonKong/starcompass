@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스타컴퍼스</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/vendor/htmx.min.js" defer></script>
 <script src="/static/vendor/three.min.js" defer></script>
@@ -37,13 +36,13 @@
     <div class="field hero">
       <label for="add-input" class="sr">넣을 것</label>
       <textarea id="add-input" rows="1" placeholder="링크, 메모, 무엇이든" spellcheck="false"></textarea>
+      <button class="clip" id="pick" type="button" aria-label="파일 넣기">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 8.6 9.1 14a3.6 3.6 0 0 1-5.1-5.1l5.6-5.6a2.4 2.4 0 0 1 3.4 3.4L7.4 12.3a1.2 1.2 0 0 1-1.7-1.7l5-5"/></svg>
+      </button>
+      <input type="file" id="file" multiple hidden>
       <button class="send" id="add-send" type="button" aria-label="저장">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-    </div>
-    <div class="under">
-      <button class="textbtn" id="pick" type="button">파일 고르기</button><span>또는 화면에 끌어다 놓기</span>
-      <input type="file" id="file" multiple hidden>
     </div>
     <div id="recent" class="card-list" hx-get="/f/recent" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
@@ -52,7 +51,6 @@
     <div class="field hero">
       <label for="find-input" class="sr">찾을 말</label>
       <input id="find-input" type="search" placeholder="무엇을 찾을까요?" autocomplete="off" spellcheck="false">
-      <kbd>⌘K</kbd>
     </div>
     <div id="results" class="card-list scroll"></div>
   </section>
@@ -75,13 +73,12 @@
 </aside>
 
 <div id="gear-pop" class="pop" hidden>
-  <p class="pop-h">지도 모양</p>
   <div class="seg" role="group" aria-label="모양">
     <button type="button" data-shape="stars" aria-pressed="false">별</button>
     <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
   </div>
   <label class="switch"><input type="checkbox" id="g-rich"><span>화려하게</span></label>
-  <label class="switch"><input type="checkbox" id="g-time"><span>시간순으로 펼치기</span></label>
+  <label class="switch"><input type="checkbox" id="g-time"><span>시간순</span></label>
   <button class="textbtn" id="seed" type="button" {% if counts.total %}hidden{% endif %}>예시 자료 넣어 보기</button>
 </div>
 
@@ -89,7 +86,6 @@
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 </button>
 <form id="cat-pop" class="pop cat-pop" hidden>
-  <p class="pop-h">새 분류</p>
   <label for="cat-name" class="sr">이름</label>
   <input id="cat-name" name="name" maxlength="20" placeholder="이름" autocomplete="off" required>
   <label for="cat-parent" class="sr">어디에</label>

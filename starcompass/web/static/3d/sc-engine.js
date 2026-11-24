@@ -803,7 +803,7 @@
     if (o.layer) sp.layers.set(o.layer);
     function draw() {
       var px = 44, ctx = cvs.getContext('2d');
-      var font = (o.weight || 500) + ' ' + px + 'px ' + (o.mono ? FONT_MONO : FONT_SANS);
+      var font = (o.weight || 500) + ' ' + px + 'px ' + (o.font || (o.mono ? FONT_MONO : FONT_SANS));
       ctx.font = font;
       var w = Math.ceil(ctx.measureText(text).width) + 24;
       cvs.width = w; cvs.height = Math.round(px * 1.5);
@@ -824,6 +824,15 @@
   function mount(canvas, stage, opts) {
     if (!T) throw new Error('three.js를 불러오지 못했어요');
     var V = Object.assign({}, VARIANTS[opts.variant] || VARIANTS.orbit);
+    // 이름표 글꼴·굵기·크기: 앱이 정함(labelFont, labelWeights [보통, 강조], labelScale)
+    var LF = opts.labelFont || null, LW = opts.labelWeights || null, LS = opts.labelScale || 1;
+    function mkLabel(text, o) {
+      o = Object.assign({}, o);
+      if (LF && !o.mono) o.font = LF;
+      if (LW) o.weight = (o.weight || 500) >= 600 ? LW[1] : LW[0];
+      o.h = (o.h || 2.4) * LS;
+      return makeLabel(text, o);
+    }
     var glow = V.look === 'glow', layout = V.layout, isOrbit = layout === 'orbit', isSolar = layout === 'solar';
     var tuned = isSolar || layout === 'stars';   // 최종 두 모양: 자료 점 크기 상한·은하수·가까운 이름만
     var hasStars = layout !== 'strata' && layout !== 'sphere';
@@ -955,7 +964,7 @@
     }
     function subLabelsFor(c) {
       c.subs.forEach(function (s) {
-        s.label = makeLabel(s.name, { h: isSolar ? 0.8 : tuned ? 1.0 : 1.35, color: TEXT2, weight: 400, opacity: 0.8, layer: LBL });
+        s.label = mkLabel(s.name, { h: isSolar ? 0.8 : tuned ? 1.0 : 1.35, color: TEXT2, weight: 400, opacity: 0.8, layer: LBL });
         decor.add(s.label); subLabels.push(s.label);
         s.label.userData.sub = s.gid; subTargets.push(s.label);
       });
@@ -1009,7 +1018,7 @@
           sh.visible = false; sh.position.copy(s.center); sh.userData.sub = s.gid; decor.add(sh); subTargets.push(sh);
           gapSeg(cons, c.center, s.center, coreR * 2.6, 1.0);
         });
-        var lb = makeLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
+        var lb = mkLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
         lb.position.copy(c.center).add(new T.Vector3(0, coreR * 3 + 1.8, 0)); lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb); catTargets.push(lb);
         pickSphere(c, i, 5.5);
@@ -1098,7 +1107,7 @@
           var mh = new T.Mesh(new T.SphereGeometry(0.9, 10, 8), new T.MeshBasicMaterial());   // 위성을 누르기 쉽게
           mh.visible = false; mh.userData.sub = s.gid; moon.add(mh); subTargets.push(mh);
         });
-        var lb = makeLabel(c.name, { h: 2.3, weight: 600, layer: LBL });
+        var lb = mkLabel(c.name, { h: 2.3, weight: 600, layer: LBL });
         lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb);
         catTargets.push(planet, lb);
@@ -1198,7 +1207,7 @@
           var orb = breathe(loop(op, lineMat(glow ? 0.15 : 0.2)), 'opacity', glow ? 0.15 : 0.2);
           decor.add(orb); breathers.push(orb);
         }
-        var lb = makeLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
+        var lb = mkLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
         lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb);
         catTargets.push(planet, ring, lb);
@@ -1236,7 +1245,7 @@
               color: base.clone().lerp(new T.Color(1, 1, 1), 0.35).multiplyScalar(0.26 + 0.2 * r()), alpha: 0.8, rot: r() * 6.28, seed: [r(), r()] });
           }
         });
-        var lb = makeLabel(c.name, { h: 2.8, weight: 600, layer: LBL });
+        var lb = mkLabel(c.name, { h: 2.8, weight: 600, layer: LBL });
         lb.position.copy(c.center).add(new T.Vector3(0, 13, 0)); lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb); catTargets.push(lb);
         pickSphere(c, i, 9);
@@ -1285,7 +1294,7 @@
         c.subs.forEach(function (s) {
           emit.push({ p: s.center.clone(), size: 3 + 2.5 * r(), color: lin('#E8A08C').lerp(base, 0.3).multiplyScalar(0.32), alpha: 0.85, rot: r() * 6.28, seed: [r(), r()] });
         });
-        var lb = makeLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
+        var lb = mkLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
         lb.position.copy(G.armPoint(i, G.R1 + 6)).add(new T.Vector3(0, 1.5, 0)); lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb); catTargets.push(lb);
         pickSphere(c, i, 6);
@@ -1310,20 +1319,20 @@
         for (var x = -W / 2 + 4; x < W / 2; x += 4) for (var z = -D / 2 + 4; z < D / 2; z += 4) dots.push(x, y, z);
         var dg = new T.BufferGeometry(); dg.setAttribute('position', new T.Float32BufferAttribute(dots, 3));
         decor.add(new T.Points(dg, new T.PointsMaterial({ color: 0x7D8AA3, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0.16, depthWrite: false })));
-        var lb = makeLabel(c.name, { h: 2.4, weight: 600, align: 'right' });
+        var lb = mkLabel(c.name, { h: 2.4, weight: 600, align: 'right' });
         lb.position.set(-W / 2 - 5.5, y, -D / 2); lb.userData.cat = i;
         decor.add(lb); catLabels.push(lb); catTargets.push(lb);
         c.subs.forEach(function (s) {
           var hw = 1.4;
           decor.add(loop([new T.Vector3(s.center.x - hw, y, -hw), new T.Vector3(s.center.x + hw, y, -hw), new T.Vector3(s.center.x + hw, y, hw), new T.Vector3(s.center.x - hw, y, hw)], lineMat(0.3)));
-          var sl = makeLabel(s.name, { h: 1.3, color: TEXT2, weight: 400, opacity: 0.8 });
+          var sl = mkLabel(s.name, { h: 1.3, color: TEXT2, weight: 400, opacity: 0.8 });
           sl.position.set(s.center.x, y + 0.2, D / 2 + 2.6); decor.add(sl); subLabels.push(sl);
         });
       });
       var by = M.cats[M.cats.length - 1].center.y - 0.2;
-      var t1 = makeLabel('최근', { h: 1.6, color: TEXT2, mono: true, align: 'left', opacity: 0 });
+      var t1 = mkLabel('최근', { h: 1.6, color: TEXT2, mono: true, align: 'left', opacity: 0 });
       t1.position.set(W / 2 + 2, by, D / 2 - 1.5); decor.add(t1); timeOnly.push(t1);
-      var t2 = makeLabel('오래전', { h: 1.6, color: TEXT2, mono: true, align: 'left', opacity: 0 });
+      var t2 = mkLabel('오래전', { h: 1.6, color: TEXT2, mono: true, align: 'left', opacity: 0 });
       t2.position.set(W / 2 + 2, by, -D / 2 + 1.5); decor.add(t2); timeOnly.push(t2);
       var axis = segs([W / 2 + 1, by, D / 2 - 1.5, W / 2 + 1, by, -D / 2 + 1.5], lineMat(0)); decor.add(axis); timeOnly.push(axis);
       memberMat.opacity = memberBase = 0;
@@ -1356,11 +1365,11 @@
           var p1 = sph(R * 1.002, l1, c.lon0), p2 = sph(R * 1.002, l2, c.lon0);
           bounds.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
         }
-        var lb = makeLabel(c.name, { h: 2.5, weight: 600 });
+        var lb = mkLabel(c.name, { h: 2.5, weight: 600 });
         lb.position.copy(sph(R * 1.34, 0.05, c.lonC)); lb.userData.cat = ci;
         decor.add(lb); catLabels.push(lb); catTargets.push(lb);
         c.subs.forEach(function (s) {
-          var sl = makeLabel(s.name, { h: 1.3, color: TEXT2, weight: 400, opacity: 0.8 });
+          var sl = mkLabel(s.name, { h: 1.3, color: TEXT2, weight: 400, opacity: 0.8 });
           sl.position.copy(sph(R * 1.05, 1.06, s.lonC)); decor.add(sl); subLabels.push(sl);
         });
       });
@@ -1893,7 +1902,9 @@
       Promise.all([
         document.fonts.load('600 44px "IBM Plex Sans KR"', '업무개발'),
         document.fonts.load('400 44px "IBM Plex Sans KR"', '브랜드'),
-        document.fonts.load('400 44px "IBM Plex Mono"', '0')
+        document.fonts.load('400 44px "IBM Plex Mono"', '0'),
+        LF ? document.fonts.load('300 44px ' + LF, '업무개발브랜드') : Promise.resolve(),
+        LF ? document.fonts.load('500 44px ' + LF, '업무개발브랜드') : Promise.resolve()
       ]).then(function () {
         if (disposed) return;
         catLabels.concat(subLabels, timeOnly).forEach(function (l) { if (l.userData.redraw) l.userData.redraw(); });

@@ -1,13 +1,12 @@
 <div class="result-wrap" data-hits="">
 {% if title %}
-<p class="list-h"><button type="button" class="textbtn" data-view="">← 전체</button> · {{ title }} {{ items|length }}</p>
+<p class="list-h"><button type="button" class="textbtn" data-view="">←</button> {{ title }}</p>
 {% for it in items %}{% include "_row.html" %}{% endfor %}
 {% else %}
 <div class="cats">
   {% for c in tree %}
-  <button type="button" class="cat" data-view="cat:{{ c.id }}"><span>{{ c.name }}</span><span class="n">{{ c.count }}</span></button>
+  <button type="button" class="cat" data-view="cat:{{ c.id }}"><span><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i>{{ c.name }}</span><span class="n">{{ c.count }}</span></button>
   {% endfor %}
 </div>
-{% if items %}<p class="list-h">최근</p>{% for it in items %}{% include "_row.html" %}{% endfor %}{% endif %}
 {% endif %}
 </div>

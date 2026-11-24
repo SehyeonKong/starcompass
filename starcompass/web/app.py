@@ -80,7 +80,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return await call_next(request)
 
     def ctx(request: Request, **kw):
-        return dict(request=request, tree=store.tree(), counts=store.counts(), **kw)
+        tree = store.tree()
+        cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
+        return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
 
     # ---------- 화면: 한 페이지 + 탭(넣기·찾기·지도·확인) ----------
     def prefs():

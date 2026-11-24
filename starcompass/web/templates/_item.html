@@ -2,7 +2,7 @@
 {% set ext = (it.file_name.rsplit('.', 1)[-1]|upper) if it.file_name and '.' in it.file_name else '' %}
 <article class="sheet" data-item-id="{{ it.id }}">
   <p class="crumb">
-    <span class="shape {{ tc }}" aria-hidden="true"></span>
+    <span class="shape {{ tc }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
     <span>{{ it.cat_name }}</span>{% if it.sub_name and it.sub_name != '모음' %}<span class="crumb-sep" aria-hidden="true">›</span><span>{{ it.sub_name }}</span>{% endif %}
     {% if it.private %}<span class="tag">비공개</span>{% endif %}
   </p>
@@ -11,7 +11,7 @@
     <label for="d-title" class="sr">제목</label>
     <textarea id="d-title" name="title" class="sheet-title" rows="2">{{ it.title }}</textarea>
   </form>
-  <p class="facts"><span>{{ TYPE_LABEL[tc] }}{% if ext %} · {{ ext }}{% endif %}</span><span class="mono">{{ it.created_at|date }}</span>{% if it.size %}<span class="mono">{{ it.size|size }}</span>{% endif %}</p>
+  <p class="facts"><span class="num">{{ it.created_at|md }}</span></p>
 
   {% if it.working %}<p class="live"><i aria-hidden="true"></i>정리 중</p>{% endif %}
   {% if it.summary %}<p class="lead">{{ it.summary }}</p>{% endif %}
@@ -25,36 +25,36 @@
 
   {% if it.needs_review %}
   <form class="notice" hx-post="/items/{{ it.id }}/ok" hx-target="#drawer-body">
-    <span>{{ '비공개라 분류를 직접 골라 주세요' if it.private else '분류가 맞는지 확인해 주세요' }}</span>
+    <span>분류 확인</span>
     <button class="btn-sub small" type="submit">맞아요</button>
   </form>
   {% endif %}
 
   <div class="props">
     <form class="prop" hx-post="/items/{{ it.id }}/move" hx-target="#drawer-body" hx-trigger="change">
-      <label for="d-sub" class="prop-k">분류</label>
+      <label for="d-sub" class="sr">분류</label>
       <select id="d-sub" name="sub_id">
         {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}
       </select>
     </form>
     {% if it.tags %}
-    <div class="prop"><span class="prop-k">태그</span><div class="chips">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div></div>
+    <div class="prop"><div class="chips">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div></div>
     {% endif %}
     <form class="prop top" hx-post="/items/{{ it.id }}/note" hx-target="#drawer-body" hx-trigger="change">
-      <label for="d-note" class="prop-k">메모</label>
-      <textarea id="d-note" name="body" rows="2" placeholder="떠오른 생각을 남겨 두세요">{{ it.note or '' }}</textarea>
+      <label for="d-note" class="sr">메모</label>
+      <textarea id="d-note" name="body" rows="2" placeholder="메모">{{ it.note or '' }}</textarea>
     </form>
   </div>
 
   {% if it.text and it.text.strip() != it.title.strip() %}
   <details class="body-box"><summary>본문 보기</summary><div>{{ it.text }}</div></details>
   {% endif %}
-  {% if it.extract_note or it.error %}<p class="fine">{{ it.extract_note or it.error }}</p>{% endif %}
+  {% if it.error %}<p class="fine">본문 못 가져옴</p>{% elif it.extract_note and not it.text %}<p class="fine">글 없음</p>{% endif %}
 
   {% if related %}
   <section class="rel">
     <h3>같은 분류</h3>
-    {% for r in related %}<button type="button" class="rel-item" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }}" aria-hidden="true"></span><span>{{ r.title }}</span></button>{% endfor %}
+    {% for r in related[:3] %}<button type="button" class="rel-item" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }} c{{ cat_idx.get(r.cat_id, 0) }}" aria-hidden="true"></span><span>{{ r.title }}</span></button>{% endfor %}
   </section>
   {% endif %}
 
