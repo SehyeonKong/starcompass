@@ -104,3 +104,16 @@ def test_calendar_month_navigation(app_env):
     c, _ = app_env
     nxt = c.get("/f/cal", params={"ym": "2026-12"}).text
     assert 'aria-label="2026년 12월"' in nxt and 'data-ym="2027-01"' in nxt and 'data-ym="2026-11"' in nxt
+
+
+def test_after_hook_failure_keeps_item_done(tmp_path):
+    from starcompass.adapters.extractors import BasicExtractor
+    from starcompass.adapters.rule_enricher import RuleEnricher
+    from starcompass.services import Ingest
+    from starcompass.store import Store
+    store = Store(str(tmp_path / "t.db"))
+    ing = Ingest(store, FakeFetcher(), BasicExtractor(), RuleEnricher(), FakeClock(NOW), str(tmp_path / "f"))
+    ing.after = lambda iid: 1 / 0
+    iid = ing.add_text("과제 마감 12/3")
+    it = store.get(iid)
+    assert it["index_state"] == "done" and not it["error"]

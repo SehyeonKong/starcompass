@@ -112,7 +112,11 @@ class Ingest:
         self.store.reindex(iid)
         self.store.set_state(iid, now(), index_state=DONE)
         if self.after:
-            self.after(iid)
+            try:
+                self.after(iid)          # 기한 찾기가 실패해도 자료 정리는 끝난 것
+            except Exception:
+                import logging
+                logging.getLogger("starcompass").exception("정리 뒤 작업 실패 %s", iid)
 
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
         if it["kind"] == KIND_LINK:

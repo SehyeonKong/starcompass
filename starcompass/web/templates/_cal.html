@@ -5,7 +5,7 @@
     <button type="button" class="round sm" data-ym="{{ m.next }}" aria-label="다음 달"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6 4.5 9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button type="button" class="textbtn cal-today" data-ym="" data-day="">오늘</button>
   </div>
-  <div class="cal-grid" role="grid" aria-label="{{ m.first.year }}년 {{ m.first.month }}월">
+  <div class="cal-grid" role="group" aria-label="{{ m.first.year }}년 {{ m.first.month }}월">
     {% for w in ['일','월','화','수','목','금','토'] %}<span class="cal-wd{% if loop.first %} sun{% endif %}">{{ w }}</span>{% endfor %}
     {% for week in m.weeks %}{% for c in week %}
     <button type="button" class="cal-day{% if c.other %} other{% endif %}{% if c.today %} today{% endif %}{% if c.sel %} sel{% endif %}{% if loop.first %} sun{% endif %}"
