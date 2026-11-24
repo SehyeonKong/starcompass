@@ -117,6 +117,12 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         related = [r for r in store.list(limit=6, sub_id=it["sub_id"]) if r["id"] != iid][:4]
         return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, related=related))
 
+    @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
+    def sub_fragment(request: Request, sub_id: int):
+        cat, sub = store.sub_path(sub_id)
+        items = store.list(limit=300, sub_id=sub_id)
+        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+
     @app.get("/items/{iid}")
     def item_page(iid: int):
         return RedirectResponse(f"/#item={iid}")

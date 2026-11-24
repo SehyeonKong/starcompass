@@ -65,7 +65,7 @@
       var cat = { idx: ci, id: c.id, name: c.name, subs: [], items: [] };
       cats.push(cat);
       c.subs.forEach(function (s) {
-        var sub = { idx: cat.subs.length, gid: subs.length, name: s.name, cat: ci, tags: s.tags || [], items: [] };
+        var sub = { idx: cat.subs.length, gid: subs.length, name: s.name, cat: ci, tags: s.tags || [], items: [], ref: s.id != null ? s.id : null };
         cat.subs.push(sub); subs.push(sub);
         s.items.forEach(function (it) {
           var item = { id: items.length, title: it[0], type: TYPE_CODE[it[1]] || 0, cat: ci, sub: sub.gid,
@@ -931,7 +931,7 @@
 
     /* 장식·선 */
     var decor = new T.Group(); content.add(decor);
-    var catTargets = [];
+    var catTargets = [], subTargets = [];   // subTargets: 카테고리에 들어간 뒤 누를 수 있는 소분류(이름표·위성·작은 별)
     var catLabels = [], subLabels = [], breathers = [], billboards = [], timeOnly = [];
     var memberLines = null, memberMat = lineMat(0.05), memberBase = 0;
     // 묶음 선(곡 카드↔메모): 은하에서는 팔을 가로질러 긁힌 자국처럼 보여서 끔
@@ -957,6 +957,7 @@
       c.subs.forEach(function (s) {
         s.label = makeLabel(s.name, { h: isSolar ? 0.8 : tuned ? 1.0 : 1.35, color: TEXT2, weight: 400, opacity: 0.8, layer: LBL });
         decor.add(s.label); subLabels.push(s.label);
+        s.label.userData.sub = s.gid; subTargets.push(s.label);
       });
     }
 
@@ -1004,6 +1005,8 @@
           var sc = col.clone().lerp(WHITE_S, 0.3);
           var ss = starSprite(sc, 0.3, 4.5, glow ? 1.7 : 0.9, glow ? 0.3 : 0.75);
           ss.position.copy(s.center); decor.add(ss); billboards.push(ss);
+          var sh = new T.Mesh(new T.SphereGeometry(1.6, 10, 8), new T.MeshBasicMaterial());
+          sh.visible = false; sh.position.copy(s.center); sh.userData.sub = s.gid; decor.add(sh); subTargets.push(sh);
           gapSeg(cons, c.center, s.center, coreR * 2.6, 1.0);
         });
         var lb = makeLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
@@ -1092,6 +1095,8 @@
           sys.add(s.trail);
           var moon = solarBody(0.16 + 0.035 * Math.cbrt(s.items.length), moonCol, 0.71 + i * 0.3 + j * 0.11, 1, glow ? 0.03 : 0.08);
           decor.add(moon); s.moon = moon; moons.push(moon);
+          var mh = new T.Mesh(new T.SphereGeometry(0.9, 10, 8), new T.MeshBasicMaterial());   // 위성을 누르기 쉽게
+          mh.visible = false; mh.userData.sub = s.gid; moon.add(mh); subTargets.push(mh);
         });
         var lb = makeLabel(c.name, { h: 2.3, weight: 600, layer: LBL });
         lb.userData.cat = i;
@@ -1435,7 +1440,7 @@
     var cam = { yaw: V.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() };
     if (opts.view) { cam.yaw = opts.view.yaw; cam.pitch = opts.view.pitch; cam.dist = clamp(opts.view.dist, V.minDist, V.maxDist); }
     var anim = null, mixAnim = null, mix = 0, timeView = false, focused = false;
-    var catFirst = !!opts.catFirst, focusedCat = -1, itemView = null;   // catFirst: 전체 화면에선 카테고리만, 들어간 뒤에 자료
+    var catFirst = !!opts.catFirst, focusedCat = -1, itemView = null, subView = null;   // catFirst: 전체 화면에선 카테고리만, 들어간 뒤에 자료
     var selected = null, searchSet = null, flash = new Float32Array(N);
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false;
@@ -1518,7 +1523,7 @@
     function focusCat(ci) {
       if (!M.cats[ci]) return;
       touch();
-      focused = true; focusedCat = ci; itemView = null;
+      focused = true; focusedCat = ci; itemView = null; subView = null;
       if (isSolar) revF = 0;
       animateTo(catViewFor(ci), 0.8);
     }
@@ -1536,14 +1541,43 @@
       var sx = typeof opts.itemScreenX === 'function' ? opts.itemScreenX() : (opts.itemScreenX != null ? opts.itemScreenX : -0.33);
       animateTo({ yaw: base.yaw, pitch: base.pitch, dist: d, target: wp.add(new T.Vector3(-sx * halfW, 0, 0)) }, 0.8);
     }
+    function sideView(world, d, base) {   // world 점을 화면 한쪽(서랍 반대편)에 두는 시점
+      var halfW = d * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
+      var sx = typeof opts.itemScreenX === 'function' ? opts.itemScreenX() : (opts.itemScreenX != null ? opts.itemScreenX : -0.33);
+      return { yaw: base.yaw, pitch: base.pitch, dist: d, target: world.add(new T.Vector3(-sx * halfW, 0, 0)) };
+    }
+    function focusSub(g, silent) {
+      var sb = M.subs[g]; if (!sb) return;
+      touch(); subView = { g: g }; itemView = null;
+      if (selected != null) { selected = null; updateHL(); rebuildLines(); }
+      if (isSolar) { revF = 0; moonF = 0; }
+      if (!focused || focusedCat !== sb.cat) { focused = true; focusedCat = sb.cat; }
+      var base = focused && !anim ? { yaw: cam.yaw, pitch: cam.pitch } : catViewFor(sb.cat);
+      var sy = spinner.rotation.y, sp = pivot.rotation.x;
+      spinner.rotation.y = base.yaw; pivot.rotation.x = base.pitch; scene.updateMatrixWorld(true);
+      var wp = content.localToWorld(sb.center.clone());
+      spinner.rotation.y = sy; pivot.rotation.x = sp; scene.updateMatrixWorld(true);
+      animateTo(sideView(wp, isSolar ? 16 : 20, base), 0.8);
+      if (!silent && opts.onSubSelect) {
+        var c = M.cats[sb.cat];
+        opts.onSubSelect({ ref: sb.ref, name: sb.name, cat: c.name, count: sb.items.length });
+      }
+    }
+    function quietDeselect() { if (selected != null) { selected = null; updateHL(); rebuildLines(); } }
+    function backToCat() {
+      itemView = null; subView = null;
+      quietDeselect();
+      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 0.7); }
+    }
     function unfocusItem() {
       if (!itemView) return;
       itemView = null;
-      if (selected != null) select(null);
+      quietDeselect();
+      if (subView) { focusSub(subView.g, true); return; }   // 소분류에서 왔으면 소분류로
       if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 0.7); }
     }
     function reset() {
-      touch(); focused = false; focusedCat = -1; itemView = null;
+      touch(); focused = false; focusedCat = -1; itemView = null; subView = null;
       animateTo({ yaw: cam.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() }, 0.8);
     }
     function touch() { lastInteract = t; spinF = 0; }
@@ -1665,6 +1699,16 @@
       var ndc = new T.Vector2(x / W * 2 - 1, -(y / H) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       raycaster.params.Points.threshold = 0.55 * cam.dist / 100;
+      var subHit = null;
+      if (catFirst && focused) {
+        var sh = raycaster.intersectObjects(subTargets, false);
+        for (var q = 0; q < sh.length; q++) {
+          var o = sh[q].object, g = o.userData.sub;
+          if (g == null || M.subs[g].cat !== focusedCat) continue;
+          if (o.isSprite) { if (o.visible && o.material.opacity > 0.1) return { sub: g }; }   // 보이는 이름표는 가장 먼저
+          else if (subHit == null) subHit = g;
+        }
+      }
       var hits = catFirst && !focused ? [] : raycaster.intersectObject(points, false), best = -1, bd = 1e9;
       for (var k = 0; k < hits.length; k++) {
         var i = hits[k].index;
@@ -1675,6 +1719,7 @@
         if (d < bd) { bd = d; best = i; }
       }
       if (best >= 0) return { item: best };
+      if (subHit != null) return { sub: subHit };
       var ch = raycaster.intersectObjects(catTargets, false);
       for (k = 0; k < ch.length; k++) if (ch[k].object.userData.cat != null) return { cat: ch[k].object.userData.cat };
       return {};
@@ -1683,8 +1728,9 @@
       var rect = canvas.getBoundingClientRect();
       var h = pick(e.clientX - rect.left, e.clientY - rect.top);
       if (h.item != null) { select(h.item); if (catFirst) focusItem(h.item); }
+      else if (h.sub != null) focusSub(h.sub);
       else if (h.cat != null) { if (!(catFirst && h.cat === focusedCat && !itemView)) { if (selected != null) select(null); focusCat(h.cat); } }
-      else if (catFirst && itemView) unfocusItem();
+      else if (catFirst && (itemView || subView)) { backToCat(); if (opts.onBack) opts.onBack(); }
       else select(null);
     }
 
@@ -1752,7 +1798,7 @@
         // 행성은 각자 궤도로 공전 (안쪽일수록 빠름), 대분류를 보고 있으면 그 사이 멈춤
         var on = cfg.orbit && !reduced, ease = Math.min(1, dt * 1.2), two = Math.PI * 2;
         revF += ((on && !focused ? 1 : 0) - revF) * ease;
-        moonF += ((on && !itemView ? 1 : 0) - moonF) * ease;
+        moonF += ((on && !itemView && !subView ? 1 : 0) - moonF) * ease;
         M.cats.forEach(function (c) { c.ang += dt * revF * two / (cfg.rev * 5 * c.rel); });
         M.subs.forEach(function (s) { s.ang += dt * moonF * two / (cfg.rev * 0.5 * s.rel); });
         if (belt) belt.rotation.y -= dt * revF * two / (cfg.rev * 5 * M.belt.rel);
@@ -1792,10 +1838,10 @@
       var qi = content.getWorldQuaternion(new T.Quaternion()).invert();
       billboards.forEach(function (o) { o.quaternion.copy(qi); });
 
-      catLabels.forEach(function (l) { l.visible = labelsOn && !itemView; });
+      catLabels.forEach(function (l) { l.visible = labelsOn && !itemView && !subView; });
       if (!labelsOn) subLabels.forEach(function (l) { l.visible = false; });
-      else if (itemView) {   // 자료를 보는 동안: 그 자료의 소분류 이름만
-        var keep = M.subs[M.items[itemView.i].sub].label;
+      else if (itemView || subView) {   // 자료·소분류를 보는 동안: 그 소분류 이름만
+        var keep = M.subs[itemView ? M.items[itemView.i].sub : subView.g].label;
         subLabels.forEach(function (l) { l.visible = l === keep; if (l === keep) l.material.opacity = 0.75; });
       } else if (tuned) {   // 카메라에서 가까운 소분류 이름만
         var cpos = camera.getWorldPosition(_cw), near = isSolar ? 48 : 62;
@@ -1831,7 +1877,7 @@
 
       if (hoverReq && !drag) {
         var h = pick(hoverReq.x, hoverReq.y), hr = hoverReq; hoverReq = null;
-        var hi = h.item != null ? h.item : -1, hc = h.cat != null ? h.cat : -1;
+        var hi = h.item != null ? h.item : -1, hc = h.cat != null ? h.cat : (h.sub != null ? -2 : -1);
         if (hi !== hovered) {
           hovered = hi;
           if (opts.onHover) opts.onHover(hi >= 0 ? info(hi) : null, hr.x, hr.y, W, H);
@@ -1874,13 +1920,15 @@
       setLabels: function (on) { labelsOn = !!on; },
       showRef: function (ref) {   // '지도에서': 그 카테고리로 들어가 자료를 한쪽에 두고 보여 줌
         for (var k = 0; k < N; k++) if (M.items[k].ref === ref) {
-          var cv = catViewFor(M.items[k].cat);
+          var cv = subView && focusedCat === M.items[k].cat ? { yaw: cam.yaw, pitch: cam.pitch } : catViewFor(M.items[k].cat);
           focused = true; focusedCat = M.items[k].cat; if (isSolar) revF = 0;
           select(k); focusItem(k, cv); return true;
         }
         return false;
       },
       unfocusItem: unfocusItem,
+      backToCat: backToCat,
+      focusSubRef: function (ref) { for (var g = 0; g < M.subs.length; g++) if (M.subs[g].ref === ref) { focusSub(g, true); return true; } return false; },
       isFocused: function () { return focused; },
       view: function () { return { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist }; },
       selectRef: function (ref) { for (var k = 0; k < N; k++) if (M.items[k].ref === ref) { select(k); return true; } return false; },

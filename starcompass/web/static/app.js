@@ -7,7 +7,7 @@
   var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
-  var ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
+  var curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
   /* ---------- 탭 ---------- */
   var TABS = ['add', 'find', 'map', 'check'];
@@ -101,15 +101,28 @@
   });
 
   /* ---------- 서랍(자료 하나) ---------- */
-  function openDrawer(id) {
+  var fromSub = null;   // 지도에서 소분류 → 자료로 들어왔으면 {id, name}
+  function openDrawer(id, sub) {
+    fromSub = sub || null;
+    $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
     $('drawer').hidden = false; body.classList.add('drawer-open');
     htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
     if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
   }
+  function openSubDrawer(subId) {
+    fromSub = null; $('drawer-back').hidden = true;
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/sub/' + subId, { target: '#drawer-body', swap: 'innerHTML' });
+  }
+  $('drawer-back').addEventListener('click', function () {   // 자료 → 소분류 목록으로
+    if (!fromSub) return;
+    var s = fromSub; openSubDrawer(s.id);
+    if (ctrl && body.dataset.tab === 'map') ctrl.unfocusItem();
+  });
   function closeDrawer() {
     if ($('drawer').hidden) return;
-    $('drawer').hidden = true; body.classList.remove('drawer-open');
-    if (ctrl && body.dataset.tab === 'map') ctrl.unfocusItem();   // 카테고리 화면으로 돌아감
+    $('drawer').hidden = true; body.classList.remove('drawer-open'); fromSub = null; curSub = null; $('drawer-back').hidden = true;
+    if (ctrl && body.dataset.tab === 'map') ctrl.backToCat();   // 카테고리 화면으로 돌아감
     if (ctrl && body.dataset.tab === 'find') highlightResults();
     else if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([]);
   }
@@ -119,7 +132,16 @@
   /* ---------- 클릭 모음 ---------- */
   document.addEventListener('click', function (e) {
     var it = e.target.closest('[data-item]');
-    if (it) { openDrawer(it.getAttribute('data-item')); return; }
+    if (it) {
+      var id = Number(it.getAttribute('data-item')), fs = it.getAttribute('data-from-sub');
+      var sheet = it.closest('.sub-sheet'), sub = fs && sheet ? { id: Number(fs), name: sheet.dataset.subName } : null;
+      if (ctrl && body.dataset.tab === 'map') {   // 지도에서도 그 자료로 (서랍은 onSelect가 엶)
+        curSub = sub ? { ref: sub.id, name: sub.name } : null;
+        if (ctrl.showRef(id)) return;
+      }
+      openDrawer(id, sub);
+      return;
+    }
     var v = e.target.closest('[data-view]');
     if (v) { runSearch('', v.getAttribute('data-view')); return; }
     var m = e.target.closest('[data-show-on-map]');
@@ -235,8 +257,13 @@
         },
         onSelect: function (it) {
           if (body.dataset.tab !== 'map') return;
-          if (it && it.ref != null) openDrawer(it.ref); else if (!$('drawer').hidden) closeDrawer();
+          if (it && it.ref != null) {
+            var sub = curSub && it.path.indexOf(curSub.name) >= 0 ? { id: curSub.ref, name: curSub.name } : null;
+            openDrawer(it.ref, sub);
+          } else if (!$('drawer').hidden) closeDrawer();
         },
+        onSubSelect: function (s) { curSub = s; if (s.ref != null) openSubDrawer(s.ref); },
+        onBack: function () { curSub = null; closeDrawer(); },
         onNew: function () {}
       });
       if (body.dataset.tab === 'find') highlightResults();
@@ -280,6 +307,7 @@
   });
 
   window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
+  window.scSub = function (ref, name) { curSub = { ref: ref, name: name }; ctrl.focusSubRef(ref); openSubDrawer(ref); };
 
   /* ---------- 시작 ---------- */
   function start() {

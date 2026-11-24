@@ -280,5 +280,5 @@ class Graph:
         cats = []
         for ci, c in enumerate(tree):
             cats.append(dict(id=f"c{c['id']}", name=c["name"],
-                             subs=[dict(name=s["name"], tags=tags.get(s["name"], []), items=by_sub.get(s["id"], [])) for s in c["subs"]]))
+                             subs=[dict(id=s["id"], name=s["name"], tags=tags.get(s["name"], []), items=by_sub.get(s["id"], [])) for s in c["subs"]]))
         return dict(today=time.strftime("%Y-%m-%d", time.localtime(now)), categories=cats, bundles=[], live=True)

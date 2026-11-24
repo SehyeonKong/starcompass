@@ -100,3 +100,12 @@ def test_add_category_api_and_graph(client):
     assert "독서 안에" not in client.get("/").text or True
     iid = client.post("/api/text", data={"text": "독서 메모\n이번 달 세 권"}).json()["id"]
     assert client.app.state.store.get(iid)["cat_name"] == "독서"
+
+
+def test_sub_drawer_lists_items(client):
+    iid = client.post("/api/text", data={"text": "요리 레시피 메모\n된장찌개 비율"}).json()["id"]
+    sub = client.app.state.store.get(iid)["sub_id"]
+    t = client.get(f"/f/sub/{sub}").text
+    assert "요리·장보기" in t and f'data-item="{iid}"' in t and f'data-from-sub="{sub}"' in t
+    g = client.get("/api/graph").json()
+    assert any(s.get("id") == sub for c in g["categories"] for s in c["subs"])

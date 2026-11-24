@@ -1,0 +1,17 @@
+<section class="sheet sub-sheet" data-sub-id="{{ sub_id }}" data-sub-name="{{ sub }}">
+  <p class="crumb"><span>{{ cat }}</span></p>
+  <h2 class="sub-title">{{ sub }}</h2>
+  <p class="facts"><span>자료 {{ items|length }}개</span></p>
+  {% if items %}
+  <div class="sub-list">
+    {% for it in items %}
+    <button type="button" class="sub-item" data-item="{{ it.id }}" data-from-sub="{{ sub_id }}">
+      <span class="shape {{ type_code(it.kind, it.file_name) }}" aria-hidden="true"></span>
+      <span class="sub-item-main"><span class="sub-item-title">{{ it.title or '제목 없음' }}</span>
+        {% if it.summary and it.summary.strip() != it.title.strip() %}<span class="sub-item-sum">{{ it.summary }}</span>{% endif %}</span>
+      <span class="date">{{ it.created_at|md }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% else %}<p class="lead dim">아직 자료가 없어요</p>{% endif %}
+</section>
