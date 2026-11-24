@@ -175,7 +175,7 @@ def terms_of(q: str) -> list[str]:
             if len(w) > len(p) + 1 and w.endswith(p):
                 w = w[: -len(p)]
                 break
-        if w and w not in STOP and w not in out:
+        if w and w not in STOP and w not in out and not re.fullmatch(r"[\d\W_]+", w):   # 숫자만 있는 낱말은 빼기
             out.append(w)
     return out
 
@@ -322,20 +322,20 @@ class Calendar:
         a = _dt(days[0].year, days[0].month, days[0].day).timestamp()
         b = (_dt(days[-1].year, days[-1].month, days[-1].day) + _td(days=1)).timestamp()
         evs = self.store.events_between(a, b)
-        count: dict[_date, int] = {}
+        count: dict[_date, list] = {}
         for e in evs:
             d0 = _dt.fromtimestamp(e["start_at"]).date()
             d1 = _dt.fromtimestamp(e["end_at"] - 1).date()
             d = d0
             while d <= d1 and d <= days[-1]:
-                count[d] = count.get(d, 0) + 1
+                count.setdefault(d, []).append("due" if e.get("kind") == "deadline" and not e.get("done_at") else "ev")
                 d += _td(days=1)
         weeks = [days[i:i + 7] for i in range(0, 42, 7)]
         if weeks[-1][0].month != first.month:
             weeks = weeks[:-1]
         prev = (first - _td(days=1)).replace(day=1)
         nxt = (first + _td(days=32)).replace(day=1)
-        cells = [[dict(d=d, iso=d.isoformat(), n=count.get(d, 0), other=d.month != first.month, today=d == today, sel=d == chosen) for d in w] for w in weeks]
+        cells = [[dict(d=d, iso=d.isoformat(), n=len(count.get(d, [])), dots=sorted(count.get(d, []))[:3], other=d.month != first.month, today=d == today, sel=d == chosen) for d in w] for w in weeks]
         return dict(first=first, chosen=chosen, weeks=cells, prev=prev.strftime("%Y-%m"), next=nxt.strftime("%Y-%m"),
                     ym=first.strftime("%Y-%m"), day_label=f"{chosen.month}월 {chosen.day}일 {WEEKDAY[chosen.weekday()]}",
                     events=self.day(chosen))

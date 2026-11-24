@@ -5,7 +5,7 @@ import html as htmllib
 import os
 import re
 
-from ..domain import Extracted
+from ..domain import IMAGE_EXTS, Extracted
 
 TEXT_EXTS = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".log"}
 HTML_EXTS = {".html", ".htm"}
@@ -39,6 +39,9 @@ def html_to_text(html: str) -> str:
 
 
 class BasicExtractor:
+    def __init__(self, ocr=None):
+        self.ocr = ocr   # 사진 글자 읽기(없으면 원본만 저장)
+
     def extract_html(self, html: str, url: str) -> Extracted:
         title = _meta(html, "og:title", "twitter:title")
         if not title:
@@ -64,6 +67,9 @@ class BasicExtractor:
             if ext in HTML_EXTS:
                 with open(path, "rb") as f:
                     return self.extract_html(_decode(f.read()), file_name)
+            if ext in IMAGE_EXTS and self.ocr:
+                text = self.ocr.read(path)[:MAX_TEXT]
+                return Extracted(stem, text, "ocr", "" if text else "사진에서 글자를 찾지 못함")
             if ext == ".pdf":
                 from pypdf import PdfReader
                 reader = PdfReader(path)

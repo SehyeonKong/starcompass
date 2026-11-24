@@ -263,7 +263,7 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .dl-title { font-size: 15px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dl-sub { font-size: 12px; color: var(--t3); }
 .dl form { display: contents; }
-.list-h.sep { margin-top: 22px; }
+.dl-list + .check { margin-top: 20px; }
 .ev.due .ev-time { color: #F4A259; } .ev.done .ev-title { color: var(--t3); text-decoration: line-through; }
 .ev-src { font-size: 11px; color: var(--t3); border: 1px solid var(--line2); border-radius: 8px; padding: 0 6px; }
 .evdot.due { background: #F4A259; }
@@ -275,3 +275,5 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .lms input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 13px; outline: none; }
 .lms-row { display: flex; align-items: center; gap: 6px; } .lms-row .fine { flex: 1; margin: 0; font-size: 12px; }
 .lms .pill { height: 30px; padding: 0 12px; font-size: 12px; }
+
+.cal-day .dots i.due { background: #F4A259; }

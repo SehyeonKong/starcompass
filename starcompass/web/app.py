@@ -17,6 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
+from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
@@ -34,7 +35,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="정리") if background else None
-    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
+    ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
+    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
 
     def safe_process(iid: int) -> None:
         try:

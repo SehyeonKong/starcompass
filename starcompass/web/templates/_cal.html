@@ -11,7 +11,7 @@
     <button type="button" class="cal-day{% if c.other %} other{% endif %}{% if c.today %} today{% endif %}{% if c.sel %} sel{% endif %}{% if loop.first %} sun{% endif %}"
       data-day="{{ c.iso }}" data-ym="{{ m.ym }}" aria-pressed="{{ 'true' if c.sel else 'false' }}" aria-label="{{ c.d.month }}월 {{ c.d.day }}일{% if c.n %} 일정 {{ c.n }}개{% endif %}">
       <span class="num">{{ c.d.day }}</span>
-      <span class="dots" aria-hidden="true">{% for _ in range([c.n, 3]|min) %}<i></i>{% endfor %}</span>
+      <span class="dots" aria-hidden="true">{% for k in c.dots %}<i class="{{ k }}"></i>{% endfor %}</span>
     </button>
     {% endfor %}{% endfor %}
   </div>

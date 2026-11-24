@@ -18,7 +18,6 @@
 </div>
 {% endif %}
 {% if items %}
-{% if dl %}<p class="list-h sep">분류</p>{% endif %}
 {% for it in items %}
 <form class="check" hx-post="/review/{{ it.id }}" hx-swap="none">
   <button type="button" class="check-title" data-item="{{ it.id }}">
