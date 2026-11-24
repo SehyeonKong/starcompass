@@ -3,6 +3,7 @@
 PRD §7.2 · SRS §6.17의 3D 구조 화면 시안. 실제 앱 코드가 아니라 방향을 고르기 위한 시안이다.
 
 - 시안 캔버스(비공개): https://claude.ai/artifact/Kd5KyZZnN2tABJWUKExzCV
+- `Final.dc.html`: **최종** — 별·태양계 두 모양을 머리줄에서 골라 쓰고 화려하게 켜고 끄기
 - `sc-engine.js`: three.js r147 엔진. 시안 A 궤도·B 지층·C 천구·D 빛나는 궤도·E 성운·F 은하·A-1 별·A-2 궤도 맞춤(태양계)
 - `sc-data.js`: 예시 자료 99개
 - `*.dc.html`: 캔버스 화판(캔버스 쪽 `support.js`가 있어야 열림)

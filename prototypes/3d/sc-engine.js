@@ -825,6 +825,7 @@
     if (!T) throw new Error('three.js를 불러오지 못했어요');
     var V = Object.assign({}, VARIANTS[opts.variant] || VARIANTS.orbit);
     var glow = V.look === 'glow', layout = V.layout, isOrbit = layout === 'orbit', isSolar = layout === 'solar';
+    var tuned = isSolar || layout === 'stars';   // 최종 두 모양: 자료 점 크기 상한·은하수·가까운 이름만
     var hasStars = layout !== 'strata' && layout !== 'sphere';
     var Q = QUALITY[opts.quality] || (glow ? QUALITY['보통'] : QUALITY['높음']);
     var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -866,12 +867,12 @@
     var starField = null;
     if (hasStars) {
       var bandQ = null;
-      if (isSolar) {   // 은하수가 행성계 뒤 위쪽을 비스듬히 지나가게
+      if (tuned) {   // 은하수가 뒤 위쪽을 비스듬히 지나가게
         var unPitch = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -V.pitch * 0.5);
         var bd = new T.Vector3(-0.55, 0.32, -0.8).normalize().applyQuaternion(unPitch), be = new T.Vector3(0.7, 0.06, -0.7).normalize().applyQuaternion(unPitch);
         bandQ = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), bd.clone().cross(be).normalize());
       }
-      starField = buildStars(glow ? Math.round((isSolar ? 9000 : 7000) * Q.qp) : 2400, starUniforms, glow, Q.qp, isSolar ? 3.2 : 1, bandQ);
+      starField = buildStars(glow ? Math.round((tuned ? 9000 : 7000) * Q.qp) : 2400, starUniforms, glow, Q.qp, tuned ? 3.2 : 1, bandQ);
       starField.visible = cfg.stars > 0.01; scene.add(starField);
     }
 
@@ -919,7 +920,7 @@
       var c = new T.Color();
       M.items.forEach(function (it, i) {
         c.set(catTint(it.cat));
-        if (glow) { c.convertSRGBToLinear(); c.lerp(WHITE, isSolar ? 0.1 + it.whiten * 0.7 : 0.3 + it.whiten * 1.6); }
+        if (glow) { c.convertSRGBToLinear(); c.lerp(WHITE, tuned ? 0.1 + it.whiten * 0.7 : 0.3 + it.whiten * 1.6); }
         else if (isOrbit || isSolar || layout === 'stars') c.lerp(WHITE, it.whiten);
         if (it.synthetic) c.lerp(DIM, 0.35);
         aColor[i * 3] = c.r; aColor[i * 3 + 1] = c.g; aColor[i * 3 + 2] = c.b;
@@ -954,7 +955,7 @@
     }
     function subLabelsFor(c) {
       c.subs.forEach(function (s) {
-        s.label = makeLabel(s.name, { h: isSolar ? 0.8 : 1.35, color: TEXT2, weight: 400, opacity: 0.8, layer: LBL });
+        s.label = makeLabel(s.name, { h: isSolar ? 0.8 : tuned ? 1.0 : 1.35, color: TEXT2, weight: 400, opacity: 0.8, layer: LBL });
         decor.add(s.label); subLabels.push(s.label);
       });
     }
@@ -989,18 +990,19 @@
 
     /* A-1 별: 큰 별(대분류) — 작은 별(소분류)을 별자리 선으로 잇고, 둘레 별 무리가 자료 */
     function buildStarsDecor() {
-      addCenter(1.15);
+      if (glow) addSun(1.6, false); else addCenter(1.15);
+      uniforms.uItemGain.value = glow ? 0.45 : 1; uniforms.uItemSize.value = 0.7;
       var bearing = [], cons = [], WHITE_S = new T.Color(1, 1, 1);
       M.cats.forEach(function (c, i) {
         var col = glow ? lin(COSMIC[i]) : new T.Color(catTint(i));
         var coreR = 0.5 + 0.16 * Math.log10(c.items.length + 1);
-        var st = breathe(starSprite(col, coreR, 5, glow ? 6.0 : 1.0, glow ? 0.7 : 1.0), 'scale', 1);
+        var st = breathe(starSprite(col, coreR, 5, glow ? 2.4 : 1.0, glow ? 0.5 : 1.0), 'scale', 1);
         st.position.copy(c.center); st.userData.cat = i;
         decor.add(st); billboards.push(st); breathers.push(st);
         gapSeg(bearing, new T.Vector3(), c.center, 5.2, coreR * 3);
         c.subs.forEach(function (s) {
           var sc = col.clone().lerp(WHITE_S, 0.3);
-          var ss = starSprite(sc, 0.3, 4.5, glow ? 3.4 : 0.9, glow ? 0.45 : 0.75);
+          var ss = starSprite(sc, 0.3, 4.5, glow ? 1.7 : 0.9, glow ? 0.3 : 0.75);
           ss.position.copy(s.center); decor.add(ss); billboards.push(ss);
           gapSeg(cons, c.center, s.center, coreR * 2.6, 1.0);
         });
@@ -1038,8 +1040,8 @@
       }
       return m;
     }
-    function addSun() {
-      var R = 3.8, k = glow ? 1 : 0;
+    function addSun(R, withDisk) {
+      R = R || 3.8; var k = glow ? 1 : 0;
       sunMesh = new T.Mesh(new T.SphereGeometry(R, 96, 48), new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: SUN_FS,
         uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.5 : 1.35 } } }));
       decor.add(sunMesh);
@@ -1048,11 +1050,11 @@
         transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uR: { value: uR }, uGain: { value: glow ? 1.5 : 0.85 } } }));
       halo.renderOrder = 1; decor.add(halo); billboards.push(halo);
-      var DR = M.geo.extent;
+      var DR = withDisk === false ? 0 : M.geo.extent;
       var disk = new T.Mesh(new T.PlaneGeometry(DR * 2, DR * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: DISK_FS,
         transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
         uniforms: { uNoise: { value: getNoise() }, uR: { value: DR }, uGain: { value: glow ? 0.3 : 0.25 } } }));
-      disk.rotation.x = -Math.PI / 2; disk.renderOrder = 0; decor.add(disk);
+      disk.rotation.x = -Math.PI / 2; disk.renderOrder = 0; if (DR > 0) decor.add(disk);
       if (!glow) {   // 차분한 모습에만 나침반 고리
         var cr = R * 1.55, compass = new T.Group(), tk = [];
         compass.add(loop(circlePoints(cr, 128), lineMat(0.3)));
@@ -1472,7 +1474,7 @@
       renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
       camera.aspect = W / H; camera.updateProjectionMatrix();
       uniforms.uScale.value = H / (2 * Math.tan(camera.fov * Math.PI / 360)) * pr;
-      if (isSolar) uniforms.uMaxPt.value = (glow ? 30 : 14) * pr;
+      if (tuned) uniforms.uMaxPt.value = (glow ? 30 : 14) * pr;
       starUniforms.uPR.value = pr;
       if (post) post.setSize(W * pr, H * pr);
     }
@@ -1499,6 +1501,7 @@
       var yaw = Math.atan2(-p.x, p.z);
       var pitch = V.pitch;
       if (isSolar) { yaw += 1.0; pitch = V.pitch + 0.14; }
+      if (layout === 'stars') yaw += 0.55;   // 가운데 별이 바로 뒤에 겹치지 않게
       if (layout === 'orbit' || layout === 'nebula' || layout === 'stars') {
         var z1 = Math.sqrt(p.x * p.x + p.z * p.z);
         pitch = clamp(Math.atan2(p.y, z1), -1.3, 1.3);
@@ -1749,10 +1752,10 @@
       var qi = content.getWorldQuaternion(new T.Quaternion()).invert();
       billboards.forEach(function (o) { o.quaternion.copy(qi); });
 
-      if (isSolar) {   // 태양계: 카메라에서 가까운 위성 이름만
-        var cpos = camera.getWorldPosition(_cw);
+      if (tuned) {   // 카메라에서 가까운 소분류 이름만
+        var cpos = camera.getWorldPosition(_cw), near = isSolar ? 48 : 62;
         subLabels.forEach(function (l) {
-          var o2 = clamp((48 - l.getWorldPosition(_lw).distanceTo(cpos)) / 16, 0, 1) * 0.85;
+          var o2 = clamp((near - l.getWorldPosition(_lw).distanceTo(cpos)) / 16, 0, 1) * 0.85;
           l.material.opacity = o2; l.visible = o2 > 0.02;
         });
       } else {
