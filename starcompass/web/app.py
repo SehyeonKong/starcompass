@@ -19,7 +19,7 @@ from ..adapters.extractors import BasicExtractor
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Graph, Ingest, Search, decide_enter
+from ..services import Calendar, Graph, Ingest, Search, decide_enter
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -50,6 +50,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     graph = Graph(store, clock)
+    cal = Calendar(store, clock)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -124,6 +125,41 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat, sub = store.sub_path(sub_id)
         items = store.list(limit=300, sub_id=sub_id)
         return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+
+    @app.get("/f/cal", response_class=HTMLResponse)
+    def cal_fragment(request: Request, ym: str = "", d: str = ""):
+        return tpl.TemplateResponse(request, "_cal.html", ctx(request, m=cal.month(ym or None, d or None)))
+
+    @app.get("/f/event/{eid}", response_class=HTMLResponse)
+    def event_fragment(request: Request, eid: int):
+        e = cal.view(eid)
+        if not e:
+            return HTMLResponse('<p class="fine pad">지워진 일정이에요</p>')
+        related = [r["item"] for r in search.run(e["title"])["results"][:3]]   # 일정 이름과 닿는 자료
+        return tpl.TemplateResponse(request, "_event.html", ctx(request, e=e, related=related))
+
+    @app.post("/api/events")
+    def add_event(text: str = Form(...), day: str = Form("")):
+        try:
+            return cal.quick_add(text, day)
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+
+    @app.post("/events/{eid}", response_class=HTMLResponse)
+    def update_event(request: Request, eid: int, title: str = Form(""), day: str = Form(...), start: str = Form(""),
+                     end: str = Form(""), all_day: str = Form(""), note: str = Form("")):
+        try:
+            cal.update(eid, title, day, start, end, bool(all_day), note)
+        except ValueError:
+            raise HTTPException(400, "날짜나 시간이 이상해요")
+        r = event_fragment(request, eid)
+        r.headers["HX-Trigger"] = "sc-cal"
+        return r
+
+    @app.post("/events/{eid}/delete", response_class=HTMLResponse)
+    def delete_event(eid: int):
+        store.delete_event(eid, clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-cal": true, "sc-close": true}'})
 
     @app.get("/items/{iid}")
     def item_page(iid: int):

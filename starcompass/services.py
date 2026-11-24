@@ -283,3 +283,105 @@ class Graph:
             cats.append(dict(id=f"c{c['id']}", name=c["name"],
                              subs=[dict(id=s["id"], name=s["name"], tags=tags.get(s["name"], []), items=by_sub.get(s["id"], [])) for s in c["subs"]]))
         return dict(today=time.strftime("%Y-%m-%d", time.localtime(now)), categories=cats, bundles=[], live=True)
+
+
+# ---------------- 달력 ----------------
+import calendar as _cal
+from datetime import date as _date, datetime as _dt, timedelta as _td
+
+from .quickdate import parse_quick, to_range
+
+WEEKDAY = "월화수목금토일"
+
+
+@dataclass
+class Calendar:
+    """지금은 스타컴퍼스 안 일정(local). 2단계에서 iCloud 읽기 어댑터를 같은 모양으로 붙임."""
+    store: Store
+    clock: Clock
+
+    def today(self) -> _date:
+        return _dt.fromtimestamp(self.clock.now()).date()
+
+    def month(self, ym: str | None, sel: str | None) -> dict:
+        today = self.today()
+        try:
+            y, m = (int(x) for x in (ym or "").split("-"))
+            first = _date(y, m, 1)
+        except ValueError:
+            first = today.replace(day=1)
+        try:
+            chosen = _date.fromisoformat(sel) if sel else (today if today.replace(day=1) == first else first)
+        except ValueError:
+            chosen = first
+        grid_start = first - _td(days=(first.weekday() + 1) % 7)          # 일요일부터
+        days = [grid_start + _td(days=i) for i in range(42)]
+        a = _dt(days[0].year, days[0].month, days[0].day).timestamp()
+        b = (_dt(days[-1].year, days[-1].month, days[-1].day) + _td(days=1)).timestamp()
+        evs = self.store.events_between(a, b)
+        count: dict[_date, int] = {}
+        for e in evs:
+            d0 = _dt.fromtimestamp(e["start_at"]).date()
+            d1 = _dt.fromtimestamp(e["end_at"] - 1).date()
+            d = d0
+            while d <= d1 and d <= days[-1]:
+                count[d] = count.get(d, 0) + 1
+                d += _td(days=1)
+        weeks = [days[i:i + 7] for i in range(0, 42, 7)]
+        if weeks[-1][0].month != first.month:
+            weeks = weeks[:-1]
+        prev = (first - _td(days=1)).replace(day=1)
+        nxt = (first + _td(days=32)).replace(day=1)
+        cells = [[dict(d=d, iso=d.isoformat(), n=count.get(d, 0), other=d.month != first.month, today=d == today, sel=d == chosen) for d in w] for w in weeks]
+        return dict(first=first, chosen=chosen, weeks=cells, prev=prev.strftime("%Y-%m"), next=nxt.strftime("%Y-%m"),
+                    ym=first.strftime("%Y-%m"), day_label=f"{chosen.month}월 {chosen.day}일 {WEEKDAY[chosen.weekday()]}",
+                    events=self.day(chosen))
+
+    def day(self, d: _date) -> list[dict]:
+        a = _dt(d.year, d.month, d.day).timestamp()
+        out = []
+        for e in self.store.events_between(a, a + 86400):
+            e["time"] = "종일" if e["all_day"] else _dt.fromtimestamp(e["start_at"]).strftime("%H:%M")
+            out.append(e)
+        return out
+
+    def quick_add(self, text: str, day: str | None) -> dict:
+        t = (text or "").strip()
+        if not t:
+            raise ValueError("빈 일정은 넣지 않아요")
+        try:
+            default = _date.fromisoformat(day) if day else None
+        except ValueError:
+            default = None
+        q = parse_quick(t, self.today(), default)
+        s, e, all_day = to_range(q)
+        eid = self.store.add_event(q.title[:200], s, e, all_day, self.clock.now())
+        return dict(id=eid, day=q.day.isoformat(), title=q.title)
+
+    def update(self, eid: int, title: str, day: str, start: str, end: str, all_day: bool, note: str) -> None:
+        d = _date.fromisoformat(day)
+        if not all_day and not start:
+            start = "09:00"          # 종일을 끄면 아침 9시로
+        if all_day:
+            s = _dt(d.year, d.month, d.day); e = s + _td(days=1); all_day = True
+        else:
+            hh, mm = (int(x) for x in start.split(":"))
+            s = _dt(d.year, d.month, d.day, hh, mm)
+            if end:
+                eh, em = (int(x) for x in end.split(":"))
+                e = _dt(d.year, d.month, d.day, eh, em)
+                if e <= s:
+                    e = s + _td(hours=1)
+            else:
+                e = s + _td(hours=1)
+        self.store.update_event(eid, self.clock.now(), title=(title.strip() or "일정")[:200], start_at=s.timestamp(),
+                                end_at=e.timestamp(), all_day=int(all_day), note_md=note)
+
+    def view(self, eid: int) -> dict | None:
+        e = self.store.get_event(eid)
+        if not e:
+            return None
+        s, en = _dt.fromtimestamp(e["start_at"]), _dt.fromtimestamp(e["end_at"])
+        e.update(day=s.date().isoformat(), start=s.strftime("%H:%M"), end=en.strftime("%H:%M"),
+                 label=f"{s.month}월 {s.day}일 {WEEKDAY[s.weekday()]}" + ("" if e["all_day"] else f" · {s:%H:%M}–{en:%H:%M}"))
+        return e

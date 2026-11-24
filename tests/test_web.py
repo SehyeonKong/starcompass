@@ -109,3 +109,26 @@ def test_sub_drawer_lists_items(client):
     assert "요리·장보기" in t and f'data-item="{iid}"' in t and f'data-from-sub="{sub}"' in t
     g = client.get("/api/graph").json()
     assert any(s.get("id") == sub for c in g["categories"] for s in c["subs"])
+
+
+def test_calendar_quick_add_month_event_drawer(client):
+    # FakeClock 1_764_000_000 = 2025-11-25 (한국 시간)
+    r = client.post("/api/events", data={"text": "내일 3시 합주", "day": ""}).json()
+    assert r["title"] == "합주"
+    cal = client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+    assert "합주" in cal and "15:00" in cal and 'data-event="' in cal
+    eid = r["id"]
+    client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"})
+    ev = client.get(f"/f/event/{eid}").text
+    assert "관련 자료" in ev and "합주 셋리스트" in ev
+    u = client.post(f"/events/{eid}", data={"title": "합주(변경)", "day": r["day"], "start": "16:00", "end": "18:00"})
+    assert u.headers.get("HX-Trigger") == "sc-cal" and "16:00" in u.text
+    client.post(f"/events/{eid}/delete")
+    assert "합주(변경)" not in client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+
+
+def test_calendar_all_day_and_bad_input(client):
+    r = client.post("/api/events", data={"text": "12/3 과제 마감", "day": ""}).json()
+    assert "종일" in client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+    assert client.post("/api/events", data={"text": "   ", "day": ""}).status_code == 400
+    assert client.post(f"/events/{r['id']}", data={"day": "2025-13-40"}).status_code == 400

@@ -24,6 +24,7 @@
     <button role="tab" id="t-add" data-tab="add" aria-selected="true" aria-controls="p-add">넣기</button>
     <button role="tab" id="t-find" data-tab="find" aria-selected="false" aria-controls="p-find">찾기</button>
     <button role="tab" id="t-map" data-tab="map" aria-selected="false" aria-controls="p-map">지도</button>
+    <button role="tab" id="t-cal" data-tab="cal" aria-selected="false" aria-controls="p-cal">달력</button>
     <button role="tab" id="t-check" data-tab="check" aria-selected="false" aria-controls="p-check">확인<span class="count" id="review-count" {% if not counts.review %}hidden{% endif %}>{{ counts.review }}</span></button>
   </nav>
   <button class="round" id="gear" type="button" aria-label="설정" aria-expanded="false">
@@ -57,6 +58,10 @@
 
   <section id="p-map" class="pane map" role="tabpanel" aria-labelledby="t-map" hidden>
     <div id="map-cats" class="map-cats" aria-label="대분류로 가기"></div>
+  </section>
+
+  <section id="p-cal" class="pane" role="tabpanel" aria-labelledby="t-cal" hidden>
+    <div id="calbox" class="calbox"></div>
   </section>
 
   <section id="p-check" class="pane" role="tabpanel" aria-labelledby="t-check" hidden>

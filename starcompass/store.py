@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS notes(
 CREATE TABLE IF NOT EXISTS review_queue(
   item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, reason TEXT NOT NULL, candidates_json TEXT, resolved_at REAL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, start_at REAL NOT NULL, end_at REAL NOT NULL, all_day INTEGER NOT NULL DEFAULT 0,
+  tz TEXT, location TEXT, note_md TEXT, provider TEXT NOT NULL DEFAULT 'local', calendar_id TEXT, external_id TEXT,
+  created_at REAL NOT NULL, updated_at REAL NOT NULL, deleted_at REAL);
+CREATE INDEX IF NOT EXISTS events_start ON events(start_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
 CREATE VIEW IF NOT EXISTS item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
@@ -226,6 +231,31 @@ class Store:
     def unfinished(self) -> list[int]:
         with self.conn() as db:
             return [r[0] for r in db.execute("SELECT id FROM items WHERE 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
+
+    # ---- 일정 (provider='local'. iCloud는 2단계에 같은 모양으로) ----
+    def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "") -> int:
+        with self.conn() as db:
+            return db.execute("""INSERT INTO events(title, start_at, end_at, all_day, tz, note_md, created_at, updated_at)
+                                 VALUES(?,?,?,?,'Asia/Seoul',?,?,?)""", (title, start, end, int(all_day), note, now, now)).lastrowid
+
+    def update_event(self, eid: int, now: float, **f) -> None:
+        cols = ", ".join(f"{k} = ?" for k in f)
+        with self.conn() as db:
+            db.execute(f"UPDATE events SET {cols}, updated_at = ? WHERE id = ?", (*f.values(), now, eid))
+
+    def delete_event(self, eid: int, now: float) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE events SET deleted_at = ? WHERE id = ?", (now, eid))
+
+    def get_event(self, eid: int) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM events WHERE id = ? AND deleted_at IS NULL", (eid,)).fetchone()
+            return dict(r) if r else None
+
+    def events_between(self, a: float, b: float) -> list[dict]:
+        with self.conn() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT * FROM events WHERE deleted_at IS NULL AND start_at < ? AND end_at > ? ORDER BY all_day DESC, start_at", (b, a))]
 
     # ---- 설정 ----
     def get_setting(self, key: str, default: str | None = None) -> str | None:

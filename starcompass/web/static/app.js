@@ -10,7 +10,7 @@
   var curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
   /* ---------- 탭 ---------- */
-  var TABS = ['add', 'find', 'map', 'check'];
+  var TABS = ['add', 'find', 'map', 'cal', 'check'];
   function show(tab, opts) {
     opts = opts || {};
     body.dataset.tab = tab;
@@ -22,6 +22,7 @@
     if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
     if (tab === 'find') { if (!$('results').dataset.loaded) runSearch(''); setTimeout(function () { $('find-input').focus(); }, 30); }
     if (tab === 'check' && window.htmx) htmx.ajax('GET', '/f/review', { target: '#review', swap: 'innerHTML' });
+    if (tab === 'cal') loadCal(calState.ym, calState.day);
     if (ctrl) {
       ctrl.setLabels(tab === 'map');   // 배경일 땐 이름표를 숨겨 가운데 글씨와 안 겹치게
       if (tab === 'map') { closeDrawer(); ctrl.highlightRefs([]); renderCats(); }
@@ -167,6 +168,38 @@
     });
   });
 
+  /* ---------- 달력 ---------- */
+  var calState = { ym: '', day: '' };
+  function loadCal(ym, day) {
+    calState.ym = ym || ''; calState.day = day || '';
+    htmx.ajax('GET', '/f/cal?ym=' + encodeURIComponent(calState.ym) + '&d=' + encodeURIComponent(calState.day), { target: '#calbox', swap: 'innerHTML' });
+  }
+  document.body.addEventListener('sc-cal', function () { loadCal(calState.ym, calState.day); });
+  $('calbox').addEventListener('click', function (e) {
+    var d = e.target.closest('[data-day]');
+    if (d) { loadCal(d.getAttribute('data-ym'), d.getAttribute('data-day')); return; }
+    var ev = e.target.closest('[data-event]');
+    if (ev) { e.stopPropagation(); openEventDrawer(ev.getAttribute('data-event')); }
+  });
+  $('calbox').addEventListener('submit', function (e) {
+    if (e.target.id !== 'ev-add') return;
+    e.preventDefault();
+    var fd = new FormData(e.target);
+    if (!String(fd.get('text') || '').trim()) return;
+    fetch('/api/events', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '넣지 못했어요'); return d; });
+    }).then(function (d) {
+      toast(d.title + ' 추가됨');
+      loadCal(d.day.slice(0, 7), d.day);
+      setTimeout(function () { var i = $('ev-text'); if (i) i.focus(); }, 120);
+    }).catch(function (e2) { toast(e2.message); });
+  });
+  function openEventDrawer(id) {
+    fromSub = null; $('drawer-back').hidden = true;
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/event/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+  }
+
   /* ---------- 분류 추가 (지도 탭) ---------- */
   var catPop = $('cat-pop');
   function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
@@ -198,7 +231,7 @@
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
-    if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
+    if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
