@@ -107,7 +107,9 @@
     if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
   }
   function closeDrawer() {
+    if ($('drawer').hidden) return;
     $('drawer').hidden = true; body.classList.remove('drawer-open');
+    if (ctrl && body.dataset.tab === 'map') ctrl.unfocusItem();   // 카테고리 화면으로 돌아감
     if (ctrl && body.dataset.tab === 'find') highlightResults();
     else if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([]);
   }
@@ -121,7 +123,7 @@
     var v = e.target.closest('[data-view]');
     if (v) { runSearch('', v.getAttribute('data-view')); return; }
     var m = e.target.closest('[data-show-on-map]');
-    if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.selectRef(ref); return; }
+    if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.showRef(ref); return; }
     var two = e.target.closest('[data-two-step]');
     if (two && !two.dataset.armed) {
       e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';
@@ -220,13 +222,21 @@
       ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
         variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
+        catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
+        itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
+          var w = window.innerWidth, free = Math.max(320, w - 500);
+          return (free / 2) / w * 2 - 1;
+        },
         onHover: function (it, x, y, w, h) {
           var tip = $('tip');
-          if (!it || body.dataset.tab !== 'map') { tip.hidden = true; return; }
+          if (!it || body.dataset.tab !== 'map' || !$('drawer').hidden) { tip.hidden = true; return; }
           tip.textContent = it.title; tip.hidden = false;
           tip.style.left = Math.min(x + 14, w - 260) + 'px'; tip.style.top = (y + 14) + 'px';
         },
-        onSelect: function (it) { if (it && it.ref != null && body.dataset.tab === 'map') openDrawer(it.ref); },
+        onSelect: function (it) {
+          if (body.dataset.tab !== 'map') return;
+          if (it && it.ref != null) openDrawer(it.ref); else if (!$('drawer').hidden) closeDrawer();
+        },
         onNew: function () {}
       });
       if (body.dataset.tab === 'find') highlightResults();
@@ -268,6 +278,8 @@
     if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
     if ($('g-time').checked && body.dataset.tab !== 'map') show('map');
   });
+
+  window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
 
   /* ---------- 시작 ---------- */
   function start() {
