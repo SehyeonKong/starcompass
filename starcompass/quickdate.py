@@ -14,6 +14,7 @@ class Quick:
     day: date
     start: tuple[int, int] | None    # (시, 분). None이면 종일
     minutes: int = 60
+    found: bool = True               # 글 안에서 날짜를 실제로 찾았는지(못 찾으면 기본 날짜)
 
 
 def _strip(text: str, m: re.Match) -> str:
@@ -94,7 +95,7 @@ def parse_quick(text: str, today: date, default_day: date | None = None) -> Quic
             start = (h, mi); t = _strip(t, m)
 
     title = re.sub(r"^\s*(에|에서|까지|부터)\s+", "", t).strip(" ,·-") or "일정"
-    return Quick(title=title, day=day or default_day or today, start=start, minutes=minutes)
+    return Quick(title=title, day=day or default_day or today, start=start, minutes=minutes, found=day is not None)
 
 
 def to_range(q: Quick) -> tuple[float, float, bool]:

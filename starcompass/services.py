@@ -44,6 +44,7 @@ class Ingest:
     clock: Clock
     files_dir: str
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
+    after: Callable | None = None           # 정리가 끝난 뒤(예: 기한 찾기)
 
     # ---- 받기 (접수와 처리를 나눔: 받는 즉시 저장하고, 정리는 뒤에서) ----
     def add_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> int:
@@ -110,6 +111,8 @@ class Ingest:
                 self.store.set_state(iid, now(), ai_state=DONE)
         self.store.reindex(iid)
         self.store.set_state(iid, now(), index_state=DONE)
+        if self.after:
+            self.after(iid)
 
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
         if it["kind"] == KIND_LINK:
@@ -385,3 +388,136 @@ class Calendar:
         e.update(day=s.date().isoformat(), start=s.strftime("%H:%M"), end=en.strftime("%H:%M"),
                  label=f"{s.month}월 {s.day}일 {WEEKDAY[s.weekday()]}" + ("" if e["all_day"] else f" · {s:%H:%M}–{en:%H:%M}"))
         return e
+
+
+# ---------------- 기한·약속 제안 ----------------
+from .deadlines import find_mentions
+
+
+@dataclass
+class Deadlines:
+    """자료에서 찾은 기한·약속 → 확인 탭 제안 → 승인하면 달력에(D-day 표시)."""
+    store: Store
+    clock: Clock
+
+    def scan(self, iid: int) -> int:
+        it = self.store.get(iid)
+        if not it or it["private"]:
+            return 0      # 비공개는 건드리지 않음
+        base = _dt.fromtimestamp(it["created_at"]).date()
+        today = _dt.fromtimestamp(self.clock.now()).date()
+        n = 0
+        for m in find_mentions(it["title"], it["text"] or it["note"] or "", base, today):
+            payload = dict(title=m.title, day=m.day.isoformat(), start=f"{m.start[0]:02d}:{m.start[1]:02d}" if m.start else None,
+                           kind=m.kind, line=m.line[:160], item_title=it["title"])
+            key = f"item:{iid}:{m.day.isoformat()}:{normalize(m.title)}"
+            if self.store.add_proposal("add_event", payload, self.clock.now(), item_id=iid, dedupe_key=key):
+                n += 1
+        return n
+
+    def backfill(self) -> int:
+        """이미 넣어 둔 자료도 한 번 훑기(버전이 바뀌면 다시)."""
+        if self.store.get_setting("deadline_scan") == "v1":
+            return 0
+        n = sum(self.scan(it["id"]) for it in self.store.list(limit=100_000))
+        self.store.set_setting("deadline_scan", "v1")
+        return n
+
+    def approve(self, pid: int) -> int | None:
+        p = self.store.get_proposal(pid)
+        if not p or p["status"] != "pending":
+            return None
+        pl = p["payload"]
+        q_day = _date.fromisoformat(pl["day"])
+        if pl.get("start"):
+            hh, mm = (int(x) for x in pl["start"].split(":"))
+            s = _dt(q_day.year, q_day.month, q_day.day, hh, mm); e = s + _td(hours=1); all_day = False
+        else:
+            s = _dt(q_day.year, q_day.month, q_day.day); e = s + _td(days=1); all_day = True
+        eid = self.store.add_event(pl["title"], s.timestamp(), e.timestamp(), all_day, self.clock.now(),
+                                   kind=pl.get("kind", "event"), provider="local", item_id=p["item_id"])
+        self.store.resolve_proposal(pid, "approved", self.clock.now())
+        return eid
+
+    def dismiss(self, pid: int) -> None:
+        self.store.resolve_proposal(pid, "dismissed", self.clock.now())
+
+
+def dday(due: float, now: float) -> dict:
+    """D-day 글자와 색 단계: 1일 이내(지남 포함) red, 2~3일 orange, 4~7일 green, 그 뒤 blue."""
+    d = (_dt.fromtimestamp(due).date() - _dt.fromtimestamp(now).date()).days
+    label = "D-day" if d == 0 else (f"D-{d}" if d > 0 else f"D+{-d}")
+    tone = "red" if d <= 1 else "orange" if d <= 3 else "green" if d <= 7 else "blue"
+    return dict(days=d, label=label, tone=tone)
+
+
+# ---------------- LMS·달력 가져오기 ----------------
+from .ical import parse_ics
+
+WEEK_SECONDS = 7 * 86400
+
+
+@dataclass
+class LmsSync:
+    """호서대 LMS(무들 코스모스) 달력 내보내기 주소를 1주일마다 가져와 달력에 반영.
+    외부 원본을 그대로 맞추는 '동기화' 등급이라 승인 없이 반영(PRD §8). 과제·마감은 기한(D-day)으로."""
+    store: Store
+    fetcher: PageFetcher
+    clock: Clock
+
+    def url(self) -> str:
+        return self.store.get_setting("lms_ical_url", "") or ""
+
+    def set_url(self, url: str) -> None:
+        url = url.strip()
+        if url and not re.match(r"^https://", url, re.I):
+            raise ValueError("https 주소만 받아요")
+        self.store.set_setting("lms_ical_url", url)
+
+    def status(self) -> dict:
+        last = float(self.store.get_setting("lms_last_sync", "0") or 0)
+        return dict(url=bool(self.url()), last=last, note=self.store.get_setting("lms_last_status", "") or "",
+                    due=bool(self.url()) and self.clock.now() - last > WEEK_SECONDS)
+
+    def import_ics(self, text: str, provider: str) -> dict:
+        events = parse_ics(text)
+        now = self.clock.now()
+        added = updated = 0
+        seen = set()
+        for e in events:
+            seen.add(e["uid"])
+            old = self.store.event_by_external(provider, e["uid"])
+            if old:
+                if (old["title"], old["start_at"], old["end_at"]) != (e["title"], e["start"], e["end"]) or old["deleted_at"]:
+                    self.store.update_event(old["id"], now, title=e["title"], start_at=e["start"], end_at=e["end"],
+                                            all_day=int(e["all_day"]), kind=e["kind"], deleted_at=None)
+                    updated += 1
+            else:
+                self.store.add_event(e["title"][:200], e["start"], e["end"], e["all_day"], now, note=e["description"][:2000],
+                                     kind=e["kind"], provider=provider, external_id=e["uid"], calendar_id=e["categories"][:100] or None)
+                added += 1
+        removed = 0
+        if provider == "lms":   # LMS에서 사라진 앞으로의 일정은 지움
+            with self.store.conn() as db:
+                for r in db.execute("SELECT id, external_id FROM events WHERE provider='lms' AND deleted_at IS NULL AND start_at > ?", (now,)).fetchall():
+                    if r["external_id"] not in seen:
+                        db.execute("UPDATE events SET deleted_at = ? WHERE id = ?", (now, r["id"])); removed += 1
+        return dict(total=len(events), added=added, updated=updated, removed=removed,
+                    deadlines=sum(1 for e in events if e["kind"] == "deadline"))
+
+    def sync(self) -> dict:
+        url = self.url()
+        if not url:
+            raise ValueError("LMS 달력 주소가 없어요")
+        try:
+            _, body = self.fetcher.fetch(url)
+            if "BEGIN:VCALENDAR" not in body:
+                raise FetchError("달력 파일이 아니에요(로그인 화면이 왔을 수 있어요)")
+            r = self.import_ics(body, "lms")
+            note = f"과제·마감 {r['deadlines']}개 · 새로 {r['added']}"
+        except FetchError as e:
+            r, note = None, f"실패: {e}"
+        # 실패하면 6시간 뒤 다시(1주를 기다리지 않음)
+        self.store.set_setting("lms_last_sync", str(self.clock.now() if r is not None else self.clock.now() - WEEK_SECONDS + 6 * 3600))
+        self.store.set_setting("lms_last_status", note)
+        return dict(ok=r is not None, note=note, **(r or {}))

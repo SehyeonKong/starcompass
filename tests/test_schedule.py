@@ -1,0 +1,106 @@
+"""달력 연동: LMS(무들) .ics · 자료에서 찾은 기한 제안 · 확인 탭 D-day."""
+import os
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from starcompass.ical import parse_ics
+from starcompass.services import dday
+from starcompass.web.app import create_app
+from tests.conftest import FakeClock, FakeFetcher
+
+ICS = open(os.path.join(os.path.dirname(__file__), "fixtures", "moodle_export.ics"), encoding="utf-8").read()
+NOW = datetime(2026, 11, 25, 22, 0).timestamp()   # 2026-11-25 밤 10시(내 맥 시간)
+URL = "https://learn.hoseo.ac.kr/calendar/export_execute.php?userid=1&authtoken=abc&preset_what=all&preset_time=recentupcoming"
+
+
+def test_parse_moodle_ics():
+    evs = {e["uid"]: e for e in parse_ics(ICS)}
+    hw = evs["1234@learn.hoseo.ac.kr"]
+    assert hw["kind"] == "deadline" and hw["categories"] == "운영체제(01)" and "10쪽 이내" in hw["description"]
+    assert datetime.fromtimestamp(hw["start"]).strftime("%m-%d %H:%M") == "11-28 23:59"      # UTC → 한국 시간
+    assert evs["1235@learn.hoseo.ac.kr"]["kind"] == "event"
+    assert evs["1236@learn.hoseo.ac.kr"]["all_day"] is True
+    assert evs["1237@learn.hoseo.ac.kr"]["kind"] == "deadline"                                 # 줄 이어짐(folding)
+
+
+@pytest.mark.parametrize("days,label,tone", [(0, "D-day", "red"), (1, "D-1", "red"), (2, "D-2", "orange"), (3, "D-3", "orange"),
+                                             (5, "D-5", "green"), (12, "D-12", "blue"), (-1, "D+1", "red")])
+def test_dday(days, label, tone):
+    d = dday(NOW + days * 86400, NOW)
+    assert (d["label"], d["tone"]) == (label, tone)
+
+
+@pytest.fixture
+def app_env(tmp_path):
+    fetcher = FakeFetcher({URL: ICS})
+    app = create_app(str(tmp_path), fetcher=fetcher, clock=FakeClock(NOW), background=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        yield c, fetcher
+
+
+def test_lms_sync_and_check_tab(app_env):
+    c, fetcher = app_env
+    r = c.post("/api/lms", data={"url": URL}).json()
+    assert r["ok"] and r["added"] == 4 and r["deadlines"] == 2
+    page = c.get("/f/review").text
+    assert "과제 2 마감" in page and "D-3" in page and "dd orange" in page and "LMS" in page
+    assert c.get("/api/counts").json()["check"] >= 1
+    # 다시 가져와도 늘지 않음, LMS에서 사라진 앞 일정은 지움
+    assert c.post("/api/lms/sync").json()["added"] == 0
+    fetcher.pages[URL] = ICS.replace("BEGIN:VEVENT\nUID:1235@learn.hoseo.ac.kr", "BEGIN:VEVENT\nUID:9999@x")
+    assert c.post("/api/lms/sync").json()["removed"] == 1
+
+
+def test_lms_login_page_is_failure_and_retry_soon(app_env):
+    c, fetcher = app_env
+    fetcher.pages[URL] = "<html>로그인</html>"
+    r = c.post("/api/lms", data={"url": URL}).json()
+    assert r["ok"] is False and "실패" in r["note"]
+    assert c.app.state.store.get_setting("lms_last_sync")
+
+
+def test_lms_url_must_be_https(app_env):
+    c, _ = app_env
+    assert c.post("/api/lms", data={"url": "http://learn.hoseo.ac.kr/x"}).status_code == 400
+
+
+def test_ics_file_drop_imports_events(app_env):
+    c, _ = app_env
+    r = c.post("/api/files", files=[("files", ("lms.ics", ICS.encode(), "text/calendar"))]).json()
+    assert r["events"] == 4 and r["ids"] == []
+
+
+def test_item_deadline_becomes_proposal_then_event(app_env):
+    c, _ = app_env
+    iid = c.post("/api/text", data={"text": "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 금요일 오후 2시"}).json()["id"]
+    page = c.get("/f/review").text
+    assert "과제 마감" in page and "D-8" in page and "다음 회의" in page and "D-2" in page
+    props = c.app.state.store.proposals()
+    assert len(props) == 2 and all(p["item_id"] == iid for p in props)
+    deadline = next(p for p in props if p["payload"]["kind"] == "deadline")
+    c.post(f"/proposals/{deadline['id']}/ok")
+    other = next(p for p in props if p["id"] != deadline["id"])
+    c.post(f"/proposals/{other['id']}/no")
+    assert c.app.state.store.proposals() == []
+    ev = c.app.state.store.deadlines(NOW, NOW + 30 * 86400)
+    assert len(ev) == 1 and ev[0]["item_id"] == iid
+    # 같은 자료를 다시 훑어도 제안이 또 생기지 않음
+    from starcompass.services import Deadlines
+    assert Deadlines(c.app.state.store, FakeClock(NOW)).scan(iid) == 0
+    # 끝냄 → 확인 탭에서 빠짐
+    c.post(f"/events/{ev[0]['id']}/done")
+    assert "과제 마감" not in c.get("/f/review").text
+
+
+def test_private_item_not_scanned(app_env):
+    c, _ = app_env
+    c.post("/api/text", data={"text": "비밀 과제 마감 12/3", "private": 1})
+    assert c.app.state.store.proposals() == []
+
+
+def test_calendar_month_navigation(app_env):
+    c, _ = app_env
+    nxt = c.get("/f/cal", params={"ym": "2026-12"}).text
+    assert 'aria-label="2026년 12월"' in nxt and 'data-ym="2027-01"' in nxt and 'data-ym="2026-11"' in nxt

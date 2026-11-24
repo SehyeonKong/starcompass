@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -19,7 +20,7 @@ from ..adapters.extractors import BasicExtractor
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Calendar, Graph, Ingest, Search, decide_enter
+from ..services import Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -51,13 +52,29 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     search = Search(store)
     graph = Graph(store, clock)
     cal = Calendar(store, clock)
+    deadlines = Deadlines(store, clock)
+    lms = LmsSync(store, ingest.fetcher, clock)
+    ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
 
     @asynccontextmanager
     async def lifespan(_app):
         n = ingest.resume()   # 켤 때 덜 끝난 자료 이어서 정리
         if n:
             log.info("덜 끝난 자료 %d개 이어서 정리", n)
+        stop = threading.Event()
+        if pool:
+            pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
+
+            def weekly():                             # 30분마다 보고, LMS를 마지막으로 가져온 지 7일이 지났으면 가져옴
+                while not stop.wait(5 if not stop.is_set() and lms.status()["due"] else 1800):
+                    if lms.status()["due"]:
+                        try:
+                            log.info("LMS 가져오기: %s", lms.sync()["note"])
+                        except Exception:
+                            log.exception("LMS 가져오기 실패")
+            threading.Thread(target=weekly, daemon=True, name="LMS").start()
         yield
+        stop.set()
         if pool:
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -80,6 +97,30 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 return JSONResponse({"error": "다른 곳에서 온 요청은 받지 않아요"}, status_code=403)
         return await call_next(request)
 
+    def check_list():
+        """확인 탭 위쪽: 기한 있는 것(제안 + 달력의 마감), 가까운 순. D-day와 색 단계."""
+        now = clock.now()
+        rows = []
+        for p in store.proposals():
+            if p["action"] != "add_event":
+                continue
+            pl = p["payload"]
+            hh, mm = (int(x) for x in (pl.get("start") or "00:00").split(":"))
+            from datetime import date as _d, datetime as _dtt
+            d = _d.fromisoformat(pl["day"])
+            due = _dtt(d.year, d.month, d.day, hh, mm).timestamp()
+            rows.append(dict(kind="proposal", id=p["id"], title=pl["title"], due=due, item_id=p["item_id"], src="제안",
+                             ev_kind=pl.get("kind", "event"), **dday(due, now)))
+        for e in store.deadlines(now - 3 * 86400, now + 60 * 86400):
+            rows.append(dict(kind="deadline", id=e["id"], title=e["title"], due=e["start_at"], item_id=e["item_id"],
+                             src="LMS" if e["provider"] == "lms" else "", ev_kind="deadline", **dday(e["start_at"], now)))
+        rows.sort(key=lambda r: r["due"])
+        return rows
+
+    def check_count(rows=None) -> int:
+        rows = check_list() if rows is None else rows
+        return store.counts()["review"] + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+
     def ctx(request: Request, **kw):
         tree = store.tree()
         cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
@@ -91,7 +132,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs()))
+        st = lms.status()
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st))
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):
@@ -110,7 +152,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):
-        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True)))
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True), dl=check_list()))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
     def item_fragment(request: Request, iid: int):
@@ -137,6 +179,41 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return HTMLResponse('<p class="fine pad">지워진 일정이에요</p>')
         related = [r["item"] for r in search.run(e["title"])["results"][:3]]   # 일정 이름과 닿는 자료
         return tpl.TemplateResponse(request, "_event.html", ctx(request, e=e, related=related))
+
+    @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
+    def proposal_ok(pid: int):
+        deadlines.approve(pid)
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
+    def proposal_no(pid: int):
+        deadlines.dismiss(pid)
+        return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
+
+    @app.post("/events/{eid}/done", response_class=HTMLResponse)
+    def event_done(eid: int, undo: int = Form(0)):
+        store.update_event(eid, clock.now(), done_at=None if undo else clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    @app.post("/api/lms")
+    def lms_set(url: str = Form("")):
+        try:
+            lms.set_url(url)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not url.strip():
+            return {"ok": True, "note": "연결 끊음"}
+        try:
+            return lms.sync()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/lms/sync")
+    def lms_sync():
+        try:
+            return lms.sync()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post("/api/events")
     def add_event(text: str = Form(...), day: str = Form("")):
@@ -170,6 +247,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         c = store.counts()
         with store.conn() as db:
             c["version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM items").fetchone()[0]
+            c["cal_version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM events").fetchone()[0] + \
+                ":" + str(db.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0])
+        c["check"] = check_count()
         return c
 
     @app.get("/items/{iid}/original")
@@ -195,14 +275,20 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.post("/api/files")
     async def add_files(files: list[UploadFile] = File(...), private: int = Form(0)):
-        ids = []
+        ids, events = [], 0
         for f in files[:50]:
             data = await f.read()
+            if (f.filename or "").lower().endswith(".ics"):   # 달력 파일은 일정으로 가져옴
+                try:
+                    events += lms.import_ics(data.decode("utf-8", "replace"), "ics")["added"]
+                except Exception:
+                    raise HTTPException(400, "달력 파일을 읽지 못했어요")
+                continue
             try:
                 ids.append(ingest.add_file(f.filename or "file", data, private=bool(private)))
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return {"ids": ids}
+        return {"ids": ids, "events": events}
 
     @app.get("/api/enter")
     def enter_mode(text: str = ""):

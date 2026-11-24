@@ -7,7 +7,7 @@
   var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
-  var curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
+  var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
   /* ---------- 탭 ---------- */
   var TABS = ['add', 'find', 'map', 'cal', 'check'];
@@ -67,7 +67,8 @@
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
     }).then(function (d) {
       pendingFly = pendingFly.concat(d.ids);
-      toast('파일 ' + d.ids.length + '개 저장됨' + (priv ? ' · 비공개' : ''));
+      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (d.events ? (d.ids.length ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''));
+      if (d.events) htmx.trigger(document.body, 'sc-cal');
       if (body.dataset.tab !== 'add') show('add');
       changed();
     }).catch(function (e) { toast(e.message); });
@@ -132,6 +133,8 @@
 
   /* ---------- 클릭 모음 ---------- */
   document.addEventListener('click', function (e) {
+    var evb = e.target.closest('[data-event]');
+    if (evb && !e.target.closest('#calbox')) { openEventDrawer(evb.getAttribute('data-event')); return; }
     var it = e.target.closest('[data-item]');
     if (it) {
       var id = Number(it.getAttribute('data-item')), fs = it.getAttribute('data-from-sub');
@@ -200,6 +203,25 @@
     htmx.ajax('GET', '/f/event/' + id, { target: '#drawer-body', swap: 'innerHTML' });
   }
 
+  /* ---------- ⚙ 호서대 LMS 달력 ---------- */
+  function lmsResult(d) {
+    $('lms-note').textContent = d.note || ''; $('lms-sync').hidden = false;
+    toast(d.ok === false ? 'LMS ' + d.note : 'LMS · ' + (d.note || '저장됨'));
+    htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed');
+  }
+  function lmsPost(url, fd) {
+    $('lms-note').textContent = '가져오는 중…';
+    return fetch(url, { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '실패'); return d; });
+    }).then(lmsResult).catch(function (e) { $('lms-note').textContent = e.message; toast(e.message); });
+  }
+  $('lms-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = $('lms-url').value.trim(); if (!v) return;
+    lmsPost('/api/lms', new FormData($('lms-form'))).then(function () { $('lms-url').value = ''; $('lms-url').placeholder = '연결됨 · 바꾸려면 새 주소'; });
+  });
+  $('lms-sync').addEventListener('click', function () { lmsPost('/api/lms/sync', new FormData()); });
+
   /* ---------- 분류 추가 (지도 탭) ---------- */
   var catPop = $('cat-pop');
   function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
@@ -246,7 +268,9 @@
   function poll(now) {
     clearTimeout(pollT);
     fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
-      var rc = $('review-count'); rc.textContent = c.review; rc.hidden = !c.review;
+      var rc = $('review-count'); rc.textContent = c.check; rc.hidden = !c.check;
+      if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
+      calVersion = c.cal_version;
       if (c.total) $('seed').hidden = true;
       if (graphVersion !== null && c.version !== graphVersion) {
         fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;

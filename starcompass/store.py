@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS events(
   tz TEXT, location TEXT, note_md TEXT, provider TEXT NOT NULL DEFAULT 'local', calendar_id TEXT, external_id TEXT,
   created_at REAL NOT NULL, updated_at REAL NOT NULL, deleted_at REAL);
 CREATE INDEX IF NOT EXISTS events_start ON events(start_at);
+CREATE TABLE IF NOT EXISTS proposals(
+  id INTEGER PRIMARY KEY, action TEXT NOT NULL, payload_json TEXT NOT NULL, item_id INTEGER REFERENCES items(id) ON DELETE CASCADE,
+  dedupe_key TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL, resolved_at REAL);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
 CREATE VIEW IF NOT EXISTS item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
@@ -69,6 +72,11 @@ class Store:
         self._lock = threading.RLock()
         with self.conn() as db:
             db.executescript(SCHEMA)
+            # 예전 DB에 새 칸 붙이기(프로토타입용 간단 이전)
+            cols = {r[1] for r in db.execute("PRAGMA table_info(events)")}
+            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'event'"), ("done_at", "REAL"), ("item_id", "INTEGER")):
+                if col not in cols:
+                    db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for ci, cat in enumerate(DEFAULT_TREE):
                     cid = db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(NULL, ?, ?)", (cat.name, ci)).lastrowid
@@ -233,10 +241,52 @@ class Store:
             return [r[0] for r in db.execute("SELECT id FROM items WHERE 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
 
     # ---- 일정 (provider='local'. iCloud는 2단계에 같은 모양으로) ----
-    def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "") -> int:
+    def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "",
+                  kind: str = "event", provider: str = "local", external_id: str | None = None, item_id: int | None = None,
+                  calendar_id: str | None = None) -> int:
         with self.conn() as db:
-            return db.execute("""INSERT INTO events(title, start_at, end_at, all_day, tz, note_md, created_at, updated_at)
-                                 VALUES(?,?,?,?,'Asia/Seoul',?,?,?)""", (title, start, end, int(all_day), note, now, now)).lastrowid
+            return db.execute("""INSERT INTO events(title, start_at, end_at, all_day, tz, note_md, kind, provider, external_id, item_id,
+                                 calendar_id, created_at, updated_at) VALUES(?,?,?,?,'Asia/Seoul',?,?,?,?,?,?,?,?)""",
+                              (title, start, end, int(all_day), note, kind, provider, external_id, item_id, calendar_id, now, now)).lastrowid
+
+    def event_by_external(self, provider: str, external_id: str) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM events WHERE provider = ? AND external_id = ?", (provider, external_id)).fetchone()
+            return dict(r) if r else None
+
+    def deadlines(self, a: float, b: float, include_done: bool = False) -> list[dict]:
+        with self.conn() as db:
+            q = "SELECT * FROM events WHERE deleted_at IS NULL AND kind = 'deadline' AND start_at >= ? AND start_at < ?"
+            if not include_done:
+                q += " AND done_at IS NULL"
+            return [dict(r) for r in db.execute(q + " ORDER BY start_at", (a, b))]
+
+    # ---- 제안(승인 대기, SRS proposals) ----
+    def add_proposal(self, action: str, payload: dict, now: float, item_id: int | None = None, dedupe_key: str | None = None) -> int | None:
+        with self.conn() as db:
+            try:
+                return db.execute("INSERT INTO proposals(action, payload_json, item_id, dedupe_key, created_at) VALUES(?,?,?,?,?)",
+                                  (action, json.dumps(payload, ensure_ascii=False), item_id, dedupe_key, now)).lastrowid
+            except sqlite3.IntegrityError:
+                return None   # 같은 제안은 한 번만
+
+    def proposals(self, status: str = "pending") -> list[dict]:
+        with self.conn() as db:
+            out = []
+            for r in db.execute("SELECT * FROM proposals WHERE status = ? ORDER BY id", (status,)):
+                d = dict(r); d["payload"] = json.loads(d.pop("payload_json")); out.append(d)
+            return out
+
+    def get_proposal(self, pid: int) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM proposals WHERE id = ?", (pid,)).fetchone()
+            if not r:
+                return None
+            d = dict(r); d["payload"] = json.loads(d.pop("payload_json")); return d
+
+    def resolve_proposal(self, pid: int, status: str, now: float) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE proposals SET status = ?, resolved_at = ? WHERE id = ?", (status, now, pid))
 
     def update_event(self, eid: int, now: float, **f) -> None:
         cols = ", ".join(f"{k} = ?" for k in f)
