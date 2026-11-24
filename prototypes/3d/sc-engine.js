@@ -69,7 +69,7 @@
         cat.subs.push(sub); subs.push(sub);
         s.items.forEach(function (it) {
           var item = { id: items.length, title: it[0], type: TYPE_CODE[it[1]] || 0, cat: ci, sub: sub.gid,
-            days: it[2] != null ? it[2] : Math.floor(r() * 540), synthetic: false };
+            days: it[2] != null ? it[2] : Math.floor(r() * 540), synthetic: false, ref: it[3] != null ? it[3] : null };
           items.push(item); sub.items.push(item.id); cat.items.push(item.id);
         });
       });
@@ -1524,7 +1524,7 @@
     function info(i) {
       var it = M.items[i], c = M.cats[it.cat], s = M.subs[it.sub];
       return {
-        id: i, title: it.title, typeLabel: TYPE_LABEL[it.type], dateStr: it.dateStr,
+        id: i, ref: it.ref, title: it.title, typeLabel: TYPE_LABEL[it.type], dateStr: it.dateStr,
         path: c.name + (c.subs.length > 1 || s.name !== '모음' ? ' › ' + s.name : ''),
         tags: s.tags, synthetic: it.synthetic,
         related: it.related.map(function (j) { return { id: j, title: M.items[j].title, typeLabel: TYPE_LABEL[M.items[j].type] }; })
@@ -1763,7 +1763,7 @@
         subLabels.forEach(function (l) { l.material.opacity = so; l.visible = so > 0.02; });
       }
 
-      if (!reduced && !newcomer && t > nextNew && !focused) startNewcomer();
+      if (!reduced && !newcomer && t > nextNew && !focused && !opts.data.live) startNewcomer();   // 실제 앱(live)에선 가짜 새 자료 없음
       if (newcomer) {
         var nk = clamp((t - newcomer.t0) / newcomer.dur, 0, 1), ne = easeOut(nk);
         var np = newcomer.start.clone().lerp(newcomer.end, ne);
@@ -1815,6 +1815,7 @@
       cats: cats, total: N, real: M.real, bloomOn: !!post, _M: M,
       search: search,
       select: function (id) { select(id); },
+      selectRef: function (ref) { for (var k = 0; k < N; k++) if (M.items[k].ref === ref) { select(k); return true; } return false; },
       focusCategory: focusCat,
       reset: function () { select(null); reset(); },
       setTimeView: function (on) {

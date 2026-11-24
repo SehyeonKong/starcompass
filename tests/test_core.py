@@ -1,0 +1,163 @@
+import os
+
+import pytest
+
+from starcompass.adapters.fetcher import assert_public
+from starcompass.adapters.rule_enricher import RuleEnricher, summarize
+from starcompass.ports import FetchError
+from starcompass.services import decide_enter, safe_name, terms_of
+
+
+# ---- 분류 흉내 ----
+def test_rule_enricher_brand_case():
+    en = RuleEnricher().enrich("파타고니아 환경 캠페인", "광고와 브랜드 메시지로 매출이 늘었다")
+    assert (en.category, en.sub) == ("업무", "브랜드 사례")
+    assert en.confidence >= 0.5 and "캠페인" in en.tags
+
+
+def test_rule_enricher_dev_and_fallback():
+    assert RuleEnricher().enrich("Git rebase와 merge 차이", "").sub == "도구·자동화"
+    en = RuleEnricher().enrich("고양이 사료 고르는 법", "성분표 읽기")
+    assert (en.category, en.sub, en.confidence) == ("기타", "모음", 0.0)
+
+
+def test_ascii_keywords_need_word_boundary():
+    # 'db'가 'dbx' 속에서, 'eq'가 'equal' 속에서 잡히면 안 됨
+    en = RuleEnricher().enrich("dbx equal", "")
+    assert en.sub == "모음"
+
+
+def test_summarize_skips_title_and_limits():
+    s = summarize("제목 줄\n첫 문장이다. 두 번째 문장이다. " + "길다 " * 80, "제목 줄", limit=40)
+    assert s.startswith("첫 문장이다.") and len(s) <= 41
+
+
+# ---- 입력칸 Enter (D17) ----
+@pytest.mark.parametrize("text,want", [("https://example.com/a", "save"), ("브랜드 사례", "search"), ("가" * 200, "save"), ("  ", "none")])
+def test_decide_enter(text, want):
+    assert decide_enter(text) == want
+
+
+def test_safe_name():
+    assert safe_name("../../etc/passwd") == "passwd"
+    assert safe_name("a:b.txt") == "a_b.txt"
+
+
+def test_terms_strip_particles_and_stopwords():
+    assert terms_of("브랜딩 잘한 회사 예시 찾아줘") == ["브랜딩", "회사"]
+    assert terms_of("회의록을 보여줘") == ["회의록"]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8765/", "http://localhost/", "http://10.0.0.1/", "http://169.254.169.254/", "file:///etc/passwd"])
+def test_fetch_blocks_internal(url):
+    with pytest.raises(FetchError):
+        assert_public(url)
+
+
+# ---- 넣기 → 처리 ----
+def test_note_is_saved_classified_indexed(env):
+    iid = env["ingest"].add_text("합주 셋리스트 정리\n11/30 공연 리허설 전에 3곡 순서 바꾸기")
+    it = env["store"].get(iid)
+    assert it["kind"] == "note" and not it["working"]
+    assert it["title"] == "합주 셋리스트 정리"
+    assert (it["cat_name"], it["sub_name"]) == ("음악", "합주·공연")
+    assert iid in env["store"].fts_ids("셋리스트")
+
+
+def test_link_uses_page_title_and_text(env):
+    url = "https://example.com/nike"
+    env["fetcher"].pages[url] = ('<html><head><title>x</title><meta property="og:title" content="나이키 30년 캠페인">'
+                                 '<meta name="description" content="슬로건 하나로 지킨 브랜드"></head><body><p>광고 이야기</p></body></html>')
+    iid = env["ingest"].add_text(url)
+    it = env["store"].get(iid)
+    assert it["kind"] == "link" and it["title"] == "나이키 30년 캠페인"
+    assert it["sub_name"] == "브랜드 사례" and "슬로건" in it["text"]
+
+
+def test_link_fetch_failure_still_saved(env):
+    iid = env["ingest"].add_text("https://example.com/none")
+    it = env["store"].get(iid)
+    assert it["extract_state"] == "failed" and it["error"] and it["index_state"] == "done"
+    assert it["title"] == "https://example.com/none"
+
+
+def test_cmd_enter_saves_url_as_note(env):
+    iid = env["ingest"].add_text("https://example.com/x", as_note=True)
+    assert env["store"].get(iid)["kind"] == "note"
+
+
+def test_file_md(env):
+    iid = env["ingest"].add_file("메모.md", "# 믹싱 체인\n컴프레서 다음 EQ, 리버브는 센드로".encode())
+    it = env["store"].get(iid)
+    assert it["title"] == "믹싱 체인" and it["sub_name"] == "믹싱·장비"
+    assert os.path.exists(it["file_path"]) and it["file_path"].startswith(str(env["tmp"]))
+
+
+def test_unknown_file_kept_without_text(env):
+    iid = env["ingest"].add_file("디자인.sketch", b"\x00\x01binary")
+    it = env["store"].get(iid)
+    assert it["extract_method"] == "none" and it["extract_note"] and it["sub_name"] == "모음"
+
+
+def test_private_not_enriched(env):
+    iid = env["ingest"].add_text("비밀 계약서 내용 메모", private=True)
+    it = env["store"].get(iid)
+    assert it["ai_state"] == "skipped" and it["needs_review"] and it["sub_name"] == "모음"
+
+
+def test_low_confidence_goes_to_review_and_move_resolves(env):
+    iid = env["ingest"].add_text("고양이 사료 고르는 법")
+    assert env["store"].get(iid)["needs_review"]
+    sid = env["store"].sub_id("생활", "요리·장보기")
+    env["ingest"].move(iid, sid)
+    it = env["store"].get(iid)
+    assert it["sub_name"] == "요리·장보기" and not it["needs_review"]
+
+
+def test_resume_picks_up_unfinished(env):
+    calls = []
+    env["ingest"].run = lambda fn, *a: calls.append(a)
+    env["ingest"].add_text("나중에 정리될 메모")
+    assert env["store"].counts()["working"] == 1
+    env["ingest"].run = lambda fn, *a: fn(*a)
+    assert env["ingest"].resume() == 1 and env["store"].counts()["working"] == 0
+
+
+# ---- 찾기 ----
+def _seed(env):
+    ing = env["ingest"]
+    a = ing.add_text("나이키 Just Do It 캠페인 30년: 슬로건 하나로 스포츠 의류 시장 1위를 지킨 과정")
+    b = ing.add_text("배달의민족 B급 감성 광고와 배민체 폰트로 팬덤을 만든 이야기")
+    c = ing.add_text("SQLite WAL 모드 동작 원리와 동시성 주의점")
+    d = ing.add_text("11월 2주 기획 회의록\n결정 사항: 부스 패널 다시 그리기")
+    return a, b, c, d
+
+
+def test_search_short_and_long_terms(env):
+    a, b, c, d = _seed(env)
+    assert [r["item"]["id"] for r in env["search"].run("회의")["results"]][0] == d      # 2글자 → LIKE
+    assert [r["item"]["id"] for r in env["search"].run("동시성")["results"]][0] == c    # 3글자 → FTS5
+
+
+def test_search_sentence_finds_brand_items_via_related_sub(env):
+    a, b, c, d = _seed(env)
+    res = env["search"].run("브랜딩 잘한 회사 예시 찾아줘")
+    ids = [r["item"]["id"] for r in res["results"]]
+    assert set(ids[:2]) == {a, b} and c not in ids
+    assert "업무 › 브랜드 사례" in res["related_subs"]
+
+
+def test_snippet_marks_terms(env):
+    _, _, c, _ = _seed(env)
+    r = env["search"].run("동시성")["results"][0]
+    assert any(hit and txt == "동시성" for txt, hit in r["snippet"])
+
+
+# ---- 3D 데이터 ----
+def test_graph_export_shape(env):
+    a, *_ = _seed(env)
+    g = env["graph"].export()
+    assert g["live"] and len(g["categories"]) == 6
+    work = g["categories"][0]
+    brand = next(s for s in work["subs"] if s["name"] == "브랜드 사례")
+    assert any(it[3] == a and it[1] == "memo" and it[2] == 0 for it in brand["items"])

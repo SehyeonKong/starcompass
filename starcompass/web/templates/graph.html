@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}3D 구조 · 스타컴퍼스{% endblock %}
+{% block bodyclass %}graph-page{% endblock %}
+{% block graphactive %}on{% endblock %}
+{% block head %}
+<script src="/static/vendor/three.min.js" defer></script>
+<script src="/static/3d/sc-engine.js" defer></script>
+<script src="/static/graph.js" defer></script>
+{% endblock %}
+{% block body %}
+<div class="gshell" data-prefs='{{ prefs|tojson }}'>
+  <div class="gbar">
+    <div role="group" aria-label="모양" class="seg">
+      <button type="button" data-shape="stars" aria-pressed="false">별</button>
+      <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
+    </div>
+    <button type="button" class="btn" id="g-rich" aria-pressed="false">화려하게</button>
+    <label for="g-q" class="sr">3D에서 찾기</label>
+    <input id="g-q" class="g-input" type="search" placeholder="3D에서 찾기 (예: 브랜드, 합주)">
+    <span id="g-hits" class="num" aria-live="polite"></span>
+    <button type="button" class="btn" id="g-time" aria-pressed="false">시간 보기</button>
+    <button type="button" class="btn" id="g-reset">전체 보기</button>
+  </div>
+  <div class="gbody">
+    <nav class="gside" aria-label="대분류">
+      <h2 class="side-h">대분류</h2>
+      <div id="g-cats"></div>
+      <p class="side-note" id="g-note"></p>
+    </nav>
+    <div class="stage" id="g-stage">
+      <canvas id="g-canvas" tabindex="0" aria-label="3D 구조 화면. 끌어서 돌리기, 휠로 확대, 점을 누르면 자료 카드, Esc는 전체 보기"></canvas>
+      <div id="g-tip" class="gtip" hidden></div>
+      <div id="g-msg" class="gmsg" hidden></div>
+      <div class="ghelp mono">끌어서 돌리기 · 휠 확대 · ⇧끌기 이동 · 두 번 누르면 전체 <span id="g-count"></span></div>
+    </div>
+    <aside class="gpanel" id="g-panel" hidden aria-label="자료 카드">
+      <div class="row between"><span class="mono muted" id="p-meta"></span><button class="btn icon" id="p-close" type="button" aria-label="닫기">✕</button></div>
+      <h2 id="p-title"></h2>
+      <p class="muted" id="p-path"></p>
+      <a class="btn accent" id="p-open" href="#">자료 열기</a>
+      <h3 class="side-h">함께 보면 좋은 자료</h3>
+      <div id="p-rel"></div>
+    </aside>
+  </div>
+</div>
+{% endblock %}

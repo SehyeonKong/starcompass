@@ -1,0 +1,14 @@
+<section aria-labelledby="search-h">
+  <button class="save-line" type="button" data-save-note="{{ q }}">
+    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+    <span>이 글 메모로 저장 · “{{ q|truncate(40) }}”</span>
+  </button>
+  <div class="list-head"><h1 id="search-h">찾은 자료</h1><span class="num">{{ res.results|length }}</span></div>
+  <p class="why">
+    {% if res.terms %}찾은 낱말 {% for t in res.terms %}<span class="chip">{{ t }}</span>{% endfor %}{% endif %}
+    {% if res.related_subs %} · 비슷한 분류도 함께 {% for s in res.related_subs %}<span class="chip soft">{{ s }}</span>{% endfor %}{% endif %}
+  </p>
+  {% if not res.results %}<p class="empty">찾지 못했어요. 다른 낱말로 해 보거나, 이 글을 메모로 저장해 두세요.</p>{% endif %}
+  <div class="cards">{% for r in res.results %}{% set it = r.item %}{% set snip = r.snippet %}{% include "_card.html" %}{% endfor %}</div>
+  <p class="side-note">흉내 검색이라 낱말이 들어간 자료와 비슷한 분류만 찾아요. 실제 서비스에선 Claude가 뜻으로 찾고 요약해 줘요.</p>
+</section>

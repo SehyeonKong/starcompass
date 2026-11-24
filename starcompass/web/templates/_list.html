@@ -1,0 +1,13 @@
+<section aria-labelledby="list-h">
+  <div class="list-head"><h1 id="list-h">{{ list_title }}</h1><span class="num">{{ items|length }}{% if view == "recent" and counts.total > items|length %} / {{ counts.total }}{% endif %}</span></div>
+  {% if not items %}
+    {% if counts.total == 0 %}
+    <div class="empty">
+      <p class="empty-t">아직 하늘이 비어 있어요</p>
+      <p>위 입력칸에 링크나 메모를 넣고 ⌘Enter, 또는 파일을 화면에 끌어다 놓아 보세요.</p>
+      <button class="btn accent" type="button" id="seed">예시 자료 73개 넣어 보기</button>
+    </div>
+    {% else %}<p class="empty">여기엔 아직 자료가 없어요.</p>{% endif %}
+  {% endif %}
+  <div class="cards">{% for it in items %}{% include "_card.html" %}{% endfor %}</div>
+</section>

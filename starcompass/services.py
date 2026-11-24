@@ -1,0 +1,279 @@
+"""유스케이스: 넣기(→ 꺼내기 → 분류 → 색인), 찾기, 3D 구조 데이터."""
+from __future__ import annotations
+
+import mimetypes
+import os
+import re
+import secrets
+import time
+import unicodedata
+from dataclasses import dataclass
+from typing import Callable
+
+from .domain import (DEFAULT_TREE, DONE, FAILED, KIND_FILE, KIND_LINK, KIND_NOTE, PENDING, SKIPPED,
+                     Enrichment, Extracted, type_code)
+from .adapters.rule_enricher import RuleEnricher, normalize
+from .ports import Clock, ContentExtractor, Enricher, FetchError, PageFetcher
+from .store import Store
+
+URL_RE = re.compile(r"^https?://\S+$", re.I)
+LONG_TEXT = 200          # PRD §7: Enter는 링크·200자 이상이면 저장, 짧으면 검색
+MAX_FILE = 200 * 1024 * 1024
+
+
+def decide_enter(text: str) -> str:
+    """입력칸 Enter가 할 일(D17). ⌘Enter는 늘 'save'."""
+    t = text.strip()
+    if not t:
+        return "none"
+    return "save" if URL_RE.match(t) or len(t) >= LONG_TEXT else "search"
+
+
+def safe_name(name: str) -> str:
+    name = unicodedata.normalize("NFC", os.path.basename(name or "file")).replace(":", "/").replace("/", "_")
+    name = re.sub(r"[\x00-\x1f]", "", name).strip(". ") or "file"
+    return name[:120]
+
+
+@dataclass
+class Ingest:
+    store: Store
+    fetcher: PageFetcher
+    extractor: ContentExtractor
+    enricher: Enricher
+    clock: Clock
+    files_dir: str
+    run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
+
+    # ---- 받기 (접수와 처리를 나눔: 받는 즉시 저장하고, 정리는 뒤에서) ----
+    def add_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> int:
+        t = (text or "").strip()
+        if not t:
+            raise ValueError("빈 글은 저장하지 않아요")
+        if len(t) > 100_000:
+            raise ValueError("글이 너무 길어요(10만 자까지)")
+        now = self.clock.now()
+        if URL_RE.match(t) and not as_note:
+            iid = self.store.create_item(KIND_LINK, now, channel, raw=t, source_url=t, private=private)
+        else:
+            iid = self.store.create_item(KIND_NOTE, now, channel, raw=t, private=private)
+        self.run(self.process, iid)
+        return iid
+
+    def add_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> int:
+        if len(data) > MAX_FILE:
+            raise ValueError("파일이 너무 커요(200MB까지)")
+        now = self.clock.now()
+        name = safe_name(file_name)
+        lt = time.localtime(now)
+        folder = os.path.join(self.files_dir, f"{lt.tm_year:04d}", f"{lt.tm_mon:02d}")
+        os.makedirs(folder, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S", lt) + f"-{int(now * 1000) % 1000:03d}-{secrets.token_hex(2)}"
+        path = os.path.join(folder, f"{stamp}-{name}")
+        with open(path, "wb") as f:
+            f.write(data)
+        iid = self.store.create_item(KIND_FILE, now, channel, raw=name, private=private)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        self.store.save_content(iid, Extracted(os.path.splitext(name)[0], "", "pending"), now, path, name, mime, len(data))
+        self.run(self.process, iid)
+        return iid
+
+    def add_prefetched(self, url: str, title: str, text: str, channel: str = "seed") -> int:
+        """예시 자료용: 받아 온 것처럼 제목·본문을 넣고 분류·색인만 돌림."""
+        now = self.clock.now()
+        iid = self.store.create_item(KIND_LINK, now, channel, raw=url, source_url=url)
+        self.store.save_content(iid, Extracted(title, text, "seed"), now)
+        self.store.set_state(iid, now, extract_state=DONE)
+        self.run(self.process, iid)
+        return iid
+
+    # ---- 처리: 꺼내기 → 분류·요약 → 색인. 단계마다 상태를 남겨 멈춰도 이어서 할 수 있음 ----
+    def process(self, iid: int) -> None:
+        it = self.store.get(iid)
+        if not it:
+            return
+        now = self.clock.now
+        if it["extract_state"] == PENDING:
+            ex, err = self._extract(it)
+            self.store.save_content(iid, ex, now())
+            self.store.set_state(iid, now(), error=err, extract_state=DONE if ex.method != "failed" else FAILED)
+            it = self.store.get(iid)
+        if it["ai_state"] == PENDING:
+            if it["private"]:
+                # 비공개: AI에 보내지 않음(PRD S10). 기타·모음에 두고 확인 필요로
+                self.store.save_enrichment(iid, Enrichment("기타", "모음", 0.0, "", [], model="private"), now(), review_reason="private_uncategorized")
+                self.store.set_state(iid, now(), ai_state=SKIPPED)
+            else:
+                en = self.enricher.enrich(it["title"], it["text"] or "")
+                low = en.confidence < RuleEnricher.LOW_CONFIDENCE
+                self.store.save_enrichment(iid, en, now(), review_reason="low_confidence" if low else None)
+                self.store.set_state(iid, now(), ai_state=DONE)
+        self.store.reindex(iid)
+        self.store.set_state(iid, now(), index_state=DONE)
+
+    def _extract(self, it: dict) -> tuple[Extracted, str | None]:
+        if it["kind"] == KIND_LINK:
+            try:
+                ctype, body = self.fetcher.fetch(it["source_url"])
+            except FetchError as e:
+                return Extracted(it["source_url"], "", "failed", str(e)), str(e)
+            if "html" in ctype or body.lstrip().startswith("<"):
+                return self.extractor.extract_html(body, it["source_url"]), None
+            return Extracted(it["source_url"], body[:200_000], "text"), None
+        if it["kind"] == KIND_NOTE:
+            raw = self.store_raw(it["id"])
+            first = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+            title = first if len(first) <= 60 else first[:58] + "…"
+            return Extracted(title, raw, "note"), None
+        return self.extractor.extract_file(it["file_path"], it["file_name"]), None
+
+    def store_raw(self, iid: int) -> str:
+        with self.store.conn() as db:
+            r = db.execute("SELECT raw_payload FROM captures WHERE item_id = ? ORDER BY id LIMIT 1", (iid,)).fetchone()
+            return (r["raw_payload"] or "") if r else ""
+
+    def resume(self) -> int:
+        """켤 때 덜 끝난 자료를 이어서 정리(놓친 작업 따라잡기의 작은 판)."""
+        ids = self.store.unfinished()
+        for iid in ids:
+            self.run(self.process, iid)
+        return len(ids)
+
+    def move(self, iid: int, sub_id: int) -> None:
+        self.store.set_override(iid, "category_id", str(sub_id), self.clock.now())
+        self.store.reindex(iid)
+
+    def set_note(self, iid: int, body: str) -> None:
+        self.store.set_note(iid, body, self.clock.now())
+        self.store.reindex(iid)
+
+    def set_title(self, iid: int, title: str) -> None:
+        self.store.set_override(iid, "title", title.strip(), self.clock.now())
+        self.store.reindex(iid)
+
+    def delete(self, iid: int) -> None:
+        path = self.store.delete(iid)
+        if path and os.path.abspath(path).startswith(os.path.abspath(self.files_dir)) and os.path.exists(path):
+            os.remove(path)
+
+
+# ---------------- 찾기 ----------------
+STOP = {"잘한", "좋은", "괜찮은", "유명한", "어떤", "찾아줘", "찾아", "알려줘", "보여줘", "예시", "관련", "자료", "좀", "뭐", "있어", "있나", "거", "것", "내가", "저장한", "저장했던", "했던"}
+PARTICLES = ("에서는", "에서", "으로", "에게", "까지", "부터", "처럼", "이랑", "랑", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만")
+W_TITLE, W_TAGS, W_SUMMARY, W_BODY, W_NOTE, W_PATH, W_RELATED_SUB = 6, 4, 3, 1, 3, 3, 4
+
+
+def terms_of(q: str) -> list[str]:
+    out = []
+    for w in re.split(r"[\s,.;:!?()\[\]\"'·]+", normalize(q)):
+        if not w or w in STOP:
+            continue
+        for p in PARTICLES:
+            if len(w) > len(p) + 1 and w.endswith(p):
+                w = w[: -len(p)]
+                break
+        if w and w not in STOP and w not in out:
+            out.append(w)
+    return out
+
+
+@dataclass
+class Search:
+    store: Store
+
+    def run(self, q: str, limit: int = 40) -> dict:
+        terms = terms_of(q)
+        if not terms:
+            return dict(q=q, terms=[], results=[], related_subs=[])
+        # 낱말이 소분류 이름·규칙 낱말에 닿으면 그 소분류 자료도 후보로 (말로 찾기의 흉내)
+        related = []
+        for cat in DEFAULT_TREE:
+            for sub in cat.subs:
+                keys = [normalize(sub.name)] + [normalize(k) for k in sub.keywords]
+                if any(t in k or (len(k) >= 2 and k in t) for t in terms for k in keys):
+                    related.append(self.store.sub_id(cat.name, sub.name))
+        cand: dict[int, float] = {}
+        for t in terms:
+            for iid in self.store.fts_ids(t):
+                cand[iid] = cand.get(iid, 0)
+        items = self.store.list(limit=500, ids=list(cand))
+        if related:
+            seen = {it["id"] for it in items}
+            for sid in related:
+                items += [it for it in self.store.list(limit=200, sub_id=sid) if it["id"] not in seen]
+                seen = {it["id"] for it in items}
+        scored = []
+        for it in items:
+            fields = [(normalize(it["title"]), W_TITLE), (normalize(" ".join(it["tags"])), W_TAGS), (normalize(it["summary"] or ""), W_SUMMARY),
+                      (normalize(it["text"] or ""), W_BODY), (normalize(it["note"] or ""), W_NOTE),
+                      (normalize(f'{it["cat_name"]} {it["sub_name"]}'), W_PATH)]
+            score, hit_terms = 0.0, 0
+            for t in terms:
+                s = sum(min(text.count(t), 3) * w for text, w in fields)
+                if s:
+                    hit_terms += 1
+                score += s
+            if it["sub_id"] in related:
+                score += W_RELATED_SUB
+            if score <= 0:
+                continue
+            score *= 1 + hit_terms / len(terms)       # 낱말을 많이 맞힐수록 위로
+            scored.append((score, it))
+        scored.sort(key=lambda x: (-x[0], -x[1]["created_at"]))
+        results = [dict(item=it, score=round(s, 1), snippet=snippet(it, terms)) for s, it in scored[:limit]]
+        subs = []
+        for sid in related:
+            c, s = self.store.sub_path(sid)
+            subs.append(f"{c} › {s}")
+        return dict(q=q, terms=terms, results=results, related_subs=subs)
+
+
+def snippet(it: dict, terms: list[str], width: int = 70) -> list[tuple[str, bool]]:
+    """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>."""
+    src = " ".join((it["summary"] or it["text"] or it["note"] or "").split())
+    if not src:
+        return []
+    low = normalize(src)
+    pos = min((low.find(t) for t in terms if low.find(t) >= 0), default=-1)
+    start = max(0, pos - width // 3) if pos >= 0 else 0
+    piece = src[start:start + width * 2]
+    prefix, suffix = ("…" if start > 0 else ""), ("…" if start + width * 2 < len(src) else "")
+    if not terms:
+        return [(prefix + piece + suffix, False)]
+    pat = re.compile("|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)), re.I)
+    out, last = [], 0
+    for m in pat.finditer(piece):
+        if m.start() > last:
+            out.append((piece[last:m.start()], False))
+        out.append((m.group(0), True))
+        last = m.end()
+    if last < len(piece):
+        out.append((piece[last:], False))
+    if prefix:
+        out.insert(0, (prefix, False))
+    if suffix:
+        out.append((suffix, False))
+    return out
+
+
+# ---------------- 3D 구조 데이터 ----------------
+@dataclass
+class Graph:
+    store: Store
+    clock: Clock
+
+    def export(self) -> dict:
+        """3D 엔진(sc-engine.js)이 받는 모양: 대분류 > 소분류 > [제목, 모양, 며칠 전, 자료 id]."""
+        now = self.clock.now()
+        tree = self.store.tree()
+        items = self.store.list(limit=100_000)
+        by_sub: dict[int, list] = {}
+        for it in items:
+            days = max(0, int((now - it["created_at"]) // 86400))
+            by_sub.setdefault(it["sub_id"], []).append([it["title"] or "(제목 없음)", type_code(it["kind"], it["file_name"]), days, it["id"]])
+        tags = {s.name: list(s.keywords[:3]) for c in DEFAULT_TREE for s in c.subs}
+        cats = []
+        for ci, c in enumerate(tree):
+            cats.append(dict(id=f"c{c['id']}", name=c["name"],
+                             subs=[dict(name=s["name"], tags=tags.get(s["name"], []), items=by_sub.get(s["id"], [])) for s in c["subs"]]))
+        return dict(today=time.strftime("%Y-%m-%d", time.localtime(now)), categories=cats, bundles=[], live=True)

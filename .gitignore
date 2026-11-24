@@ -12,3 +12,6 @@ __pycache__/
 # 3D 시안 화면 찍기 도구 빌드 결과
 prototypes/3d/shot/shot
 prototypes/3d/shot/*.png
+
+# 프로토타입 데이터(지워도 됨)
+.proto-data/
