@@ -130,8 +130,10 @@
     }
     var pop = $('gear-pop');
     if (!pop.hidden && !e.target.closest('#gear-pop') && !e.target.closest('#gear')) { pop.hidden = true; $('gear').setAttribute('aria-expanded', 'false'); }
+    if (!catPop.hidden && !e.target.closest('#cat-pop') && !e.target.closest('#add-cat')) closeCatPop();
   });
   $('gear').addEventListener('click', function () {
+    $('cat-pop').hidden = true;
     var pop = $('gear-pop'); pop.hidden = !pop.hidden; $('gear').setAttribute('aria-expanded', String(!pop.hidden));
   });
   $('seed').addEventListener('click', function () {
@@ -141,12 +143,41 @@
     });
   });
 
+  /* ---------- 분류 추가 (지도 탭) ---------- */
+  var catPop = $('cat-pop');
+  function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
+  $('add-cat').addEventListener('click', function () {
+    $('gear-pop').hidden = true;
+    catPop.hidden = !catPop.hidden; $('add-cat').setAttribute('aria-expanded', String(!catPop.hidden));
+    if (!catPop.hidden) setTimeout(function () { $('cat-name').focus(); }, 20);
+  });
+  catPop.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var fd = new FormData(catPop);
+    fetch('/api/categories', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '만들지 못했어요'); return d; });
+    }).then(function (d) {
+      toast((d.top ? d.cat : d.cat + ' › ' + d.sub) + ' 분류를 만들었어요');
+      $('cat-name').value = ''; closeCatPop();
+      if (d.top) {   // 다음에 열 때 '안에' 목록에도 보이게
+        var o = document.createElement('option'); o.value = d.id; o.textContent = d.cat + ' 안에'; $('cat-parent').appendChild(o);
+      }
+      loadGraph(true).then(function () {
+        if (!ctrl) return;
+        var c = ctrl.cats.filter(function (x) { return x.name === d.cat; })[0];
+        renderCats(); if (c) ctrl.focusCategory(c.idx);
+      });
+      htmx.trigger(document.body, 'sc-changed');
+    }).catch(function (e2) { toast(e2.message); });
+  });
+
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
     if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
+      if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }
       if (ctrl && body.dataset.tab === 'map') ctrl.reset();
     }

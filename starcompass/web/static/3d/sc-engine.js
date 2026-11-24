@@ -8,9 +8,9 @@
   'use strict';
   var T = window.THREE;
   var ACCENT = '#F2C46D';
-  var TINTS = ['#A9BEDF', '#A7CFC6', '#D9B8C4', '#CFC6A2', '#BCB4DC', '#A3ADBD'];
+  var TINTS = ['#A9BEDF', '#A7CFC6', '#D9B8C4', '#CFC6A2', '#BCB4DC', '#A3ADBD', '#B9D3A6', '#D8C2A6', '#9FC4D6', '#D3B2A0', '#C2CC9A', '#B0B8CF'];   // 사용자가 대분류를 더 만들면 7번째부터
   /* 화려한 시안 색: 허블·JWST 사진처럼 금·청록·구리·하늘·호박·회보라 (보라·분홍 위주 금지) */
-  var COSMIC = ['#E8B867', '#5FC9C4', '#D98A78', '#86AEEA', '#E89B52', '#ABA6C8'];
+  var COSMIC = ['#E8B867', '#5FC9C4', '#D98A78', '#86AEEA', '#E89B52', '#ABA6C8', '#8FCB8A', '#D8BE8C', '#6FB0D0', '#E0896B', '#B9C96A', '#9DB3D9'];
   var NEUTRAL = '#B6C0D0';
   var LINE = 0xA0BEFF;
   var TEXT1 = '#E6ECF5', TEXT2 = '#93A0B8';

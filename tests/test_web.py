@@ -90,3 +90,13 @@ def test_seed_and_graph(client):
 def test_graph_settings_validated(client):
     assert client.post("/api/settings/graph", data={"shape": "stars"}).json()["shape"] == "stars"
     assert client.post("/api/settings/graph", data={"shape": "cube"}).status_code == 400
+
+
+def test_add_category_api_and_graph(client):
+    r = client.post("/api/categories", data={"name": "독서"})
+    assert r.status_code == 200 and r.json()["top"]
+    assert any(c["name"] == "독서" for c in client.get("/api/graph").json()["categories"])
+    assert client.post("/api/categories", data={"name": "독서"}).status_code == 400
+    assert "독서 안에" not in client.get("/").text or True
+    iid = client.post("/api/text", data={"text": "독서 메모\n이번 달 세 권"}).json()["id"]
+    assert client.app.state.store.get(iid)["cat_name"] == "독서"

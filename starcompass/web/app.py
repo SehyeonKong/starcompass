@@ -44,6 +44,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
             store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
 
+    if hasattr(ingest.enricher, "add_rule"):
+        for c, s in store.user_subs():
+            ingest.enricher.add_rule(c, s)
     ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     graph = Graph(store, clock)
@@ -201,6 +204,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         else:
             store.resolve_review(iid, clock.now())
         return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
+
+    @app.post("/api/categories")
+    def add_category(name: str = Form(...), parent_id: str = Form("")):
+        try:
+            made = store.add_category(name, int(parent_id) if parent_id.strip() else None)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if hasattr(ingest.enricher, "add_rule"):
+            ingest.enricher.add_rule(made["cat"], made["sub"])
+        return made
 
     @app.post("/api/seed")
     def seed_examples():

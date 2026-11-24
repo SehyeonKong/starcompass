@@ -29,6 +29,15 @@ class RuleEnricher:
 
     def __init__(self, tree: tuple[CategorySeed, ...] = DEFAULT_TREE):
         self.rules = [(c.name, s.name, [(kw, _matcher(kw)) for kw in s.keywords]) for c in tree for s in c.subs]
+        self.user = set()   # 사용자가 만든 분류: 이름을 직접 고른 거라 더 강한 신호
+
+    def add_rule(self, cat: str, sub: str) -> None:
+        """사용자가 만든 분류: 이름을 낱말로 씀('모음'이면 대분류 이름)."""
+        key = cat if sub == "모음" else sub
+        if any(c == cat and s == sub for c, s, _ in self.rules):
+            return
+        self.rules.append((cat, sub, [(key, _matcher(key))]))
+        self.user.add((cat, sub))
 
     def enrich(self, title: str, text: str) -> Enrichment:
         t, b = normalize(title), normalize(text)
@@ -40,6 +49,8 @@ class RuleEnricher:
                 if n:
                     score += n
                     hits.append((n, kw))
+            if (cat, sub) in self.user:
+                score *= 2
             scored.append((score, cat, sub, hits))
         scored.sort(key=lambda x: -x[0])
         best = scored[0]

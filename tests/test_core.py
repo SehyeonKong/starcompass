@@ -163,3 +163,25 @@ def test_graph_export_shape(env):
     work = g["categories"][0]
     brand = next(s for s in work["subs"] if s["name"] == "브랜드 사례")
     assert any(it[3] == a and it[1] == "memo" and it[2] == 0 for it in brand["items"])
+
+
+# ---- 분류 만들기 ----
+def test_add_top_category_makes_default_sub_and_rule(env):
+    made = env["store"].add_category("운동 기록")
+    assert made["top"] and made["sub"] == "모음"
+    assert any(c["name"] == "운동 기록" and c["subs"][0]["name"] == "모음" for c in env["store"].tree())
+    env["ingest"].enricher.add_rule(made["cat"], made["sub"])
+    iid = env["ingest"].add_text("오늘 운동 기록: 스쿼트 5세트")
+    assert env["store"].get(iid)["cat_name"] == "운동 기록"
+
+
+def test_add_sub_category_and_validation(env):
+    work = env["store"].tree()[0]["id"]
+    made = env["store"].add_category("채용", work)
+    assert (made["cat"], made["sub"], made["top"]) == ("업무", "채용", False)
+    with pytest.raises(ValueError):
+        env["store"].add_category("채용", work)          # 같은 이름
+    with pytest.raises(ValueError):
+        env["store"].add_category("   ")                  # 빈 이름
+    with pytest.raises(ValueError):
+        env["store"].add_category("x", 999999)           # 없는 대분류

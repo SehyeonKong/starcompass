@@ -105,6 +105,34 @@ class Store:
             r = db.execute("SELECT s.id FROM categories s JOIN categories p ON p.id = s.parent_id WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             return r["id"]
 
+    def add_category(self, name: str, parent_id: int | None = None) -> dict:
+        """사용자가 만든 분류. 대분류면 '모음' 소분류를 같이 만듦(자료는 소분류에 들어가니까)."""
+        name = " ".join((name or "").split())
+        if not name or len(name) > 20:
+            raise ValueError("이름은 1~20자로 써 주세요")
+        with self.conn() as db:
+            if parent_id is not None and not db.execute("SELECT 1 FROM categories WHERE id = ? AND parent_id IS NULL", (parent_id,)).fetchone():
+                raise ValueError("없는 대분류예요")
+            dup = db.execute("SELECT 1 FROM categories WHERE name = ? AND parent_id IS ?", (name, parent_id)).fetchone()
+            if dup:
+                raise ValueError("같은 이름이 이미 있어요")
+            if parent_id is None and db.execute("SELECT COUNT(*) FROM categories WHERE parent_id IS NULL").fetchone()[0] >= 12:
+                raise ValueError("대분류는 12개까지예요")
+            sort = db.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM categories WHERE parent_id IS ?", (parent_id,)).fetchone()[0]
+            cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by) VALUES(?,?,?,'user')", (parent_id, name, sort)).lastrowid
+            sub = cid
+            if parent_id is None:
+                sub = db.execute("INSERT INTO categories(parent_id, name, sort, created_by) VALUES(?,?,0,'user')", (cid, "모음")).lastrowid
+            cat_name = name if parent_id is None else db.execute("SELECT name FROM categories WHERE id = ?", (parent_id,)).fetchone()[0]
+            sub_name = "모음" if parent_id is None else name
+        return dict(id=cid, sub_id=sub, cat=cat_name, sub=sub_name, top=parent_id is None)
+
+    def user_subs(self) -> list[tuple[str, str]]:
+        with self.conn() as db:
+            return [(r["c"], r["s"]) for r in db.execute(
+                """SELECT p.name c, s.name s FROM categories s JOIN categories p ON p.id = s.parent_id
+                   WHERE s.created_by = 'user' OR p.created_by = 'user'""")]
+
     def sub_path(self, sub_id: int) -> tuple[str, str]:
         with self.conn() as db:
             r = db.execute("SELECT p.name c, s.name s FROM categories s JOIN categories p ON p.id = s.parent_id WHERE s.id = ?", (sub_id,)).fetchone()
