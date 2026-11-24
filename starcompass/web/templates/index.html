@@ -59,16 +59,6 @@
 
   <section id="p-map" class="pane map" role="tabpanel" aria-labelledby="t-map" hidden>
     <div id="map-cats" class="map-cats" aria-label="대분류로 가기"></div>
-    <div class="map-tools">
-      <div class="seg" role="group" aria-label="모양">
-        <button type="button" data-shape="stars" aria-pressed="false">별</button>
-        <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
-      </div>
-      <span class="sep" aria-hidden="true"></span>
-      <button type="button" class="chipbtn" id="m-rich" aria-pressed="false">화려하게</button>
-      <button type="button" class="chipbtn" id="m-time" aria-pressed="false">시간순</button>
-      <button type="button" class="chipbtn" id="m-reset">처음으로</button>
-    </div>
   </section>
 
   <section id="p-check" class="pane" role="tabpanel" aria-labelledby="t-check" hidden>
@@ -90,6 +80,7 @@
     <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
   </div>
   <label class="switch"><input type="checkbox" id="g-rich"><span>화려하게</span></label>
+  <label class="switch"><input type="checkbox" id="g-time"><span>시간순으로 펼치기</span></label>
   <button class="textbtn" id="seed" type="button" {% if counts.total %}hidden{% endif %}>예시 자료 넣어 보기</button>
 </div>
 

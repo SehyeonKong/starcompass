@@ -221,25 +221,22 @@
   }
   function syncShape() {
     document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
-    $('m-rich').setAttribute('aria-pressed', String(view.look === 'rich'));
     $('g-rich').checked = view.look === 'rich';
   }
   function setView(patch) {
     var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
     fetch('/api/settings/graph', { method: 'POST', body: fd }).catch(function () {});
-    $('m-time').setAttribute('aria-pressed', 'false');
+    $('g-time').checked = false;
     mountGraph(true);
   }
   document.querySelectorAll('[data-shape]').forEach(function (b) {
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
   });
-  $('m-rich').addEventListener('click', function () { setView({ look: view.look === 'rich' ? 'calm' : 'rich' }); });
   $('g-rich').addEventListener('change', function () { setView({ look: $('g-rich').checked ? 'rich' : 'calm' }); });
-  $('m-time').addEventListener('click', function () {
-    if (!ctrl) return; var on = $('m-time').getAttribute('aria-pressed') !== 'true';
-    ctrl.setTimeView(on); $('m-time').setAttribute('aria-pressed', String(on));
+  $('g-time').addEventListener('change', function () {   // 시간순: 바깥일수록 최근
+    if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
+    if ($('g-time').checked && body.dataset.tab !== 'map') show('map');
   });
-  $('m-reset').addEventListener('click', function () { if (ctrl) ctrl.reset(); });
 
   /* ---------- 시작 ---------- */
   function start() {
