@@ -176,8 +176,8 @@
   }
   document.body.addEventListener('sc-cal', function () { loadCal(calState.ym, calState.day); });
   $('calbox').addEventListener('click', function (e) {
-    var d = e.target.closest('[data-day]');
-    if (d) { loadCal(d.getAttribute('data-ym'), d.getAttribute('data-day')); return; }
+    var d = e.target.closest('[data-day], [data-ym]');   // 날짜 칸·‹ ›·오늘 (화살표는 data-ym만 있음 → 그 달 1일)
+    if (d) { loadCal(d.getAttribute('data-ym') || '', d.getAttribute('data-day') || ''); return; }
     var ev = e.target.closest('[data-event]');
     if (ev) { e.stopPropagation(); openEventDrawer(ev.getAttribute('data-event')); }
   });
