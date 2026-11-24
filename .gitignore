@@ -1,5 +1,5 @@
 # 데이터는 저장소에 넣지 않음
-MoaData/
+StarcompassData/
 data/
 *.db
 *.db-*

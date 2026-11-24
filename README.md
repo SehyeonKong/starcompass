@@ -6,4 +6,4 @@
 - 기획: [docs/PRD.md](docs/PRD.md)
 - 요구사항: [docs/SRS.md](docs/SRS.md)
 
-상태: 기획 단계 (코드 없음)
+상태: 기획 단계 (코드 없음) — PRD v0.5.2 · SRS v0.6.2 (2026-11-24 전체 검토 반영)
