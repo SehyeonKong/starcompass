@@ -30,10 +30,11 @@ for k in ["hiddenPageDOMTimerThrottlingEnabled", "pageVisibilityBasedProcessSupp
   cfg.preferences.setValue(false, forKey: k)
 }
 let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "render")
-let rect = NSRect(x: 0, y: 0, width: 1280, height: 760)
+let SW = Double(ProcessInfo.processInfo.environment["SHOT_W"] ?? "1280")!, SH = Double(ProcessInfo.processInfo.environment["SHOT_H"] ?? "760")!
+let rect = NSRect(x: 0, y: 0, width: SW, height: SH)
 let wv = WKWebView(frame: rect, configuration: cfg)
 wv.navigationDelegate = h
-let win = NSWindow(contentRect: NSRect(x: -32000, y: -32000, width: 1280, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+let win = NSWindow(contentRect: NSRect(x: -32000, y: -32000, width: SW, height: SH), styleMask: [.borderless], backing: .buffered, defer: false)
 win.contentView = wv
 win.orderFrontRegardless()
 if a[1].hasPrefix("http") {

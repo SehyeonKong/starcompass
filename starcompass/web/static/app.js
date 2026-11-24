@@ -247,7 +247,8 @@
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
-          var w = window.innerWidth, free = Math.max(320, w - 500);
+          var w = window.innerWidth, dw = Math.min(Math.max(440, w * 0.34), 660);   // CSS의 서랍 너비와 같게
+          var free = Math.max(320, w - dw - 40);
           return (free / 2) / w * 2 - 1;
         },
         onHover: function (it, x, y, w, h) {

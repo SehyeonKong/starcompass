@@ -111,7 +111,7 @@ select { width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; border
 .tip { position: fixed; z-index: 30; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: var(--surface-solid); border: 1px solid var(--line2); font-size: 13px; pointer-events: none; }
 
 /* 서랍: 자료 하나. 크게, 위에서 아래로 한눈에 */
-.drawer { position: fixed; z-index: 25; top: 84px; right: 20px; bottom: 20px; width: min(440px, calc(100% - 40px)); border-radius: 24px; background: var(--surface-solid); border: 1px solid var(--line); overflow-y: auto; animation: slide .45s var(--ease); scrollbar-width: thin; }
+.drawer { position: fixed; z-index: 25; top: 84px; right: 20px; bottom: 20px; width: min(clamp(440px, 34vw, 660px), calc(100% - 40px)); border-radius: 24px; background: var(--surface-solid); border: 1px solid var(--line); overflow-y: auto; animation: slide .45s var(--ease); scrollbar-width: thin; }
 @keyframes slide { from { opacity: 0; transform: translateX(16px); } }
 .close { position: absolute; top: 18px; right: 18px; width: 34px; height: 34px; }
 .sheet { padding: 30px 30px 32px; display: flex; flex-direction: column; }
@@ -209,3 +209,8 @@ body:not([data-tab="map"]) .add-cat, body:not([data-tab="map"]) .cat-pop { displ
 /* 확인: ✓ 버튼 */
 .ok { width: 36px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--t2); cursor: pointer; }
 .ok:hover { color: var(--accent); border-color: rgba(242,196,109,0.5); }
+
+/* 넓은 화면: 서랍 안 글씨·여백을 화면에 맞춰 키움 (서랍 너비는 위 clamp) */
+@media (min-width: 1500px) { .drawer .sheet, .drawer .drawer-back { zoom: 1.12; } }
+@media (min-width: 1800px) { .drawer .sheet, .drawer .drawer-back { zoom: 1.25; } }
+@media (min-width: 2200px) { .drawer .sheet, .drawer .drawer-back { zoom: 1.4; } }
