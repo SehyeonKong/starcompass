@@ -12,24 +12,32 @@ def client(tmp_path):
         yield c
 
 
-def test_home_empty_shows_seed_button(client):
-    r = client.get("/")
-    assert r.status_code == 200 and "예시 자료" in r.text and "무엇이든 붙여넣거나" in r.text
+def test_shell_has_tabs_and_background(client):
+    r = client.get("/").text
+    for t in ("넣기", "찾기", "지도", "확인", 'id="sky"', "링크, 메모, 무엇이든"):
+        assert t in r
 
 
-def test_save_note_then_list_search_detail(client):
-    r = client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시", "as_note": 1})
-    iid = r.json()["id"]
-    assert "합주 셋리스트" in client.get("/f/list").text
+def test_save_then_recent_search_drawer(client):
+    iid = client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"}).json()["id"]
+    assert "합주 셋리스트" in client.get("/f/recent").text
     s = client.get("/f/search", params={"q": "리허설"}).text
-    assert "<mark>리허설</mark>" in s and "이 글 메모로 저장" in s
-    d = client.get(f"/items/{iid}").text
-    assert "음악" in d and "합주·공연" in d
+    assert "<mark>리허설</mark>" in s and f'data-hits="{iid}"' in s
+    d = client.get(f"/f/item/{iid}").text
+    assert "합주·공연" in d and "지도에서" in d
+
+
+def test_browse_when_empty_query(client):
+    client.post("/api/text", data={"text": "회의록 정리\n결정 사항"})
+    b = client.get("/f/search").text
+    assert "업무" in b and 'data-view="cat:' in b
+    cat = client.app.state.store.tree()[0]["id"]
+    assert "회의록 정리" in client.get("/f/search", params={"view": f"cat:{cat}"}).text
 
 
 def test_html_is_escaped(client):
-    iid = client.post("/api/text", data={"text": "<script>alert(1)</script> 메모", "as_note": 1}).json()["id"]
-    assert "<script>alert(1)</script>" not in client.get(f"/items/{iid}").text
+    iid = client.post("/api/text", data={"text": "<script>alert(1)</script> 메모"}).json()["id"]
+    assert "<script>alert(1)</script>" not in client.get(f"/f/item/{iid}").text
 
 
 def test_upload_and_original(client):
@@ -39,31 +47,44 @@ def test_upload_and_original(client):
     assert o.status_code == 200 and "컴프레서" in o.text
 
 
-def test_move_note_title_delete(client):
-    iid = client.post("/api/text", data={"text": "고양이 사료 고르는 법", "as_note": 1}).json()["id"]
+def test_drawer_actions_return_fragment_and_signal(client):
+    iid = client.post("/api/text", data={"text": "고양이 사료 고르는 법"}).json()["id"]
     sub = client.app.state.store.sub_id("생활", "요리·장보기")
-    client.post(f"/items/{iid}/move", data={"sub_id": sub})
+    r = client.post(f"/items/{iid}/move", data={"sub_id": sub})
+    assert r.headers.get("HX-Trigger") == "sc-changed" and "요리·장보기" in r.text
     client.post(f"/items/{iid}/note", data={"body": "다음 달에 다시"})
     client.post(f"/items/{iid}/title", data={"title": "사료 메모"})
     it = client.app.state.store.get(iid)
     assert it["sub_name"] == "요리·장보기" and it["note"] == "다음 달에 다시" and it["title"] == "사료 메모"
-    client.post(f"/items/{iid}/delete")
-    assert client.app.state.store.get(iid) is None
+    r = client.post(f"/items/{iid}/delete")
+    assert "sc-close" in r.headers.get("HX-Trigger") and client.app.state.store.get(iid) is None
+
+
+def test_review_tab_answer(client):
+    iid = client.post("/api/text", data={"text": "고양이 사료 고르는 법"}).json()["id"]
+    assert "고양이 사료" in client.get("/f/review").text
+    keep = client.app.state.store.get(iid)["sub_id"]
+    client.post(f"/review/{iid}", data={"sub_id": keep})
+    assert "확인할 게 없어요" in client.get("/f/review").text
+
+
+def test_counts_version_changes(client):
+    v1 = client.get("/api/counts").json()["version"]
+    client.post("/api/text", data={"text": "새 메모"})
+    c = client.get("/api/counts").json()
+    assert c["version"] != v1 and c["total"] == 1
 
 
 def test_cross_site_post_blocked(client):
-    r = client.post("/api/text", data={"text": "x", "as_note": 1}, headers={"Origin": "https://evil.example"})
+    r = client.post("/api/text", data={"text": "x"}, headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
 
 
 def test_seed_and_graph(client):
-    n = client.post("/api/seed").json()["added"]
-    assert n == 73
+    assert client.post("/api/seed").json()["added"] == 73
     g = client.get("/api/graph").json()
-    total = sum(len(s["items"]) for c in g["categories"] for s in c["subs"])
-    assert total == 73 and g["live"]
+    assert sum(len(s["items"]) for c in g["categories"] for s in c["subs"]) == 73 and g["live"]
     assert client.post("/api/seed").status_code == 400
-    assert "3D 구조" in client.get("/graph").text
 
 
 def test_graph_settings_validated(client):

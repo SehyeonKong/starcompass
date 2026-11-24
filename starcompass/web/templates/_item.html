@@ -1,0 +1,48 @@
+{% set tc = type_code(it.kind, it.file_name) %}
+<div class="sheet" data-item-id="{{ it.id }}">
+  <p class="sheet-meta"><span class="shape {{ tc }}" aria-hidden="true"></span>{{ TYPE_LABEL[tc] }} · {{ it.created_at|datetime }}{% if it.private %} · 비공개{% endif %}</p>
+  <form hx-post="/items/{{ it.id }}/title" hx-target="#drawer-body" hx-trigger="change">
+    <label for="d-title" class="sr">제목</label>
+    <textarea id="d-title" name="title" class="sheet-title" rows="2">{{ it.title }}</textarea>
+  </form>
+  <div class="sheet-acts">
+    {% if it.kind == 'link' %}<a class="pill" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 ↗</a>{% endif %}
+    {% if it.file_path %}<a class="pill" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">원본 ↗</a>{% endif %}
+    <button class="pill" type="button" data-show-on-map="{{ it.id }}">지도에서</button>
+  </div>
+  {% if it.working %}<p class="live"><i aria-hidden="true"></i>정리 중</p>{% endif %}
+  {% if it.summary %}<p class="sheet-sum">{{ it.summary }}</p>{% endif %}
+  {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">{% endif %}
+
+  <form class="sheet-row" hx-post="/items/{{ it.id }}/move" hx-target="#drawer-body" hx-trigger="change">
+    <label for="d-sub" class="sheet-k">분류</label>
+    <select id="d-sub" name="sub_id">
+      {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}
+    </select>
+  </form>
+  {% if it.needs_review %}
+  <form class="sheet-row warn" hx-post="/items/{{ it.id }}/ok" hx-target="#drawer-body">
+    <span>{{ '비공개라 직접 골라 주세요' if it.private else '이 분류가 맞나요?' }}</span><button class="pill" type="submit">맞아요</button>
+  </form>
+  {% endif %}
+  {% if it.tags %}<div class="sheet-tags">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div>{% endif %}
+
+  <form class="sheet-note" hx-post="/items/{{ it.id }}/note" hx-target="#drawer-body" hx-trigger="change">
+    <label for="d-note" class="sr">메모</label>
+    <textarea id="d-note" name="body" rows="2" placeholder="메모 남기기">{{ it.note or '' }}</textarea>
+  </form>
+
+  {% if it.text and it.text.strip() != it.title.strip() %}
+  <details class="sheet-body"><summary>본문</summary><div>{{ it.text }}</div></details>
+  {% endif %}
+  {% if it.extract_note or it.error %}<p class="dim small">{{ it.extract_note or it.error }}</p>{% endif %}
+
+  {% if related %}
+  <p class="sheet-k">같은 분류</p>
+  {% for r in related %}<button type="button" class="mini" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }}" aria-hidden="true"></span>{{ r.title }}</button>{% endfor %}
+  {% endif %}
+
+  <form class="sheet-del" hx-post="/items/{{ it.id }}/delete" hx-swap="none">
+    <button class="textbtn danger" type="submit" data-two-step>삭제</button>
+  </form>
+</div>

@@ -1,114 +1,254 @@
-/* 입력칸 하나로 저장·찾기(D17), 끌어다 놓기, 알림 */
+/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·찾기·지도·확인) */
 (function () {
   'use strict';
-  var q = document.getElementById('q'), hint = document.getElementById('hint');
-  var main = document.getElementById('main');
-  var URL_RE = /^https?:\/\/\S+$/i, LONG = 200;
-  var isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  var MOD = isMac ? '⌘' : 'Ctrl';
+  var $ = function (id) { return document.getElementById(id); };
+  var body = document.body;
+  var prefs = JSON.parse(body.dataset.prefs || '{}');
+  var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
+  var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
+  var URL_RE = /^https?:\/\/\S+$/i;
+  var ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
-  function mode(t) { t = t.trim(); if (!t) return 'none'; return URL_RE.test(t) || t.length >= LONG ? 'save' : 'search'; }
-  function updateHint() {
-    var m = mode(q.value);
-    hint.textContent = m === 'save' ? 'Enter 저장 · ' + MOD + 'Enter 메모로 저장'
-      : m === 'search' ? 'Enter 검색 · ' + MOD + 'Enter 메모로 저장 · Shift+Enter 줄바꿈'
-      : 'Enter 검색 · ' + MOD + 'Enter 메모로 저장 · 파일은 화면에 끌어다 놓기';
-  }
-  function grow() { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight, 180) + 'px'; }
-
-  var toastT;
-  function toast(text) {
-    var t = document.getElementById('toast'); t.textContent = text; t.hidden = false;
-    clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3200);
-  }
-  function refresh() {
-    if (!main || document.body.classList.contains('graph-page')) return;
-    var view = new URLSearchParams(location.search).get('view') || 'recent';
-    if (new URLSearchParams(location.search).get('q') || location.pathname !== '/') { history.pushState(null, '', '/'); view = 'recent'; }
-    if (window.htmx) {
-      htmx.ajax('GET', '/f/list?view=' + encodeURIComponent(view), { target: '#main', swap: 'innerHTML' });
-      htmx.ajax('GET', '/f/sidebar?view=' + encodeURIComponent(view), { target: '#side', swap: 'innerHTML' });
+  /* ---------- 탭 ---------- */
+  var TABS = ['add', 'find', 'map', 'check'];
+  function show(tab, opts) {
+    opts = opts || {};
+    body.dataset.tab = tab;
+    TABS.forEach(function (t) {
+      $('t-' + t).setAttribute('aria-selected', String(t === tab));
+      $('p-' + t).hidden = t !== tab;
+    });
+    if (!opts.keepHash) history.replaceState(null, '', tab === 'add' ? '/' : '#' + tab);
+    if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
+    if (tab === 'find') { if (!$('results').dataset.loaded) runSearch(''); setTimeout(function () { $('find-input').focus(); }, 30); }
+    if (tab === 'check' && window.htmx) htmx.ajax('GET', '/f/review', { target: '#review', swap: 'innerHTML' });
+    if (ctrl) {
+      ctrl.setLabels(tab === 'map');   // 배경일 땐 이름표를 숨겨 가운데 글씨와 안 겹치게
+      if (tab === 'map') { closeDrawer(); ctrl.highlightRefs([]); renderCats(); }
+      else if (tab !== 'find') ctrl.highlightRefs([]);
+      else highlightResults();
     }
   }
-  function saveText(text, asNote) {
-    var fd = new FormData(); fd.append('text', text); fd.append('as_note', asNote ? '1' : '0');
-    return fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
-      if (!r.ok) return r.json().then(function (e) { throw new Error(e.detail || '저장하지 못했어요'); });
-      q.value = ''; grow(); updateHint();
-      toast(URL_RE.test(text.trim()) && !asNote ? '링크를 저장했어요 · 정리 중' : '메모로 저장했어요 · 정리 중');
-      if (document.body.classList.contains('graph-page')) return;
-      if (location.pathname !== '/') { location.href = '/'; return; }
-      refresh();
+  document.querySelectorAll('.tabs [role=tab]').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.tab); }); });
+
+  /* ---------- 알림 ---------- */
+  var toastT;
+  function toast(t) { var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 2600); }
+
+  /* ---------- 넣기 ---------- */
+  var add = $('add-input');
+  function grow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 200) + 'px'; }
+  function save() {
+    var text = add.value.trim();
+    if (!text) return;
+    var fd = new FormData(); fd.append('text', text);
+    fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
+    }).then(function (d) {
+      add.value = ''; grow(add); pendingFly.push(d.id);
+      toast(URL_RE.test(text) ? '링크를 저장했어요' : '저장했어요');
+      changed();
     }).catch(function (e) { toast(e.message); });
   }
-  function doSearch(text) {
-    if (document.body.classList.contains('graph-page') || !main || location.pathname !== '/') {
-      location.href = '/?q=' + encodeURIComponent(text); return;
-    }
-    history.pushState(null, '', '/?q=' + encodeURIComponent(text));
-    htmx.ajax('GET', '/f/search?q=' + encodeURIComponent(text), { target: '#main', swap: 'innerHTML' });
-  }
-  function uploadFiles(files, priv) {
+  add.addEventListener('input', function () { grow(add); });
+  add.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.shiftKey) return;   // 한글 조합 중·Shift는 줄바꿈
+    e.preventDefault(); save();
+  });
+  $('add-send').addEventListener('click', save);
+
+  function upload(files, priv) {
     if (!files || !files.length) return;
     var fd = new FormData();
     Array.prototype.forEach.call(files, function (f) { fd.append('files', f, f.name); });
     fd.append('private', priv ? '1' : '0');
-    toast(files.length + '개 올리는 중…');
     fetch('/api/files', { method: 'POST', body: fd }).then(function (r) {
-      if (!r.ok) return r.json().then(function (e) { throw new Error(e.detail || '올리지 못했어요'); });
-      return r.json();
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
     }).then(function (d) {
-      toast('파일 ' + d.ids.length + '개 저장했어요' + (priv ? ' · 비공개' : '') + ' · 정리 중');
-      if (location.pathname !== '/') location.href = '/'; else refresh();
+      pendingFly = pendingFly.concat(d.ids);
+      toast('파일 ' + d.ids.length + '개를 저장했어요' + (priv ? ' · 비공개' : ''));
+      if (body.dataset.tab !== 'add') show('add');
+      changed();
     }).catch(function (e) { toast(e.message); });
   }
-
-  if (q) {
-    q.addEventListener('input', function () { updateHint(); grow(); });
-    q.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;   // 한글 조합 중 Enter는 무시
-      if (e.shiftKey) return;                                                 // 줄바꿈
-      e.preventDefault();
-      var text = q.value;
-      if (!text.trim()) return;
-      if (e.metaKey || e.ctrlKey) { saveText(text, true); return; }
-      if (mode(text) === 'save') saveText(text, false); else doSearch(text.trim());
-    });
-    updateHint(); grow();
-  }
-
-  var pick = document.getElementById('pick'), file = document.getElementById('file');
-  if (pick) pick.addEventListener('click', function () { file.click(); });
-  if (file) file.addEventListener('change', function () { uploadFiles(file.files, false); file.value = ''; });
-
-  // 화면 아무 곳에나 끌어다 놓기 (⌥ = 비공개)
-  var drop = document.getElementById('drop'), depth = 0;
+  $('pick').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () { upload($('file').files, false); $('file').value = ''; });
+  var depth = 0, drop = $('drop');
   function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
-  window.addEventListener('dragenter', function (e) { if (!hasFiles(e)) return; depth++; drop.hidden = false; });
+  window.addEventListener('dragenter', function (e) { if (hasFiles(e)) { depth++; drop.hidden = false; } });
   window.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
-  window.addEventListener('drop', function (e) {
-    if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true;
-    uploadFiles(e.dataTransfer.files, e.altKey);
+  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
+
+  /* ---------- 찾기 ---------- */
+  var find = $('find-input'), findT;
+  function runSearch(q, viewKey) {
+    lastQ = q; browseView = viewKey || '';
+    var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '');
+    $('results').dataset.loaded = '1';
+    htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
+  }
+  find.addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220); });
+  find.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); } });
+  function highlightResults() {
+    if (!ctrl) return;
+    var w = document.querySelector('#results .result-wrap');
+    var ids = w && w.dataset.hits ? w.dataset.hits.split(',').filter(Boolean).map(Number) : [];
+    ctrl.highlightRefs(ids);
+  }
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.detail.target.id === 'results' && body.dataset.tab === 'find') highlightResults();
   });
 
+  /* ---------- 서랍(자료 하나) ---------- */
+  function openDrawer(id) {
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
+  }
+  function closeDrawer() {
+    $('drawer').hidden = true; body.classList.remove('drawer-open');
+    if (ctrl && body.dataset.tab === 'find') highlightResults();
+    else if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([]);
+  }
+  $('drawer-close').addEventListener('click', closeDrawer);
+  document.body.addEventListener('sc-close', closeDrawer);
+
+  /* ---------- 클릭 모음 ---------- */
   document.addEventListener('click', function (e) {
-    var s = e.target.closest('[data-save-note]');
-    if (s) { saveText(s.getAttribute('data-save-note'), true); return; }
-    if (e.target.id === 'seed') {
-      e.target.disabled = true; e.target.textContent = '넣는 중…';
-      fetch('/api/seed', { method: 'POST' }).then(function (r) { return r.json(); })
-        .then(function (d) { toast('예시 자료 ' + d.added + '개를 넣었어요 · 정리 중'); refresh(); });
+    var it = e.target.closest('[data-item]');
+    if (it) { openDrawer(it.getAttribute('data-item')); return; }
+    var v = e.target.closest('[data-view]');
+    if (v) { runSearch('', v.getAttribute('data-view')); return; }
+    var m = e.target.closest('[data-show-on-map]');
+    if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.selectRef(ref); return; }
+    var two = e.target.closest('[data-two-step]');
+    if (two && !two.dataset.armed) {
+      e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';
+      setTimeout(function () { delete two.dataset.armed; two.textContent = '삭제'; }, 3500);
       return;
     }
-    var two = e.target.closest('[data-two-step]');
-    if (two && !two.dataset.armed) {   // 삭제는 두 번 눌러야
-      e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';
-      setTimeout(function () { delete two.dataset.armed; two.textContent = '삭제'; }, 4000);
+    var pop = $('gear-pop');
+    if (!pop.hidden && !e.target.closest('#gear-pop') && !e.target.closest('#gear')) { pop.hidden = true; $('gear').setAttribute('aria-expanded', 'false'); }
+  });
+  $('gear').addEventListener('click', function () {
+    var pop = $('gear-pop'); pop.hidden = !pop.hidden; $('gear').setAttribute('aria-expanded', String(!pop.hidden));
+  });
+  $('seed').addEventListener('click', function () {
+    $('seed').disabled = true;
+    fetch('/api/seed', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+      toast('예시 자료 ' + d.added + '개를 넣었어요'); $('seed').hidden = true; $('gear-pop').hidden = true; changed();
+    });
+  });
+
+  /* ---------- 키보드 ---------- */
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
+    if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
+    if (e.key === 'Escape') {
+      if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
+      if (!$('drawer').hidden) { closeDrawer(); return; }
+      if (ctrl && body.dataset.tab === 'map') ctrl.reset();
     }
   });
-  window.addEventListener('popstate', function () { location.reload(); });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === '/' && document.activeElement === document.body && q) { e.preventDefault(); q.focus(); }
+
+  /* ---------- 바뀜 감지: 숫자·목록·지도 ---------- */
+  function changed() { poll(true); }
+  var pollT;
+  function poll(now) {
+    clearTimeout(pollT);
+    fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
+      var rc = $('review-count'); rc.textContent = c.review; rc.hidden = !c.review;
+      if (c.total) $('seed').hidden = true;
+      if (graphVersion !== null && c.version !== graphVersion) {
+        fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
+        if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
+        if (!c.working) loadGraph(true);
+      }
+      if (graphVersion === null) graphVersion = c.version;
+      if (!c.working) graphVersion = c.version;
+      pollT = setTimeout(poll, c.working ? 900 : 4000);
+    }).catch(function () { pollT = setTimeout(poll, 5000); });
+  }
+  var fromPoll = false;   // 서버가 알린 바뀜(옮기기·삭제)만 바로 다시 확인. 내가 낸 신호엔 반응 안 함(무한 반복 방지)
+  document.body.addEventListener('sc-changed', function () { if (!fromPoll) setTimeout(function () { poll(true); }, 50); });
+
+  /* ---------- 3D 지도 (배경 + 지도 탭) ---------- */
+  function variant() {
+    var rich = view.look === 'rich';
+    return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
+  }
+  function mountGraph(keepView) {
+    var v = keepView && ctrl ? ctrl.view() : null;
+    if (ctrl) { ctrl.dispose(); ctrl = null; }
+    syncShape();
+    if (!graphData) return;
+    var n = 0; graphData.categories.forEach(function (c) { c.subs.forEach(function (s) { n += s.items.length; }); });
+    if (!n) return;
+    try {
+      ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
+        variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
+        rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
+        onHover: function (it, x, y, w, h) {
+          var tip = $('tip');
+          if (!it || body.dataset.tab !== 'map') { tip.hidden = true; return; }
+          tip.textContent = it.title; tip.hidden = false;
+          tip.style.left = Math.min(x + 14, w - 260) + 'px'; tip.style.top = (y + 14) + 'px';
+        },
+        onSelect: function (it) { if (it && it.ref != null && body.dataset.tab === 'map') openDrawer(it.ref); },
+        onNew: function () {}
+      });
+      if (body.dataset.tab === 'find') highlightResults();
+      if (body.dataset.tab === 'map') renderCats();
+    } catch (e) { console.error(e); }
+  }
+  function loadGraph(keepView) {
+    return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {
+      graphData = d; mountGraph(keepView);
+      if (ctrl && pendingFly.length) { var ref = pendingFly.pop(); pendingFly = []; ctrl.flyIn(ref); }   // 방금 넣은 별이 제자리로 날아감
+    });
+  }
+  function renderCats() {
+    var box = $('map-cats'); box.innerHTML = '';
+    if (!ctrl) return;
+    ctrl.cats.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'mcat';
+      var dot = document.createElement('i'); dot.style.background = c.tint;
+      var name = document.createElement('span'); name.textContent = c.name;
+      b.append(dot, name); b.addEventListener('click', function () { ctrl.focusCategory(c.idx); });
+      box.appendChild(b);
+    });
+  }
+  function syncShape() {
+    document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
+    $('m-rich').setAttribute('aria-pressed', String(view.look === 'rich'));
+    $('g-rich').checked = view.look === 'rich';
+  }
+  function setView(patch) {
+    var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
+    fetch('/api/settings/graph', { method: 'POST', body: fd }).catch(function () {});
+    $('m-time').setAttribute('aria-pressed', 'false');
+    mountGraph(true);
+  }
+  document.querySelectorAll('[data-shape]').forEach(function (b) {
+    b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
   });
+  $('m-rich').addEventListener('click', function () { setView({ look: view.look === 'rich' ? 'calm' : 'rich' }); });
+  $('g-rich').addEventListener('change', function () { setView({ look: $('g-rich').checked ? 'rich' : 'calm' }); });
+  $('m-time').addEventListener('click', function () {
+    if (!ctrl) return; var on = $('m-time').getAttribute('aria-pressed') !== 'true';
+    ctrl.setTimeView(on); $('m-time').setAttribute('aria-pressed', String(on));
+  });
+  $('m-reset').addEventListener('click', function () { if (ctrl) ctrl.reset(); });
+
+  /* ---------- 시작 ---------- */
+  function start() {
+    if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
+    syncShape();
+    var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
+    show(TABS.indexOf(h) >= 0 ? h : 'add', { keepHash: true });
+    loadGraph(false).then(function () { if (m) openDrawer(Number(m[1])); });
+    poll();
+  }
+  start();
 })();

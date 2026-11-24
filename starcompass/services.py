@@ -220,7 +220,12 @@ class Search:
             score *= 1 + hit_terms / len(terms)       # 낱말을 많이 맞힐수록 위로
             scored.append((score, it))
         scored.sort(key=lambda x: (-x[0], -x[1]["created_at"]))
-        results = [dict(item=it, score=round(s, 1), snippet=snippet(it, terms)) for s, it in scored[:limit]]
+        results = []
+        for s, it in scored[:limit]:
+            snip = snippet(it, terms)
+            if normalize("".join(t for t, _ in snip)).strip(" …") == normalize(it["title"]).strip():
+                snip = []   # 제목과 똑같은 줄은 두 번 보이지 않게
+            results.append(dict(item=it, score=round(s, 1), snippet=snip))
         subs = []
         for sid in related:
             c, s = self.store.sub_path(sid)

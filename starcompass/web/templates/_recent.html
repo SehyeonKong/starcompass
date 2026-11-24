@@ -1,0 +1,4 @@
+{% if items %}
+<p class="list-h">방금 넣은 것</p>
+{% for it in items %}{% include "_row.html" %}{% endfor %}
+{% endif %}

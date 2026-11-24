@@ -1431,13 +1431,14 @@
 
     /* 상태 */
     var cam = { yaw: V.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() };
+    if (opts.view) { cam.yaw = opts.view.yaw; cam.pitch = opts.view.pitch; cam.dist = clamp(opts.view.dist, V.minDist, V.maxDist); }
     var anim = null, mixAnim = null, mix = 0, timeView = false, focused = false;
     var selected = null, searchSet = null, flash = new Float32Array(N);
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false;
     var hoverReq = null, hovered = -1, hoverCat = -1;
     var newcomer = null, nextNew = 14;
-    var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3();
+    var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3(), labelsOn = opts.labels !== false;
 
     function setPositions(m) {
       M.items.forEach(function (it, i) {
@@ -1548,6 +1549,13 @@
         var hay = norm(it.title + ' ' + M.cats[it.cat].name + ' ' + M.subs[it.sub].name + ' ' + M.subs[it.sub].tags.join(' ') + ' ' + TYPE_LABEL[it.type]);
         if (hay.indexOf(q) >= 0) hits.push(i);
       });
+      return applyHits(hits);
+    }
+    /* 찾은 자료를 강조하고 가까운 순서로 별자리 선을 이음 */
+    function applyHits(hits) {
+      searchOrder = [];
+      if (!hits || !hits.length) { searchSet = null; updateHL(); rebuildLines(); return 0; }
+      searchSet = new Uint8Array(N);
       hits.forEach(function (i) { searchSet[i] = 1; });
       var rest = hits.filter(function (i) { return !M.items[i].synthetic; }).slice(0, 40);
       if (rest.length) {
@@ -1657,9 +1665,12 @@
     var npts = new T.Points(ngeom, pmat); npts.frustumCulled = false; npts.renderOrder = 7;
     content.add(npts);
     var nrand = rng(99);
-    function startNewcomer() {
+    function startNewcomer(forced) {
       var tries = 0, i;
-      do { i = Math.floor(nrand() * M.real); tries++; } while ((!typeOn[M.items[i].type]) && tries < 20);
+      if (forced != null) i = forced;
+      else do { i = Math.floor(nrand() * M.real); tries++; } while ((!typeOn[M.items[i].type]) && tries < 20);
+      if (newcomer) { aVis[newcomer.i] = typeOn[M.items[newcomer.i].type] ? 1 : 0; }
+      if (forced != null) { aVis[i] = 0; geom.attributes.aVis.needsUpdate = true; }   // 날아오는 동안 제자리는 비워 둠
       var end = new T.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
       var dir = end.clone(); if (dir.lengthSq() < 1) dir.set(0, 0, 1); dir.normalize();
       var start = end.clone().addScaledVector(dir, 34).add(new T.Vector3(0, 14, 0));
@@ -1752,7 +1763,9 @@
       var qi = content.getWorldQuaternion(new T.Quaternion()).invert();
       billboards.forEach(function (o) { o.quaternion.copy(qi); });
 
-      if (tuned) {   // 카메라에서 가까운 소분류 이름만
+      catLabels.forEach(function (l) { l.visible = labelsOn; });
+      if (!labelsOn) subLabels.forEach(function (l) { l.visible = false; });
+      else if (tuned) {   // 카메라에서 가까운 소분류 이름만
         var cpos = camera.getWorldPosition(_cw), near = isSolar ? 48 : 62;
         subLabels.forEach(function (l) {
           var o2 = clamp((near - l.getWorldPosition(_lw).distanceTo(cpos)) / 16, 0, 1) * 0.85;
@@ -1772,6 +1785,7 @@
         ngeom.attributes.aVis.array[0] = 1; ngeom.attributes.aVis.needsUpdate = true;
         if (nk >= 1) {
           flash[newcomer.i] = 1;
+          aVis[newcomer.i] = typeOn[M.items[newcomer.i].type] ? 1 : 0; geom.attributes.aVis.needsUpdate = true;
           ngeom.attributes.aVis.array[0] = 0; ngeom.attributes.aVis.needsUpdate = true;
           if (opts.onNew) opts.onNew(info(newcomer.i));
           newcomer = null; nextNew = t + 26;
@@ -1815,6 +1829,18 @@
       cats: cats, total: N, real: M.real, bloomOn: !!post, _M: M,
       search: search,
       select: function (id) { select(id); },
+      highlightRefs: function (refs) {
+        var want = {}, hits = [];
+        (refs || []).forEach(function (r) { want[r] = 1; });
+        for (var k = 0; k < N; k++) if (want[M.items[k].ref]) hits.push(k);
+        return applyHits(hits);
+      },
+      flyIn: function (ref) {
+        for (var k = 0; k < N; k++) if (M.items[k].ref === ref) { startNewcomer(k); return true; }
+        return false;
+      },
+      setLabels: function (on) { labelsOn = !!on; },
+      view: function () { return { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist }; },
       selectRef: function (ref) { for (var k = 0; k < N; k++) if (M.items[k].ref === ref) { select(k); return true; } return false; },
       focusCategory: focusCat,
       reset: function () { select(null); reset(); },

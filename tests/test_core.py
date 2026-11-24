@@ -147,10 +147,12 @@ def test_search_sentence_finds_brand_items_via_related_sub(env):
     assert "업무 › 브랜드 사례" in res["related_subs"]
 
 
-def test_snippet_marks_terms(env):
+def test_snippet_marks_terms_and_skips_title_copy(env):
     _, _, c, _ = _seed(env)
-    r = env["search"].run("동시성")["results"][0]
-    assert any(hit and txt == "동시성" for txt, hit in r["snippet"])
+    assert env["search"].run("동시성")["results"][0]["snippet"] == []          # 본문이 제목과 같으면 줄 생략
+    env["ingest"].add_text("DB 메모\nWAL은 읽기와 쓰기 동시성을 높여 줌")
+    r = env["search"].run("동시성")["results"]
+    assert any(hit and txt == "동시성" for x in r for txt, hit in x["snippet"])
 
 
 # ---- 3D 데이터 ----

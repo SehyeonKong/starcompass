@@ -63,6 +63,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
+    tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
     tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
     tpl.env.filters["size"] = lambda n: "" if not n else f"{n / 1024:.0f}KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f}MB"
 
@@ -78,54 +79,51 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def ctx(request: Request, **kw):
         return dict(request=request, tree=store.tree(), counts=store.counts(), **kw)
 
-    def sub_title(view: str) -> tuple[str, dict]:
-        if view == "review":
-            return "확인 필요", dict(review=True)
-        if view.startswith("sub:"):
-            sid = int(view[4:])
-            c, s = store.sub_path(sid)
-            return f"{c} › {s}", dict(sub_id=sid)
-        if view.startswith("cat:"):
-            cid = int(view[4:])
-            name = next((c["name"] for c in store.tree() if c["id"] == cid), "")
-            return name, dict(cat_id=cid)
-        return "최근 저장", {}
+    # ---------- 화면: 한 페이지 + 탭(넣기·찾기·지도·확인) ----------
+    def prefs():
+        return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 
-    # ---------- 화면 ----------
     @app.get("/", response_class=HTMLResponse)
-    def home(request: Request, view: str = "recent", q: str = ""):
-        title, f = sub_title(view)
-        res = search.run(q) if q.strip() else None
-        return tpl.TemplateResponse(request, "home.html", ctx(request, view=view, list_title=title, items=[] if res else store.list(**f), q=q, res=res))
+    def shell(request: Request):
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs()))
 
-    @app.get("/f/list", response_class=HTMLResponse)
-    def list_fragment(request: Request, view: str = "recent"):
-        title, f = sub_title(view)
-        return tpl.TemplateResponse(request, "_list.html", ctx(request, view=view, list_title=title, items=store.list(**f)))
+    @app.get("/f/recent", response_class=HTMLResponse)
+    def recent(request: Request):
+        return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6)))
 
     @app.get("/f/search", response_class=HTMLResponse)
-    def search_fragment(request: Request, q: str = ""):
-        res = search.run(q)
-        return tpl.TemplateResponse(request, "_search.html", ctx(request, res=res, q=q))
+    def search_fragment(request: Request, q: str = "", view: str = ""):
+        if q.strip():
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q), q=q))
+        if view.startswith("sub:") or view.startswith("cat:"):
+            key, _, num = view.partition(":")
+            f = {"sub_id" if key == "sub" else "cat_id": int(num)}
+            title = " › ".join(store.sub_path(int(num))) if key == "sub" else next((c["name"] for c in store.tree() if c["id"] == int(num)), "")
+            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **f), title=title))
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
 
-    @app.get("/f/sidebar", response_class=HTMLResponse)
-    def sidebar_fragment(request: Request, view: str = "recent"):
-        return tpl.TemplateResponse(request, "_sidebar.html", ctx(request, view=view))
+    @app.get("/f/review", response_class=HTMLResponse)
+    def review(request: Request):
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True)))
 
-    @app.get("/f/card/{iid}", response_class=HTMLResponse)
-    def card_fragment(request: Request, iid: int):
+    @app.get("/f/item/{iid}", response_class=HTMLResponse)
+    def item_fragment(request: Request, iid: int):
         it = store.get(iid)
         if not it:
-            return HTMLResponse("")
-        return tpl.TemplateResponse(request, "_card.html", ctx(request, it=it))
+            return HTMLResponse('<p class="muted pad">지워진 자료예요.</p>')
+        related = [r for r in store.list(limit=6, sub_id=it["sub_id"]) if r["id"] != iid][:4]
+        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, related=related))
 
-    @app.get("/items/{iid}", response_class=HTMLResponse)
-    def item_page(request: Request, iid: int):
-        it = store.get(iid)
-        if not it:
-            raise HTTPException(404, "없는 자료예요")
-        related = [r for r in store.list(limit=8, sub_id=it["sub_id"]) if r["id"] != iid][:6]
-        return tpl.TemplateResponse(request, "item.html", ctx(request, it=it, related=related))
+    @app.get("/items/{iid}")
+    def item_page(iid: int):
+        return RedirectResponse(f"/#item={iid}")
+
+    @app.get("/api/counts")
+    def api_counts():
+        c = store.counts()
+        with store.conn() as db:
+            c["version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM items").fetchone()[0]
+        return c
 
     @app.get("/items/{iid}/original")
     def original(iid: int, download: int = 0):
@@ -138,11 +136,6 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(404, "원본 파일이 없어요")
         return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
                             content_disposition_type="attachment" if download else "inline")
-
-    @app.get("/graph", response_class=HTMLResponse)
-    def graph_page(request: Request):
-        prefs = {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
-        return tpl.TemplateResponse(request, "graph.html", ctx(request, prefs=prefs))
 
     # ---------- 동작 ----------
     @app.post("/api/text")
@@ -168,31 +161,46 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def enter_mode(text: str = ""):
         return {"mode": decide_enter(text)}
 
-    @app.post("/items/{iid}/move")
-    def move(iid: int, sub_id: int = Form(...)):
+    def drawer(request: Request, iid: int, changed: bool = True):
+        r = item_fragment(request, iid)
+        if changed:
+            r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/items/{iid}/move", response_class=HTMLResponse)
+    def move(request: Request, iid: int, sub_id: int = Form(...)):
         ingest.move(iid, sub_id)
-        return RedirectResponse(f"/items/{iid}", status_code=303)
+        return drawer(request, iid)
 
-    @app.post("/items/{iid}/ok")
-    def ok(iid: int):
+    @app.post("/items/{iid}/ok", response_class=HTMLResponse)
+    def ok(request: Request, iid: int):
         store.resolve_review(iid, clock.now())
-        return RedirectResponse(f"/items/{iid}", status_code=303)
+        return drawer(request, iid)
 
-    @app.post("/items/{iid}/note")
-    def note(iid: int, body: str = Form("")):
+    @app.post("/items/{iid}/note", response_class=HTMLResponse)
+    def note(request: Request, iid: int, body: str = Form("")):
         ingest.set_note(iid, body)
-        return RedirectResponse(f"/items/{iid}", status_code=303)
+        return drawer(request, iid)
 
-    @app.post("/items/{iid}/title")
-    def title(iid: int, title: str = Form(...)):
+    @app.post("/items/{iid}/title", response_class=HTMLResponse)
+    def title(request: Request, iid: int, title: str = Form(...)):
         if title.strip():
             ingest.set_title(iid, title)
-        return RedirectResponse(f"/items/{iid}", status_code=303)
+        return drawer(request, iid)
 
-    @app.post("/items/{iid}/delete")
+    @app.post("/items/{iid}/delete", response_class=HTMLResponse)
     def delete(iid: int):
         ingest.delete(iid)
-        return RedirectResponse("/", status_code=303)
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-close": true}'})
+
+    @app.post("/review/{iid}", response_class=HTMLResponse)
+    def review_answer(request: Request, iid: int, sub_id: int = Form(...)):
+        it = store.get(iid)
+        if it and it["sub_id"] != sub_id:
+            ingest.move(iid, sub_id)
+        else:
+            store.resolve_review(iid, clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
 
     @app.post("/api/seed")
     def seed_examples():

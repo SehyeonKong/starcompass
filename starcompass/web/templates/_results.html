@@ -1,0 +1,8 @@
+<div class="result-wrap" data-hits="{{ res.results|map(attribute='item.id')|join(',') }}">
+{% if res.results %}
+<p class="list-h">{{ res.results|length }}개{% if res.related_subs %} · {{ res.related_subs|join(', ') }} 포함{% endif %}</p>
+{% for r in res.results %}{% set it = r.item %}{% set snip = r.snippet %}{% include "_row.html" %}{% endfor %}
+{% else %}
+<p class="nothing">찾지 못했어요</p>
+{% endif %}
+</div>
