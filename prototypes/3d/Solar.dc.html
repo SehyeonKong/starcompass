@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>3D 구조 · A-2 궤도 맞춤</title>
+<script src="./support.js"></script>
+<script src="./vendor/three.min.js"></script>
+<script src="./sc-data.js"></script>
+<script src="./sc-engine.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans+KR:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#050A14}
+a{color:#8FB4FF}a:hover{color:#B7CEFF}
+.sc-btn:focus-visible,.sc-input:focus-visible,.sc-canvas:focus-visible{outline:2px solid #8FB4FF;outline-offset:2px}
+.sc-btn:hover{background:rgba(160,190,255,0.06)}
+.sc-input::placeholder{color:#7D8AA3}
+.sc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</helmet>
+<div style="width: 100%; height: 800px; box-sizing: border-box; display: flex; flex-direction: column; background: #050A14; color: #E6ECF5; font-family: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', sans-serif">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 20px; border-bottom: 1px solid rgba(160,190,255,0.12)">
+    <div style="display: flex; align-items: baseline; gap: 10px; flex-grow: 1; min-width: 220px">
+      <span style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em">스타컴퍼스</span>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #7D8AA3">3D 구조 · 시안 A-2 궤도 맞춤</span>
+    </div>
+    <label for="sc-q-a2" class="sc-sr">자료 검색</label>
+    <input id="sc-q-a2" class="sc-input" type="search" placeholder="찾을 말 (예: 브랜드, 강의자료, 합주)" value="{{q}}" onChange="{{onSearch}}" style="width: 300px; max-width: 100%; height: 36px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(160,190,255,0.18); background: #0C1322; color: #E6ECF5; font-family: inherit; font-size: 14px">
+    <span aria-live="polite" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #93A0B8; min-width: 44px">{{hitText}}</span>
+    <button class="sc-btn" type="button" aria-pressed="{{timePressed}}" onClick="{{toggleTime}}" style="height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid {{timeBorder}}; background: transparent; color: {{timeColor}}; font-family: inherit; font-size: 13px; cursor: pointer">시간 보기</button>
+    <button class="sc-btn" type="button" onClick="{{resetView}}" style="height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(160,190,255,0.18); background: transparent; color: #E6ECF5; font-family: inherit; font-size: 13px; cursor: pointer">전체 보기</button>
+  </header>
+  <div style="display: flex; flex-wrap: wrap; flex-grow: 1; min-height: 0">
+    <nav aria-label="대분류와 종류" style="flex: 0 0 196px; box-sizing: border-box; padding: 16px 12px; border-right: 1px solid rgba(160,190,255,0.12); display: flex; flex-direction: column; gap: 20px; overflow-y: auto; max-height: 100%">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <h2 style="margin: 0 0 6px 10px; font-size: 12px; font-weight: 500; color: #7D8AA3; letter-spacing: 0.04em">대분류</h2>
+        <sc-for list="{{cats}}" as="cat" hint-placeholder-count="6">
+          <button class="sc-btn" type="button" onClick="{{cat.focus}}" style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: #E6ECF5; font-family: inherit; font-size: 14px; text-align: left; cursor: pointer">
+            <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{cat.tint}}; flex-shrink: 0"></span>
+            <span style="flex-grow: 1">{{cat.name}}</span>
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #7D8AA3">{{cat.count}}</span>
+          </button>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <h2 style="margin: 0 0 4px 10px; font-size: 12px; font-weight: 500; color: #7D8AA3; letter-spacing: 0.04em">종류</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px">
+          <sc-for list="{{typeList}}" as="t" hint-placeholder-count="5">
+            <button class="sc-btn" type="button" aria-pressed="{{t.on}}" onClick="{{t.toggle}}" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid {{t.border}}; background: transparent; color: {{t.color}}; font-family: inherit; font-size: 12px; cursor: pointer">
+              <sc-if value="{{t.isWeb}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.6" fill="currentColor"></circle></svg></sc-if>
+              <sc-if value="{{t.isDoc}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="1.6" y="1.6" width="6.8" height="6.8" fill="currentColor"></rect></svg></sc-if>
+              <sc-if value="{{t.isMemo}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2.4" fill="currentColor"></circle></svg></sc-if>
+              <sc-if value="{{t.isPhoto}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0.8 L9.2 5 L5 9.2 L0.8 5 Z" fill="currentColor"></path></svg></sc-if>
+              <sc-if value="{{t.isSong}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="1.8" fill="currentColor"></circle><circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" stroke-width="0.9"></circle></svg></sc-if>
+              <span>{{t.label}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+      <p style="margin: auto 10px 0; font-size: 12px; line-height: 1.6; color: #7D8AA3">가운데 해 둘레를 행성(대분류)이 한 평면에서 저마다 다른 궤도로 돌아요. 안쪽일수록 빠르고, 지나간 자리에 옅은 꼬리가 남아요. 행성을 도는 위성이 소분류, 위성 궤도를 따라 함께 도는 알갱이 하나가 자료 하나. 행성을 누르면 그 행성은 멈추고 옆에서 비춰 보여요. 가운데쯤 소행성대는 장식이에요.</p>
+    </nav>
+    <div ref="{{setStage}}" style="flex: 999 1 560px; min-width: 0; min-height: 420px; position: relative; overflow: hidden">
+      <canvas ref="{{setCanvas}}" class="sc-canvas" tabindex="0" aria-label="3D 구조 화면. 끌어서 돌리기, 휠로 확대, 점을 누르면 자료 카드, Esc는 전체 보기" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none"></canvas>
+      <sc-if value="{{hasToast}}" hint-placeholder-val="{{false}}">
+        <div role="status" style="position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 18px; border: 1px solid rgba(242,196,109,0.35); background: #0C1322; font-size: 13px; color: #E6ECF5; pointer-events: none; white-space: nowrap">
+          <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #F2C46D"></span>
+          <span>새 자료 정리됨 · {{toast}}</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{hasTip}}" hint-placeholder-val="{{false}}">
+        <div style="position: absolute; left: {{tipX}}px; top: {{tipY}}px; max-width: 240px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(160,190,255,0.18); background: #0C1322; pointer-events: none">
+          <div style="font-size: 13px; font-weight: 500; line-height: 1.4">{{tipTitle}}</div>
+          <div style="margin-top: 2px; font-size: 11px; color: #93A0B8">{{tipMeta}}</div>
+        </div>
+      </sc-if>
+      <sc-if value="{{hasErr}}" hint-placeholder-val="{{false}}">
+        <div role="alert" style="position: absolute; left: 24px; top: 24px; max-width: 420px; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(160,190,255,0.18); background: #0C1322; font-size: 13px; color: #E6ECF5">3D 화면을 띄우지 못했어요: {{err}}</div>
+      </sc-if>
+      <div style="position: absolute; left: 16px; bottom: 14px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #7D8AA3; pointer-events: none">
+        <span>끌어서 돌리기 · 휠 확대 · ⇧끌기 이동 · 두 번 누르면 전체</span>
+        <span>시간 보기: 자기 행성 쪽으로 줄 서고 바깥일수록 최근</span>
+        <span>점 {{total}}개</span>
+      </div>
+    </div>
+    <sc-if value="{{hasSel}}" hint-placeholder-val="{{false}}">
+      <aside aria-label="자료 카드" style="flex: 0 0 300px; box-sizing: border-box; padding: 18px 20px; border-left: 1px solid rgba(160,190,255,0.12); background: #0C1322; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: 100%">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #93A0B8">{{selMeta}}</span>
+          <button class="sc-btn" type="button" aria-label="자료 카드 닫기" onClick="{{closeSel}}" style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: #93A0B8; cursor: pointer">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 3 L11 11 M11 3 L3 11"></path></svg>
+          </button>
+        </div>
+        <h2 style="margin: 0; font-size: 19px; font-weight: 600; line-height: 1.35">{{sel.title}}</h2>
+        <div style="font-size: 13px; color: #93A0B8">{{sel.path}}</div>
+        <sc-if value="{{sel.synthetic}}" hint-placeholder-val="{{false}}">
+          <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #7D8AA3">자료가 많을 때의 모습을 보려고 넣은 예시 점이에요.</p>
+        </sc-if>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <sc-for list="{{sel.tags}}" as="tag" hint-placeholder-count="3">
+            <span style="padding: 3px 8px; border-radius: 6px; background: rgba(160,190,255,0.08); font-size: 12px; color: #93A0B8">#{{tag}}</span>
+          </sc-for>
+        </div>
+        <div style="display: flex; gap: 8px">
+          <button class="sc-btn" type="button" style="flex-grow: 1; height: 36px; border-radius: 10px; border: 1px solid rgba(143,180,255,0.4); background: transparent; color: #8FB4FF; font-family: inherit; font-size: 13px; cursor: pointer">원본 열기</button>
+          <button class="sc-btn" type="button" style="flex-grow: 1; height: 36px; border-radius: 10px; border: 1px solid rgba(160,190,255,0.18); background: transparent; color: #E6ECF5; font-family: inherit; font-size: 13px; cursor: pointer">이 자료에 묻기</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <h3 style="margin: 6px 0 4px; font-size: 12px; font-weight: 500; color: #7D8AA3; letter-spacing: 0.04em">함께 보면 좋은 자료</h3>
+          <sc-for list="{{sel.related}}" as="rel" hint-placeholder-count="2">
+            <button class="sc-btn" type="button" onClick="{{rel.pick}}" style="display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: #E6ECF5; font-family: inherit; font-size: 13px; text-align: left; cursor: pointer">
+              <span>{{rel.title}}</span>
+              <span style="flex-shrink: 0; font-size: 11px; color: #7D8AA3">{{rel.typeLabel}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </aside>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"look":{"editor":"enum","default":"화려","options":["화려","차분"],"section":"모습"},"bloom":{"editor":"range","default":0.85,"min":0,"max":1.6,"step":0.05,"section":"모습"},"quality":{"editor":"enum","default":"보통","options":["높음","보통","절전"],"section":"모습"},"stars":{"editor":"range","default":0.7,"min":0,"max":1,"step":0.05,"section":"우주"},"rev":{"editor":"range","default":240,"min":60,"max":600,"step":10,"unit":"초","section":"움직임"},"drift":{"editor":"range","default":0.3,"min":0,"max":1,"step":0.05,"section":"움직임"},"orbit":{"editor":"boolean","default":true,"section":"움직임"},"density":{"editor":"enum","default":"500","options":["예시만","500","2000"],"section":"자료 수"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  componentDidMount() { this._alive = true; this.tryInit(); }
+  componentWillUnmount() {
+    this._alive = false;
+    clearTimeout(this._retry); clearTimeout(this._toastT);
+    if (this.ctrl) { this.ctrl.dispose(); this.ctrl = null; }
+  }
+  componentDidUpdate(prev) {
+    if (!this.ctrl || !prev) return;
+    const p = this.props;
+    const look = (o) => o.look ?? '화려', q = (o) => o.quality ?? '보통', d = (o) => o.density ?? '500';
+    if (d(p) !== d(prev) || look(p) !== look(prev) || q(p) !== q(prev)) { this.remount(); return; }
+    if (p.rev !== prev.rev || p.drift !== prev.drift || p.stars !== prev.stars || p.bloom !== prev.bloom || p.orbit !== prev.orbit) this.ctrl.setOptions(this.opts());
+  }
+  opts() {
+    return { variant: (this.props.look ?? '화려') === '화려' ? 'solarGlow' : 'solar', rev: this.props.rev ?? 240, drift: this.props.drift ?? 0.3, density: this.props.density ?? '500',
+      stars: this.props.stars ?? 0.7, bloom: this.props.bloom ?? 0.85, quality: this.props.quality ?? '보통', orbit: this.props.orbit ?? true };
+  }
+  remount() {
+    if (this.ctrl) { this.ctrl.dispose(); this.ctrl = null; }
+    this.setState({ sel: null, tip: null, q: '', hits: 0, time: false });
+    this.tryInit();
+  }
+  tryInit() {
+    if (!this._alive || this.ctrl) return;
+    const W = window;
+    if (!this.canvasEl || !this.stageEl || !W.THREE || !W.StarcompassScene || !W.StarcompassData) {
+      clearTimeout(this._retry);
+      this._retry = setTimeout(() => this.tryInit(), 150);
+      return;
+    }
+    try {
+      this.ctrl = W.StarcompassScene.mount(this.canvasEl, this.stageEl, Object.assign(this.opts(), {
+        data: W.StarcompassData,
+        onHover: (it, x, y, w, h) => this.setState({
+          tip: it ? { title: it.title, meta: it.typeLabel + ' · ' + it.dateStr + ' · ' + it.path, x: Math.max(8, Math.min(x + 14, (w || 9999) - 256)), y: Math.max(8, Math.min(y + 14, (h || 9999) - 72)) } : null
+        }),
+        onSelect: (it) => this.setState({ sel: it, tip: null }),
+        onNew: (it) => {
+          this.setState({ toast: it.title });
+          clearTimeout(this._toastT);
+          this._toastT = setTimeout(() => this.setState({ toast: null }), 4200);
+        }
+      }));
+      const s = this.state || {};
+      if (s.types && s.types.length < 5) this.ctrl.setTypes(s.types);
+      this.setState({ cats: this.ctrl.cats.map((c) => Object.assign({}, c)), total: this.ctrl.total, err: null });
+    } catch (e) {
+      this.setState({ err: String((e && e.message) || e) });
+    }
+  }
+  renderVals() {
+    const s = this.state || {};
+    if (!this._refs) {
+      this._refs = {
+        canvas: (el) => { this.canvasEl = el; if (el) this.tryInit(); },
+        stage: (el) => { this.stageEl = el; if (el) this.tryInit(); }
+      };
+    }
+    const types = s.types || [0, 1, 2, 3, 4];
+    const labels = ['웹 자료', '문서', '메모', '사진', '곡 카드'];
+    const typeList = labels.map((label, k) => {
+      const on = types.indexOf(k) >= 0;
+      return {
+        label: label, on: on ? 'true' : 'false',
+        isWeb: k === 0, isDoc: k === 1, isMemo: k === 2, isPhoto: k === 3, isSong: k === 4,
+        color: on ? '#E6ECF5' : '#7D8AA3',
+        border: on ? 'rgba(160,190,255,0.34)' : 'rgba(160,190,255,0.12)',
+        toggle: () => {
+          const next = on ? types.filter((x) => x !== k) : types.concat([k]).sort();
+          const patch = { types: next };
+          if (this.ctrl) { this.ctrl.setTypes(next); if (s.q) patch.hits = this.ctrl.search(s.q); }
+          this.setState(patch);
+        }
+      };
+    });
+    const cats = (s.cats || []).map((c) => Object.assign({}, c, { focus: () => { if (this.ctrl) this.ctrl.focusCategory(c.idx); } }));
+    const sel = s.sel ? Object.assign({}, s.sel, {
+      related: s.sel.related.map((r) => Object.assign({}, r, { pick: () => { if (this.ctrl) this.ctrl.select(r.id); } }))
+    }) : { title: '', path: '', tags: [], related: [], synthetic: false };
+    const time = !!s.time;
+    const tip = s.tip || { title: '', meta: '', x: 0, y: 0 };
+    return {
+      setCanvas: this._refs.canvas, setStage: this._refs.stage,
+      q: s.q || '',
+      hitText: s.q ? (s.hits || 0) + '개' : '',
+      onSearch: (e) => { const q = e.target.value; const hits = this.ctrl ? this.ctrl.search(q) : 0; this.setState({ q: q, hits: hits }); },
+      timePressed: time ? 'true' : 'false',
+      timeBorder: time ? 'rgba(242,196,109,0.55)' : 'rgba(160,190,255,0.18)',
+      timeColor: time ? '#F2C46D' : '#E6ECF5',
+      toggleTime: () => { const next = !time; this.setState({ time: next }); if (this.ctrl) this.ctrl.setTimeView(next); },
+      resetView: () => { if (this.ctrl) this.ctrl.reset(); this.setState({ sel: null }); },
+      cats: cats, typeList: typeList,
+      hasSel: !!s.sel, sel: sel, selMeta: s.sel ? s.sel.typeLabel + ' · ' + s.sel.dateStr : '',
+      closeSel: () => { if (this.ctrl) this.ctrl.select(null); else this.setState({ sel: null }); },
+      hasTip: !!s.tip, tipTitle: tip.title, tipMeta: tip.meta, tipX: tip.x, tipY: tip.y,
+      hasToast: !!s.toast, toast: s.toast || '',
+      hasErr: !!s.err, err: s.err || '',
+      total: s.total || 0
+    };
+  }
+}
+</script>
+</body>
+</html>

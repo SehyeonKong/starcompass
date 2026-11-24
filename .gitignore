@@ -8,3 +8,7 @@ data/
 __pycache__/
 .pytest_cache/
 .DS_Store
+
+# 3D 시안 화면 찍기 도구 빌드 결과
+prototypes/3d/shot/shot
+prototypes/3d/shot/*.png

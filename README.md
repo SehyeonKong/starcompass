@@ -6,4 +6,4 @@
 - 기획: [docs/PRD.md](docs/PRD.md)
 - 요구사항: [docs/SRS.md](docs/SRS.md)
 
-상태: 기획 단계 (코드 없음) — PRD v0.7.2 · SRS v0.8.2 (2026-11-24 3D 시안 A-1 별·A-2 궤도 맞춤·빛 번짐 고침 비교 중)
+상태: 기획 단계 (코드 없음) — PRD v0.7.3 · SRS v0.8.3 (2026-11-24 3D 시안 A-2 다듬는 중, 시안은 `prototypes/3d/`)

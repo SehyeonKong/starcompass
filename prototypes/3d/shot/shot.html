@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#03060D;overflow:hidden}#stage{position:fixed;left:0;top:0;width:1280px;height:760px}canvas{width:100%;height:100%;display:block}</style>
+<script>
+// 화면 밖 WebKit에서 시안 엔진을 돌려 몇 프레임째 화면을 PNG로 보냄
+Object.defineProperty(document, 'hidden', { get: () => false });
+var P = new URLSearchParams(location.search);
+function post(m) { try { window.webkit.messageHandlers.shot.postMessage(m); } catch (e) {} }
+window.onerror = function (m, s, l) { post({ err: m + ' @' + s + ':' + l }); };
+var ce = console.error, cw = console.warn;
+console.error = function () { post({ log: 'E ' + Array.prototype.join.call(arguments, ' ').slice(0, 400) }); };
+console.warn = function () { post({ log: 'W ' + Array.prototype.join.call(arguments, ' ').slice(0, 400) }); };
+var vt = 0, frameN = 0, step = 1000 / 30 * Number(P.get('speed') || 1);
+var shots = (P.get('shots') || '60').split(',').map(Number), acts = {};
+(P.get('acts') || '').split(',').filter(Boolean).forEach(function (a) { var p = a.split('@'); acts[Number(p[1])] = p[0]; });
+window.requestAnimationFrame = function (f) { return setTimeout(function () { vt += step; f(vt); frameN++; after(); }, 0); };
+window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+var ctrl = null, cv = null;
+var tStart = Date.now(); function after() { if (frameN % 10 === 0) post({ log: "frame " + frameN + " " + (Date.now() - tStart) + "ms" });
+  if (acts[frameN] && ctrl) { var a = acts[frameN].split(':'); if (a[0] === 'focus') ctrl.focusCategory(Number(a[1])); if (a[0] === 'time') ctrl.setTimeView(true); if (a[0] === 'search') ctrl.search(decodeURIComponent(a[1])); }
+  if (shots.indexOf(frameN) >= 0) {
+    var o = document.createElement('canvas'); o.width = Number(P.get('w') || 1280); o.height = Math.round(o.width * 760 / 1280);
+    var g = o.getContext('2d'), z = Number(P.get('zoom') || 1);
+    var sw = cv.width / z, sh = cv.height / z;
+    g.drawImage(cv, (cv.width - sw) / 2, (cv.height - sh) / 2, sw, sh, 0, 0, o.width, o.height);
+    post({ name: 'f' + frameN, data: o.toDataURL('image/png') });
+    if (frameN >= Math.max.apply(null, shots)) post({ done: true });
+  }
+}
+</script>
+<script src="../vendor/three.min.js"></script>
+<script src="../sc-data.js"></script>
+<script>document.write('<script src="' + (P.get("eng") || "../sc-engine.js") + '"><\/script>');</script>
+</head><body><div id="stage"><canvas id="c"></canvas></div>
+<script>
+cv = document.getElementById('c');
+try {
+  var gl2 = document.createElement('canvas').getContext('webgl2');
+  post({ log: 'webgl2 ' + !!gl2 + ' cbf ' + !!(gl2 && gl2.getExtension('EXT_color_buffer_float')) + ' dpr ' + devicePixelRatio });
+  ctrl = StarcompassScene.mount(cv, document.getElementById('stage'), { variant: P.get('v') || 'solarGlow', data: StarcompassData, density: P.get('d') || '500',
+    quality: P.get('q') || '보통', bloom: Number(P.get('bloom') || 0.85), stars: 0.7, rev: Number(P.get('rev') || 240), drift: 0.3 });
+  post({ log: 'mounted total ' + ctrl.total + ' bloom ' + ctrl.bloomOn });
+} catch (e) { post({ err: 'mount ' + e.message + ' ' + e.stack }); }
+</script></body></html>
