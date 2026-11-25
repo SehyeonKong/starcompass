@@ -41,8 +41,49 @@ def _when(val: str, params: dict) -> tuple[float, bool]:
     return dt.timestamp(), False   # 시간대 없으면 내 맥 시간
 
 
+# 무들은 제목 뒤에 영어 꼬리를 붙여 보낸다 → (한국어 꼬리, 종류)
+_MOODLE_TAIL = [
+    (re.compile(r"\s+is due$", re.I), "마감", "deadline"),
+    (re.compile(r"\s+closes$", re.I), "마감", "deadline"),
+    (re.compile(r"\s+should be completed$", re.I), "마감", "deadline"),
+    (re.compile(r"\s+opens$", re.I), "열림", "event"),
+]
+
+
+def course_name(cats: str) -> str:
+    """'네트워크프로그래밍(2026년도, 2학기, 0ADD6041, 01)' → '네트워크프로그래밍',
+    '[EduTech-CTL]2026-2학기 AI 키스톤 멘토링' → 'AI 키스톤 멘토링'"""
+    c = re.sub(r"\[[^\]]*\]", "", cats or "")
+    c = re.sub(r"\(\d{4}년도[^)]*\)", "", c)
+    c = re.sub(r"\d{4}(-\d학기|학년도)\s*", "", c)
+    c = re.sub(r"-[A-Z]\d+(_\d+)+$", "", c.strip())
+    return re.sub(r"\s+", " ", c).strip()[:30]
+
+
+def tidy_moodle(e: dict) -> dict:
+    """무들 일정을 읽기 좋게: 영어 꼬리 → 한국어, 과목 이름 붙이기, 며칠짜리 영상 수업은 끝나는 날을 기한으로."""
+    title, kind = e["title"].strip(), e["kind"]
+    for rx, ko, k in _MOODLE_TAIL:
+        if rx.search(title):
+            title, kind = f"{rx.sub('', title)} {ko}", k
+            break
+    else:
+        if not e["all_day"] and e["end"] - e["start"] > 86400:   # 수강 기간(보통 1~2주) → 끝나는 때가 출석 기한
+            title, kind = f"{title} 수강", "deadline"
+            e = dict(e, start=e["end"] - 1)
+    if kind == "deadline" and not e["all_day"]:
+        t = datetime.fromtimestamp(e["start"])
+        if (t.hour, t.minute, t.second) == (0, 0, 0):   # '25일 00:00 마감' = 24일 밤 → 하루 앞 23:59로 보여 준다
+            e = dict(e, start=e["start"] - 60, end=max(e["end"], e["start"]))
+    course = course_name(e["categories"])
+    if course and course not in title:
+        title = f"{title} · {course}"
+    return dict(e, title=title, kind=kind)
+
+
 def parse_ics(text: str) -> list[dict]:
     events, cur = [], None
+    moodle = "Moodle" in (text or "")[:600]
     for line in _unfold(text):
         if line == "BEGIN:VEVENT":
             cur = {}
@@ -76,4 +117,4 @@ def parse_ics(text: str) -> list[dict]:
                 cur[name] = _unescape(val.strip())
         except ValueError:
             continue
-    return events
+    return [tidy_moodle(e) for e in events] if moodle else events

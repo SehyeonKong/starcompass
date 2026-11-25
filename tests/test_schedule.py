@@ -25,6 +25,59 @@ def test_parse_moodle_ics():
     assert evs["1237@learn.hoseo.ac.kr"]["kind"] == "deadline"                                 # 줄 이어짐(folding)
 
 
+REAL_SHAPE = """BEGIN:VCALENDAR
+PRODID:-//Moodle Pty Ltd//NONSGML Moodle Version 2020061508//EN
+VERSION:2.0
+BEGIN:VEVENT
+UID:1@x
+SUMMARY:과제 (12주차) is due
+DTSTART:20261122T145500Z
+DTEND:20261122T145500Z
+CATEGORIES:네트워크프로그래밍(2026년도, 2학기, 0ADD6041, 01)
+END:VEVENT
+BEGIN:VEVENT
+UID:2@x
+SUMMARY:퀴즈 (13주차 1교시) opens
+DTSTART:20261122T150000Z
+DTEND:20261122T150000Z
+CATEGORIES:네트워크프로그래밍(2026년도, 2학기, 0ADD6041, 01)
+END:VEVENT
+BEGIN:VEVENT
+UID:3@x
+SUMMARY:13주차 1차시
+DTSTART:20261122T150000Z
+DTEND:20261206T145959Z
+CATEGORIES:홈페이지입문(2026년도, 2학기, 0ARG1297, 92)
+END:VEVENT
+BEGIN:VEVENT
+UID:4@x
+SUMMARY:(Chapter07) 과제1 is due
+DTSTART:20261124T150000Z
+DTEND:20261124T150000Z
+CATEGORIES:컴퓨터비전(2026년도, 2학기, 0ADD6164, 02)
+END:VEVENT
+BEGIN:VEVENT
+UID:5@x
+SUMMARY:사후조사 closes
+DTSTART:20261204T145900Z
+DTEND:20261204T145900Z
+CATEGORIES:2026학년도 자살 예방 교육-A008_2026_1_0
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def test_moodle_titles_are_tidied():
+    """실제 호서대 LMS 내보내기 모양: 영어 꼬리 → 한국어, 과목 이름, 수강 기간은 끝나는 때가 기한, 00:00 마감은 전날 23:59."""
+    ev = {e["uid"]: e for e in parse_ics(REAL_SHAPE)}
+    at = lambda e: datetime.fromtimestamp(e["start"]).strftime("%m-%d %H:%M")
+    assert ev["1@x"]["title"] == "과제 (12주차) 마감 · 네트워크프로그래밍" and ev["1@x"]["kind"] == "deadline"
+    assert ev["2@x"]["title"].startswith("퀴즈 (13주차 1교시) 열림") and ev["2@x"]["kind"] == "event"
+    assert ev["3@x"]["title"] == "13주차 1차시 수강 · 홈페이지입문" and ev["3@x"]["kind"] == "deadline" and at(ev["3@x"]) == "12-06 23:59"
+    assert at(ev["4@x"]) == "11-24 23:59" and ev["4@x"]["title"].endswith("· 컴퓨터비전")
+    assert ev["5@x"]["title"] == "사후조사 마감 · 자살 예방 교육"
+
+
 @pytest.mark.parametrize("days,label,tone", [(0, "D-day", "red"), (1, "D-1", "red"), (2, "D-2", "orange"), (3, "D-3", "orange"),
                                              (5, "D-5", "green"), (12, "D-12", "blue"), (-1, "D+1", "red")])
 def test_dday(days, label, tone):
