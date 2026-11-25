@@ -50,6 +50,9 @@ _MOODLE_TAIL = [
 ]
 
 
+NO_SUBMIT_RE = re.compile(r"(별도\s*)?제출\s*(없음|없습니다|안\s*함|하지\s*않)")
+
+
 def course_name(cats: str) -> str:
     """'네트워크프로그래밍(2026년도, 2학기, 0ADD6041, 01)' → '네트워크프로그래밍',
     '[EduTech-CTL]2026-2학기 AI 키스톤 멘토링' → 'AI 키스톤 멘토링'"""
@@ -82,6 +85,8 @@ def tidy_moodle(e: dict) -> dict:
     course = course_name(e["categories"])
     if course and course not in title:
         title = f"{title} · {course}"
+    if NO_SUBMIT_RE.search(e.get("description") or ""):   # 설명에 '별도 제출 없음'이 있으면 제목에서 바로 보이게
+        title = f"{title} (별도 제출 없음)"
     return dict(e, title=title, kind=kind)
 
 

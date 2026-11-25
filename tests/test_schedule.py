@@ -57,6 +57,14 @@ DTEND:20261124T150000Z
 CATEGORIES:컴퓨터비전(2026년도, 2학기, 0ADD6164, 02)
 END:VEVENT
 BEGIN:VEVENT
+UID:6@x
+SUMMARY:(Chapter06) 과제3 is due
+DESCRIPTION:- CSS 속성 예제 실습\\n\\n#별도 제출 없음\\n
+DTSTART:20261126T150000Z
+DTEND:20261126T150000Z
+CATEGORIES:홈페이지입문(2026년도, 2학기, 0ARG1297, 92)
+END:VEVENT
+BEGIN:VEVENT
 UID:5@x
 SUMMARY:사후조사 closes
 DTSTART:20261204T145900Z
@@ -78,6 +86,8 @@ def test_moodle_titles_are_tidied():
     for k in ("1@x", "3@x", "4@x", "5@x"):   # 마감이 다음 날 칸으로 넘치지 않음
         assert datetime.fromtimestamp(ev[k]["end"]).date() == datetime.fromtimestamp(ev[k]["start"]).date()
     assert ev["5@x"]["title"] == "사후조사 마감 · 자살 예방 교육"
+    assert ev["6@x"]["title"] == "(Chapter06) 과제3 마감 · 홈페이지입문 (별도 제출 없음)"
+    assert "제출 없음" not in ev["1@x"]["title"]
 
 
 @pytest.mark.parametrize("days,label,tone", [(0, "D-day", "red"), (1, "D-1", "red"), (2, "D-2", "orange"), (3, "D-3", "orange"),
