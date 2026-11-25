@@ -413,14 +413,22 @@ class Deadlines:
         it = self.store.get(iid)
         if not it or it["private"]:
             return 0      # 비공개는 건드리지 않음
+        return self.propose(iid, self.candidates(it, it["text"] or it["note"] or ""))
+
+    def candidates(self, it: dict, text: str) -> list[dict]:
+        """글에서 기한·약속 후보(아직 저장 안 함). 지난 날짜는 뺌."""
         base = _dt.fromtimestamp(it["created_at"]).date()
         today = _dt.fromtimestamp(self.clock.now()).date()
+        return [dict(title=m.title, day=m.day.isoformat(), start=f"{m.start[0]:02d}:{m.start[1]:02d}" if m.start else None,
+                     kind=m.kind, line=m.line[:160], item_title=it["title"])
+                for m in find_mentions(it["title"], text, base, today)]
+
+    def propose(self, iid: int, payloads: list[dict]) -> int:
+        """확인 탭에 제안으로 올림(승인해야 달력에). 같은 건 한 번만."""
         n = 0
-        for m in find_mentions(it["title"], it["text"] or it["note"] or "", base, today):
-            payload = dict(title=m.title, day=m.day.isoformat(), start=f"{m.start[0]:02d}:{m.start[1]:02d}" if m.start else None,
-                           kind=m.kind, line=m.line[:160], item_title=it["title"])
-            key = f"item:{iid}:{m.day.isoformat()}:{normalize(m.title)}"
-            if self.store.add_proposal("add_event", payload, self.clock.now(), item_id=iid, dedupe_key=key):
+        for pl in payloads:
+            key = f"item:{iid}:{pl['day']}:{normalize(pl['title'])}"
+            if self.store.add_proposal("add_event", pl, self.clock.now(), item_id=iid, dedupe_key=key):
                 n += 1
         return n
 
@@ -540,7 +548,15 @@ ASK_SYSTEM = """너는 '스타컴퍼스'라는 개인 자료 보관함의 도우
 - 자료에 없는 내용을 일반 지식으로 보탤 때는 그 문장 끝에 '(일반 지식)'이라고 붙여요.
 - 필요한 자료가 모자라면 무엇이 없는지, 무엇을 넣으면 좋을지 짧게 말해요.
 - 한국어 해요체로 간결하게. 마크다운은 제목(##), 목록(-, 1.), 굵게(**), `코드`만 써요. 표는 쓰지 않아요.
-- 무언가를 저장하거나 바꾸겠다고 하지 말고, 답만 해요."""
+- 무언가를 저장하거나 바꾸겠다고 하지 말고, 답만 해요.
+- 답에 <자료>·<일정> 같은 꼬리표 이름은 쓰지 말고 '자료', '일정'이라고만 해요."""
+ITEM_SYSTEM = "\n".join(l for l in ASK_SYSTEM.split("\n") if "번호를 붙여요" not in l) + "\n- 자료가 하나뿐이니 근거 번호는 붙이지 말고, 제목을 되풀이하지 말아요."
+ITEM_SUMMARY = """이 자료를 다시 보기 좋게 정리해 줘요. 아래 제목 중 자료에 해당 내용이 있는 것만 써요.
+## 핵심 (3줄 이내)
+## 결정
+## 할 일 (담당·기한이 있으면 함께. 기한은 넣은날 기준으로 계산해 'M월 D일' 꼴로)
+## 기억할 것"""
+ITEM_ANSWER_CHARS = 12000
 MAX_ITEMS, MAX_EVENTS, ITEM_CHARS, EVENT_CHARS = 8, 16, 1800, 900
 
 
@@ -612,11 +628,33 @@ class Ask:
             out.append("(보관함에서 관련 자료를 찾지 못했어요)")
         return "\n".join(out)
 
+    def item_prompt(self, it: dict, question: str) -> str:
+        today = _dt.fromtimestamp(self.clock.now())
+        body = (it["text"] or "").strip()[:ITEM_ANSWER_CHARS]
+        out = [f"오늘: {today:%Y-%m-%d} ({WEEKDAY[today.weekday()]})", f"요청: {question or ITEM_SUMMARY}", "",
+               f'<자료 번호="1" 분류="{it["cat_name"]} › {it["sub_name"]}" 넣은날="{_dt.fromtimestamp(it["created_at"]):%Y-%m-%d}">',
+               f'제목: {it["title"] or ""}']
+        if it["source_url"]:
+            out.append(f'주소: {it["source_url"]}')
+        if it["note"]:
+            out.append(f'내 메모: {it["note"]}')
+        out += [f"본문: {body}" if body else "본문: (없음)", "</자료>"]
+        return "\n".join(out)
+
+    def start_item(self, it: dict, question: str, submit) -> str:
+        """자료 하나에 대해: 질문이 없으면 요약 정리."""
+        if it["private"]:
+            raise ValueError("비공개 자료는 Claude에게 보내지 않아요")
+        return self._new(question or "", submit, mode="item", iid=it["id"], docs=[it], evs=[],
+                         prompt=self.item_prompt(it, question), system=ITEM_SYSTEM)
+
     def start(self, q: str, submit) -> str:
-        jid = secrets.token_hex(6)
         items, events = self.gather(q)
-        self.jobs[jid] = dict(id=jid, q=q, status="run", text="", error=None, started=self.clock.now(),
-                              docs=items, evs=events)
+        return self._new(q, submit, mode="find", docs=items, evs=events, prompt=self.prompt(q, items, events), system=ASK_SYSTEM)
+
+    def _new(self, q: str, submit, **kw) -> str:
+        jid = secrets.token_hex(6)
+        self.jobs[jid] = dict(id=jid, q=q, status="run", text="", error=None, started=self.clock.now(), todos=[], **kw)
         for old in sorted(self.jobs, key=lambda k: self.jobs[k]["started"])[:-20]:   # 최근 20개만 기억
             self.jobs.pop(old, None)
         submit(self._run, jid)
@@ -629,7 +667,7 @@ class Ask:
         try:
             def on_text(t: str) -> None:
                 job["text"] += t
-            final = self.answerer.answer(ASK_SYSTEM, self.prompt(job["q"], job["docs"], job["evs"]), on_text)
+            final = self.answerer.answer(job["system"], job["prompt"], on_text)
             if final and len(final) >= len(job["text"]):
                 job["text"] = final
             job["status"] = "done"

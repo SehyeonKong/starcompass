@@ -1,13 +1,22 @@
 {% set run = job.status == 'run' %}
-<div class="answer{% if run %} run{% endif %}" id="answer" data-job="{{ job.id }}"
+<div class="answer{% if run %} run{% endif %}{% if job.mode == 'item' %} in-item{% endif %}" data-job="{{ job.id }}"
      {% if run %}hx-get="/f/answer/{{ job.id }}" hx-trigger="load delay:500ms" hx-swap="outerHTML"{% endif %}>
   <div class="ans-head">
-    <span class="ans-mark" aria-hidden="true"></span><span>Claude</span>
+    <span class="ans-mark" aria-hidden="true"></span><span>{% if job.mode == 'item' and job.q %}{{ job.q }}{% else %}Claude{% if job.mode == 'item' %} 정리{% endif %}{% endif %}</span>
     {% if run %}<span class="live"><i aria-hidden="true"></i>{{ '자료 보는 중' if not job.text else '쓰는 중' }}</span>{% endif %}
   </div>
   {% if job.error %}<p class="ans-err">{{ job.error }}</p>{% endif %}
   {% if job.text %}<div class="ans-body">{{ job.text|mdtext }}</div>{% endif %}
-  {% if not run and (job.docs or job.evs) %}
+  {% if job.mode == 'item' and job.status == 'done' and job.text %}
+  <div class="ans-acts">
+    <button class="btn-sub small" type="button" hx-post="/items/{{ job.iid }}/note/append" hx-vals='{"jid": "{{ job.id }}"}' hx-target="#drawer-body">메모에 넣기</button>
+    {% if job.todos %}
+    <span class="ans-todo"><button class="btn-sub small" type="button" hx-post="/items/{{ job.iid }}/todos" hx-vals='{"jid": "{{ job.id }}"}' hx-target="closest .ans-todo" hx-swap="innerHTML">할 일 {{ job.todos|length }}개 확인에 올리기</button></span>
+    {% endif %}
+    <button class="textbtn" type="button" hx-post="/items/{{ job.iid }}/ask" hx-vals='{"q": {{ job.q|tojson }}}' hx-target="closest .answer" hx-swap="outerHTML">다시</button>
+  </div>
+  {% endif %}
+  {% if job.mode != 'item' and not run and (job.docs or job.evs) %}
   <div class="ans-src">
     {% for it in job.docs %}
     <button type="button" class="src" data-item="{{ it.id }}"><span class="src-n num">{{ loop.index }}</span><span class="src-t">{{ it.title or '제목 없음' }}</span></button>

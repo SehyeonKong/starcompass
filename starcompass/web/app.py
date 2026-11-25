@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
+from markupsafe import escape
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -169,12 +171,55 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return {"id": None}
         return {"id": ask.start(q, ask_submit)}
 
+    def todo_section(text: str) -> str:
+        m = re.search(r"^#+\s*할\s*일.*?$(.*?)(?=^#+\s|\Z)", text or "", re.M | re.S)
+        return m.group(1) if m else ""
+
     @app.get("/f/answer/{jid}", response_class=HTMLResponse)
     def ask_fragment(request: Request, jid: str):
         job = ask.jobs.get(jid)
         if not job:
             return HTMLResponse("")
+        if job["mode"] == "item" and job["status"] == "done" and "todos_done" not in job:
+            it = store.get(job["iid"])
+            job["todos"] = deadlines.candidates(it, todo_section(job["text"])) if it else []
+            job["todos_done"] = True
         return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=job))
+
+    @app.post("/items/{iid}/ask", response_class=HTMLResponse)
+    def ask_item(request: Request, iid: int, q: str = Form("")):
+        """자료 하나: 질문이 없으면 Claude 정리. 보여 주기만 하고, 저장은 [메모에 넣기]를 눌러야."""
+        it = store.get(iid)
+        if not it:
+            raise HTTPException(404)
+        try:
+            jid = ask.start_item(it, q.strip()[:500], ask_submit)
+        except ValueError as e:
+            return HTMLResponse(f'<p class="ans-err">{escape(str(e))}</p>')
+        return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=ask.jobs[jid]))
+
+    @app.post("/items/{iid}/note/append", response_class=HTMLResponse)
+    def note_append(request: Request, iid: int, jid: str = Form(...)):
+        job = ask.jobs.get(jid)
+        it = store.get(iid)
+        if not job or not it or job.get("iid") != iid or job["status"] != "done":
+            raise HTTPException(400, "넣을 정리가 없어요")
+        head = f"— Claude {'정리' if not job['q'] else '답: ' + job['q']} ({time.strftime('%m.%d', time.localtime(clock.now()))})"
+        body = ((it["note"] or "").rstrip() + "\n\n" if it["note"] else "") + head + "\n" + job["text"].strip()
+        ingest.set_note(iid, body[:20000])
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/items/{iid}/todos", response_class=HTMLResponse)
+    def todos_propose(iid: int, jid: str = Form(...)):
+        job = ask.jobs.get(jid)
+        if not job or job.get("iid") != iid:
+            raise HTTPException(400)
+        n = deadlines.propose(iid, job.get("todos") or [])
+        job["todos"] = []
+        msg = f"확인 탭에 {n}개 올렸어요" if n else "이미 올라가 있어요"
+        return HTMLResponse(f'<span class="fine">{msg}</span>', headers={"HX-Trigger": "sc-changed"})
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):

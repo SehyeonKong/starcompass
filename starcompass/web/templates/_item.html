@@ -20,8 +20,21 @@
   <div class="acts">
     {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
     {% elif it.file_path %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">원본 열기 <span aria-hidden="true">↗</span></a>{% endif %}
+    {% if not it.private and (it.text or it.note) %}<button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">Claude 정리</button>{% endif %}
     <button class="btn-sub" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>
   </div>
+
+  {% if not it.private and (it.text or it.note) %}
+  <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+    <label for="d-ask" class="sr">이 자료에 묻기</label>
+    <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
+  </form>
+  {% endif %}
+  <div id="item-ask"></div>
+
+  {% if it.text and it.text.strip() != it.title.strip() %}
+  <details class="body-box" open><summary>본문</summary><div>{{ it.text }}</div></details>
+  {% endif %}
 
   {% if it.needs_review %}
   <form class="notice" hx-post="/items/{{ it.id }}/ok" hx-target="#drawer-body">
@@ -46,9 +59,6 @@
     </form>
   </div>
 
-  {% if it.text and it.text.strip() != it.title.strip() %}
-  <details class="body-box"><summary>본문 보기</summary><div>{{ it.text }}</div></details>
-  {% endif %}
   {% if it.error %}<p class="fine">본문 못 가져옴</p>{% elif it.extract_note and not it.text %}<p class="fine">글 없음</p>{% endif %}
 
   {% if related %}

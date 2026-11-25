@@ -147,10 +147,10 @@ select { width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; border
 .prop textarea:focus { border-color: var(--line2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { padding: 4px 10px; border-radius: 10px; background: var(--raise); font-size: 13px; color: var(--t2); }
-.body-box { margin-top: 18px; }
+.body-box { margin-top: 22px; }
 .body-box summary { cursor: pointer; font-size: 14px; color: var(--t2); list-style: none; }
 .body-box summary::before { content: "▸ "; color: var(--t3); } .body-box[open] summary::before { content: "▾ "; }
-.body-box div { margin-top: 10px; max-height: 320px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font-size: 15px; color: var(--t2); line-height: 1.75; }
+.body-box div { margin-top: 10px; max-height: 52vh; overflow-y: auto; padding: 16px 18px; border-radius: 16px; background: var(--raise); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; font-size: 16px; color: var(--t1); line-height: 1.85; scrollbar-width: thin; }
 .fine { margin: 10px 0 0; font-size: 13px; color: var(--t3); }
 .rel { margin-top: 26px; }
 .rel h3 { margin: 0 0 8px; font-size: 13px; font-weight: var(--w-strong); color: var(--t3); }
@@ -308,3 +308,12 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .src-n { min-width: 20px; padding: 0 4px; border-radius: 6px; background: var(--raise); font-size: 11px; text-align: center; color: var(--t3); }
 .src-t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 340px; }
 .src-d { font-size: 11px; color: var(--t3); }
+
+/* 서랍: 자료 하나 정리·묻기 */
+.ask-item { margin-top: 14px; }
+.ask-item input { width: 100%; height: 44px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: 15px; outline: none; }
+.ask-item input:focus { border-color: var(--line2); }
+.ask-item input::placeholder { color: var(--t3); }
+.answer.in-item { margin: 14px 0 0; padding: 16px 18px 14px; background: transparent; }
+.ans-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ans-acts .textbtn { margin-left: auto; }
