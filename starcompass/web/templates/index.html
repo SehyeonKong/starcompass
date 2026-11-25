@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스타컴퍼스</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 <script src="/static/vendor/htmx.min.js" defer></script>
 <script src="/static/vendor/three.min.js" defer></script>
-<script src="/static/3d/sc-engine.js" defer></script>
-<script src="/static/app.js" defer></script>
+<script src="/static/3d/sc-engine.js?v={{ asset_v }}" defer></script>
+<script src="/static/app.js?v={{ asset_v }}" defer></script>
 </head>
 <body data-tab="add" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}">
 <div id="stage" class="stage"><canvas id="sky" tabindex="-1" aria-label="내 자료 지도"></canvas></div>
@@ -58,6 +58,10 @@
 
   <section id="p-map" class="pane map" role="tabpanel" aria-labelledby="t-map" hidden>
     <div id="map-cats" class="map-cats" aria-label="대분류로 가기"></div>
+    <div id="nogl" class="nogl" hidden>
+      <p class="nogl-h">3D를 그릴 수 없어요</p>
+      <p class="nogl-b">브라우저의 그래픽 가속이 꺼져 있어요.<br>크롬: 설정 → 시스템 → ‘그래픽 가속 사용’ 켜고 다시 시작</p>
+    </div>
   </section>
 
   <section id="p-cal" class="pane" role="tabpanel" aria-labelledby="t-cal" hidden>

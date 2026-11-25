@@ -327,7 +327,8 @@
       });
       if (body.dataset.tab === 'find') highlightResults();
       if (body.dataset.tab === 'map') renderCats();
-    } catch (e) { console.error(e); }
+      $('nogl').hidden = true;
+    } catch (e) { console.error(e); $('nogl').hidden = false; }
   }
   function loadGraph(keepView) {
     return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {

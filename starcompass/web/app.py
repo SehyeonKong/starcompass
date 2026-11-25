@@ -84,6 +84,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app.state.store, app.state.ingest = store, ingest
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
+    static_dir = os.path.join(HERE, "static")
+    tpl.env.globals["asset_v"] = str(int(max(os.path.getmtime(os.path.join(r, f))   # 고치면 주소가 바뀌어 브라우저가 새로 받음
+                                             for r, _, fs in os.walk(static_dir) for f in fs)))
     tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
     tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
