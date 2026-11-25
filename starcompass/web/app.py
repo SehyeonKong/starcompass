@@ -15,13 +15,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter
+from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request
+from .mdtext import render_md
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -30,7 +32,7 @@ TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
-def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True) -> FastAPI:
+def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -57,6 +59,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     deadlines = Deadlines(store, clock)
     lms = LmsSync(store, ingest.fetcher, clock)
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
+    ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
+    ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
+    ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -88,6 +93,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl.env.globals["asset_v"] = str(int(max(os.path.getmtime(os.path.join(r, f))   # 고치면 주소가 바뀌어 브라우저가 새로 받음
                                              for r, _, fs in os.walk(static_dir) for f in fs)))
     tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
+    tpl.env.filters["mdtext"] = render_md
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
     tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
     tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
@@ -154,6 +160,21 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             title = " › ".join(store.sub_path(int(num))) if key == "sub" else next((c["name"] for c in store.tree() if c["id"] == int(num)), "")
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **f), title=title))
         return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
+
+    @app.post("/api/ask")
+    def ask_start(q: str = Form(...), force: int = Form(0)):
+        """찾기 칸의 부탁 → 구독 Claude가 내 자료를 근거로 답함(읽기만, 아무것도 바꾸지 않음)."""
+        q = q.strip()[:500]
+        if not q or (not force and not looks_like_request(q)):
+            return {"id": None}
+        return {"id": ask.start(q, ask_submit)}
+
+    @app.get("/f/answer/{jid}", response_class=HTMLResponse)
+    def ask_fragment(request: Request, jid: str):
+        job = ask.jobs.get(jid)
+        if not job:
+            return HTMLResponse("")
+        return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=job))
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):

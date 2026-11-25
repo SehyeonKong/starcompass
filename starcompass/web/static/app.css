@@ -280,3 +280,31 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .lms .pill { height: 30px; padding: 0 12px; font-size: 12px; }
 
 .cal-day .dots i.k-due { background: #F4A259; }
+
+/* ---------- 묻기(구독 Claude) ---------- */
+.find-scroll { margin-top: 18px; max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.ask-btn { width: 40px; height: 40px; margin-right: 10px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--t2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.ask-btn:hover { background: var(--raise); color: var(--accent); }
+.answer { margin-bottom: 14px; padding: 18px 22px 16px; border-radius: 20px; background: var(--surface); border: 1px solid rgba(242,196,109,0.28); }
+.ans-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); }
+.ans-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.ans-head .live { margin-left: auto; }
+.ans-err { margin: 10px 0 0; font-size: 14px; color: var(--warn); }
+.ans-body { margin-top: 10px; font-size: 15px; line-height: 1.75; color: var(--t1); word-break: keep-all; overflow-wrap: anywhere; }
+.ans-body p { margin: 0 0 10px; }
+.ans-body h4 { margin: 16px 0 6px; font-size: 15px; font-weight: 500; color: var(--accent); }
+.ans-body h4:first-child { margin-top: 2px; }
+.ans-body ul, .ans-body ol { margin: 0 0 10px; padding-left: 20px; }
+.ans-body li { margin: 3px 0; }
+.ans-body strong { font-weight: 500; color: #fff; }
+.ans-body code { padding: 1px 6px; border-radius: 6px; background: var(--raise); font-size: 13px; }
+.ans-body pre { margin: 0 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--raise); overflow-x: auto; }
+.ans-body pre code { padding: 0; background: none; }
+.cite { margin-left: 2px; font-size: 10px; color: var(--t3); cursor: pointer; }
+.cite:hover { color: var(--accent); }
+.ans-src { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.src { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 11px 5px 6px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--t2); font-size: 13px; cursor: pointer; }
+.src:hover { background: var(--raise); color: var(--t1); }
+.src-n { min-width: 20px; padding: 0 4px; border-radius: 6px; background: var(--raise); font-size: 11px; text-align: center; color: var(--t3); }
+.src-t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 340px; }
+.src-d { font-size: 11px; color: var(--t3); }

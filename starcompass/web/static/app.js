@@ -90,8 +90,30 @@
     $('results').dataset.loaded = '1';
     htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
   }
-  find.addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220); });
-  find.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); } });
+  var askedQ = '';
+  function askClaude(q, force) {   // 부탁이면(또는 ✦) 구독 Claude가 내 자료를 근거로 답함
+    if (!q || (q === askedQ && !force)) return;
+    var fd = new FormData(); fd.append('q', q); fd.append('force', force ? '1' : '0');
+    fetch('/api/ask', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.id) return;
+      askedQ = q;
+      htmx.ajax('GET', '/f/answer/' + d.id, { target: '#answer-box', swap: 'innerHTML' });
+    });
+  }
+  find.addEventListener('input', function () {
+    clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220);
+    if (find.value.trim() !== askedQ) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 말이 바뀌면 지난 답은 치움
+  });
+  find.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); }
+  });
+  $('answer-box').addEventListener('click', function (e) {   // 답 속 [1]·[E2]를 누르면 그 근거를 엶
+    var c = e.target.closest('.cite'); if (!c) return;
+    var srcs = Array.prototype.slice.call($('answer-box').querySelectorAll('.src'));
+    var hit = srcs.filter(function (b) { return b.querySelector('.src-n').textContent.trim() === c.dataset.cite; })[0];
+    if (hit) hit.click();
+  });
+  $('ask-btn').addEventListener('click', function () { var q = find.value.trim(); if (!q) { find.focus(); return; } runSearch(q); askClaude(q, true); });
   function highlightResults() {
     if (!ctrl) return;
     var w = document.querySelector('#results .result-wrap');
