@@ -1,0 +1,374 @@
+"""웹 화면(FastAPI + Jinja2 + HTMX). 127.0.0.1에서만 연다."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from ..adapters.clock import SystemClock
+from ..adapters.extractors import BasicExtractor
+from ..adapters.vision_ocr import VisionOCR
+from ..adapters.fetcher import UrllibFetcher
+from ..adapters.rule_enricher import RuleEnricher
+from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..services import Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter
+from ..store import Store
+
+log = logging.getLogger("starcompass")
+HERE = os.path.dirname(os.path.abspath(__file__))
+TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "사진", "song": "곡 카드"}
+GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
+
+
+def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True) -> FastAPI:
+    os.makedirs(data_dir, exist_ok=True)
+    store = Store(os.path.join(data_dir, "starcompass.db"))
+    clock = clock or SystemClock()
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="정리") if background else None
+    ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
+    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
+
+    def safe_process(iid: int) -> None:
+        try:
+            ingest.process(iid)
+        except Exception as e:  # 한 자료가 실패해도 다른 자료는 계속
+            log.exception("정리 실패 %s", iid)
+            it = store.get(iid) or {}
+            states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
+            store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
+
+    if hasattr(ingest.enricher, "add_rule"):
+        for c, s in store.user_subs():
+            ingest.enricher.add_rule(c, s)
+    ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
+    search = Search(store)
+    graph = Graph(store, clock)
+    cal = Calendar(store, clock)
+    deadlines = Deadlines(store, clock)
+    lms = LmsSync(store, ingest.fetcher, clock)
+    ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        n = ingest.resume()   # 켤 때 덜 끝난 자료 이어서 정리
+        if n:
+            log.info("덜 끝난 자료 %d개 이어서 정리", n)
+        stop = threading.Event()
+        if pool:
+            pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
+
+            def weekly():                             # 30분마다 보고, LMS를 마지막으로 가져온 지 7일이 지났으면 가져옴
+                while not stop.wait(5 if not stop.is_set() and lms.status()["due"] else 1800):
+                    if lms.status()["due"]:
+                        try:
+                            log.info("LMS 가져오기: %s", lms.sync()["note"])
+                        except Exception:
+                            log.exception("LMS 가져오기 실패")
+            threading.Thread(target=weekly, daemon=True, name="LMS").start()
+        yield
+        stop.set()
+        if pool:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.store, app.state.ingest = store, ingest
+    app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+    tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
+    static_dir = os.path.join(HERE, "static")
+    tpl.env.globals["asset_v"] = str(int(max(os.path.getmtime(os.path.join(r, f))   # 고치면 주소가 바뀌어 브라우저가 새로 받음
+                                             for r, _, fs in os.walk(static_dir) for f in fs)))
+    tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
+    tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
+    tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
+    tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
+    tpl.env.filters["size"] = lambda n: "" if not n else f"{n / 1024:.0f}KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f}MB"
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        # 다른 사이트가 내 브라우저로 이 주소에 몰래 POST 하지 못하게
+        if request.method not in ("GET", "HEAD"):
+            origin = request.headers.get("origin") or request.headers.get("referer")
+            if origin and urlparse(origin).netloc != request.headers.get("host"):
+                return JSONResponse({"error": "다른 곳에서 온 요청은 받지 않아요"}, status_code=403)
+        return await call_next(request)
+
+    def check_list():
+        """확인 탭 위쪽: 기한 있는 것(제안 + 달력의 마감), 가까운 순. D-day와 색 단계."""
+        now = clock.now()
+        rows = []
+        for p in store.proposals():
+            if p["action"] != "add_event":
+                continue
+            pl = p["payload"]
+            hh, mm = (int(x) for x in (pl.get("start") or "00:00").split(":"))
+            from datetime import date as _d, datetime as _dtt
+            d = _d.fromisoformat(pl["day"])
+            due = _dtt(d.year, d.month, d.day, hh, mm).timestamp()
+            rows.append(dict(kind="proposal", id=p["id"], title=pl["title"], due=due, item_id=p["item_id"], src="제안",
+                             ev_kind=pl.get("kind", "event"), **dday(due, now)))
+        for e in store.deadlines(now - 3 * 86400, now + 60 * 86400):
+            rows.append(dict(kind="deadline", id=e["id"], title=e["title"], due=e["start_at"], item_id=e["item_id"],
+                             src="LMS" if e["provider"] == "lms" else "", ev_kind="deadline", **dday(e["start_at"], now)))
+        rows.sort(key=lambda r: r["due"])
+        return rows
+
+    def check_count(rows=None) -> int:
+        rows = check_list() if rows is None else rows
+        return store.counts()["review"] + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+
+    def ctx(request: Request, **kw):
+        tree = store.tree()
+        cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
+        return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
+
+    # ---------- 화면: 한 페이지 + 탭(넣기·찾기·지도·확인) ----------
+    def prefs():
+        return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
+
+    @app.get("/", response_class=HTMLResponse)
+    def shell(request: Request):
+        st = lms.status()
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st))
+
+    @app.get("/f/recent", response_class=HTMLResponse)
+    def recent(request: Request):
+        return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6)))
+
+    @app.get("/f/search", response_class=HTMLResponse)
+    def search_fragment(request: Request, q: str = "", view: str = ""):
+        if q.strip():
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q), q=q))
+        if view.startswith("sub:") or view.startswith("cat:"):
+            key, _, num = view.partition(":")
+            f = {"sub_id" if key == "sub" else "cat_id": int(num)}
+            title = " › ".join(store.sub_path(int(num))) if key == "sub" else next((c["name"] for c in store.tree() if c["id"] == int(num)), "")
+            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **f), title=title))
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
+
+    @app.get("/f/review", response_class=HTMLResponse)
+    def review(request: Request):
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True), dl=check_list()))
+
+    @app.get("/f/item/{iid}", response_class=HTMLResponse)
+    def item_fragment(request: Request, iid: int):
+        it = store.get(iid)
+        if not it:
+            return HTMLResponse('<p class="muted pad">지워진 자료예요.</p>')
+        related = [r for r in store.list(limit=6, sub_id=it["sub_id"]) if r["id"] != iid][:4]
+        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, related=related))
+
+    @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
+    def sub_fragment(request: Request, sub_id: int):
+        cat, sub = store.sub_path(sub_id)
+        items = store.list(limit=300, sub_id=sub_id)
+        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+
+    @app.get("/f/cal", response_class=HTMLResponse)
+    def cal_fragment(request: Request, ym: str = "", d: str = ""):
+        return tpl.TemplateResponse(request, "_cal.html", ctx(request, m=cal.month(ym or None, d or None)))
+
+    @app.get("/f/event/{eid}", response_class=HTMLResponse)
+    def event_fragment(request: Request, eid: int):
+        e = cal.view(eid)
+        if not e:
+            return HTMLResponse('<p class="fine pad">지워진 일정이에요</p>')
+        related = [r["item"] for r in search.run(e["title"])["results"][:3]]   # 일정 이름과 닿는 자료
+        return tpl.TemplateResponse(request, "_event.html", ctx(request, e=e, related=related))
+
+    @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
+    def proposal_ok(pid: int):
+        deadlines.approve(pid)
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
+    def proposal_no(pid: int):
+        deadlines.dismiss(pid)
+        return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
+
+    @app.post("/events/{eid}/done", response_class=HTMLResponse)
+    def event_done(eid: int, undo: int = Form(0)):
+        store.update_event(eid, clock.now(), done_at=None if undo else clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    @app.post("/api/lms")
+    def lms_set(url: str = Form("")):
+        try:
+            lms.set_url(url)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not url.strip():
+            return {"ok": True, "note": "연결 끊음"}
+        try:
+            return lms.sync()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/lms/sync")
+    def lms_sync():
+        try:
+            return lms.sync()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/events")
+    def add_event(text: str = Form(...), day: str = Form("")):
+        try:
+            return cal.quick_add(text, day)
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+
+    @app.post("/events/{eid}", response_class=HTMLResponse)
+    def update_event(request: Request, eid: int, title: str = Form(""), day: str = Form(...), start: str = Form(""),
+                     end: str = Form(""), all_day: str = Form(""), note: str = Form("")):
+        try:
+            cal.update(eid, title, day, start, end, bool(all_day), note)
+        except ValueError:
+            raise HTTPException(400, "날짜나 시간이 이상해요")
+        r = event_fragment(request, eid)
+        r.headers["HX-Trigger"] = "sc-cal"
+        return r
+
+    @app.post("/events/{eid}/delete", response_class=HTMLResponse)
+    def delete_event(eid: int):
+        store.delete_event(eid, clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-cal": true, "sc-close": true}'})
+
+    @app.get("/items/{iid}")
+    def item_page(iid: int):
+        return RedirectResponse(f"/#item={iid}")
+
+    @app.get("/api/counts")
+    def api_counts():
+        c = store.counts()
+        with store.conn() as db:
+            c["version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM items").fetchone()[0]
+            c["cal_version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM events").fetchone()[0] + \
+                ":" + str(db.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0])
+        c["check"] = check_count()
+        return c
+
+    @app.get("/items/{iid}/original")
+    def original(iid: int, download: int = 0):
+        it = store.get(iid)
+        if not it:
+            raise HTTPException(404)
+        if it["kind"] == "link":
+            return RedirectResponse(it["source_url"])
+        if not it["file_path"] or not os.path.exists(it["file_path"]):
+            raise HTTPException(404, "원본 파일이 없어요")
+        return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
+                            content_disposition_type="attachment" if download else "inline")
+
+    # ---------- 동작 ----------
+    @app.post("/api/text")
+    def add_text(text: str = Form(...), as_note: int = Form(0), private: int = Form(0)):
+        try:
+            iid = ingest.add_text(text, as_note=bool(as_note), private=bool(private))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"id": iid}
+
+    @app.post("/api/files")
+    async def add_files(files: list[UploadFile] = File(...), private: int = Form(0)):
+        ids, events = [], 0
+        for f in files[:50]:
+            data = await f.read()
+            if (f.filename or "").lower().endswith(".ics"):   # 달력 파일은 일정으로 가져옴
+                try:
+                    events += lms.import_ics(data.decode("utf-8", "replace"), "ics")["added"]
+                except Exception:
+                    raise HTTPException(400, "달력 파일을 읽지 못했어요")
+                continue
+            try:
+                ids.append(ingest.add_file(f.filename or "file", data, private=bool(private)))
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        return {"ids": ids, "events": events}
+
+    @app.get("/api/enter")
+    def enter_mode(text: str = ""):
+        return {"mode": decide_enter(text)}
+
+    def drawer(request: Request, iid: int, changed: bool = True):
+        r = item_fragment(request, iid)
+        if changed:
+            r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/items/{iid}/move", response_class=HTMLResponse)
+    def move(request: Request, iid: int, sub_id: int = Form(...)):
+        ingest.move(iid, sub_id)
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/ok", response_class=HTMLResponse)
+    def ok(request: Request, iid: int):
+        store.resolve_review(iid, clock.now())
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/note", response_class=HTMLResponse)
+    def note(request: Request, iid: int, body: str = Form("")):
+        ingest.set_note(iid, body)
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/title", response_class=HTMLResponse)
+    def title(request: Request, iid: int, title: str = Form(...)):
+        if title.strip():
+            ingest.set_title(iid, title)
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/delete", response_class=HTMLResponse)
+    def delete(iid: int):
+        ingest.delete(iid)
+        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-close": true}'})
+
+    @app.post("/review/{iid}", response_class=HTMLResponse)
+    def review_answer(request: Request, iid: int, sub_id: int = Form(...)):
+        it = store.get(iid)
+        if it and it["sub_id"] != sub_id:
+            ingest.move(iid, sub_id)
+        else:
+            store.resolve_review(iid, clock.now())
+        return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
+
+    @app.post("/api/categories")
+    def add_category(name: str = Form(...), parent_id: str = Form("")):
+        try:
+            made = store.add_category(name, int(parent_id) if parent_id.strip() else None)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if hasattr(ingest.enricher, "add_rule"):
+            ingest.enricher.add_rule(made["cat"], made["sub"])
+        return made
+
+    @app.post("/api/seed")
+    def seed_examples():
+        from ..seed import seed
+        if store.counts()["total"]:
+            raise HTTPException(400, "이미 자료가 있어요")
+        return {"added": seed(ingest, clock.now())}
+
+    @app.get("/api/graph")
+    def graph_data():
+        return graph.export()
+
+    @app.post("/api/settings/graph")
+    def graph_settings(shape: str = Form(None), look: str = Form(None), quality: str = Form(None)):
+        allowed = {"shape": {"stars", "solar"}, "look": {"rich", "calm"}, "quality": {"high", "normal", "saver"}}
+        for k, v in (("shape", shape), ("look", look), ("quality", quality)):
+            if v is not None:
+                if v not in allowed[k]:
+                    raise HTTPException(400, f"{k} 값이 틀려요")
+                store.set_setting("graph_" + k, v)
+        return {k: store.get_setting("graph_" + k, d) for k, d in GRAPH_DEFAULTS.items()}
+
+    return app

@@ -1,0 +1,40 @@
+{% if dl %}
+<div class="dl-list">
+{% for d in dl %}
+<div class="dl">
+  <span class="dd {{ d.tone }}">{{ d.label }}</span>
+  <button type="button" class="dl-main" {% if d.kind == 'deadline' %}data-event="{{ d.id }}"{% elif d.item_id %}data-item="{{ d.item_id }}"{% endif %}>
+    <span class="dl-title">{{ d.title }}</span>
+    <span class="dl-sub"><span class="num">{{ d.due|md }}</span>{% if d.src %} · {{ d.src }}{% endif %}{% if d.kind == 'proposal' %} · {{ '마감' if d.ev_kind == 'deadline' else '약속' }}{% endif %}</span>
+  </button>
+  {% if d.kind == 'proposal' %}
+  <form hx-post="/proposals/{{ d.id }}/ok" hx-swap="none"><button class="ok" type="submit" aria-label="달력에 넣기" title="달력에 넣기"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></form>
+  <form hx-post="/proposals/{{ d.id }}/no" hx-swap="none"><button class="ok" type="submit" aria-label="빼기" title="빼기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></form>
+  {% else %}
+  <form hx-post="/events/{{ d.id }}/done" hx-swap="none"><button class="ok" type="submit" aria-label="끝냄" title="끝냄"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
+  {% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+{% if items %}
+{% for it in items %}
+<form class="check" hx-post="/review/{{ it.id }}" hx-swap="none">
+  <button type="button" class="check-title" data-item="{{ it.id }}">
+    <span class="shape {{ type_code(it.kind, it.file_name) }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span><span>{{ it.title or '제목 없음' }}</span>
+    {% if it.private %}<span class="tag">비공개</span>{% endif %}
+  </button>
+  <label class="sr" for="r{{ it.id }}">분류</label>
+  <select id="r{{ it.id }}" name="sub_id">
+    {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}
+  </select>
+  <button class="ok" type="submit" aria-label="맞아요"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</form>
+{% endfor %}
+{% endif %}
+{% if not dl and not items %}
+<div class="nothing big">
+  <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="1"/><path d="M9 14.5l3.4 3.4L19.5 10" fill="none" stroke="#F2C46D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <span>확인할 게 없어요</span>
+</div>
+{% endif %}

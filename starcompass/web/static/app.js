@@ -1,0 +1,382 @@
+/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·찾기·지도·확인) */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var body = document.body;
+  var prefs = JSON.parse(body.dataset.prefs || '{}');
+  var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
+  var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
+  var URL_RE = /^https?:\/\/\S+$/i;
+  var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
+
+  /* ---------- 탭 ---------- */
+  var TABS = ['add', 'find', 'map', 'cal', 'check'];
+  function show(tab, opts) {
+    opts = opts || {};
+    body.dataset.tab = tab;
+    TABS.forEach(function (t) {
+      $('t-' + t).setAttribute('aria-selected', String(t === tab));
+      $('p-' + t).hidden = t !== tab;
+    });
+    if (!opts.keepHash) history.replaceState(null, '', tab === 'add' ? '/' : '#' + tab);
+    if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
+    if (tab === 'find') { if (!$('results').dataset.loaded) runSearch(''); setTimeout(function () { $('find-input').focus(); }, 30); }
+    if (tab === 'check' && window.htmx) htmx.ajax('GET', '/f/review', { target: '#review', swap: 'innerHTML' });
+    if (tab === 'cal') loadCal(calState.ym, calState.day);
+    if (ctrl) {
+      ctrl.setLabels(tab === 'map');   // 배경일 땐 이름표를 숨겨 가운데 글씨와 안 겹치게
+      if (tab === 'map') { closeDrawer(); ctrl.highlightRefs([]); renderCats(); }
+      else if (tab !== 'find') ctrl.highlightRefs([]);
+      else highlightResults();
+    }
+  }
+  document.querySelectorAll('.tabs [role=tab]').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.tab); }); });
+
+  /* ---------- 알림 ---------- */
+  var toastT;
+  function toast(t) { var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 2600); }
+
+  /* ---------- 넣기 ---------- */
+  var add = $('add-input');
+  function grow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 200) + 'px'; }
+  function save() {
+    var text = add.value.trim();
+    if (!text) return;
+    var fd = new FormData(); fd.append('text', text);
+    fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
+    }).then(function (d) {
+      add.value = ''; grow(add); pendingFly.push(d.id);
+      toast('저장됨');
+      changed();
+    }).catch(function (e) { toast(e.message); });
+  }
+  add.addEventListener('input', function () { grow(add); });
+  add.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.shiftKey) return;   // 한글 조합 중·Shift는 줄바꿈
+    e.preventDefault(); save();
+  });
+  $('add-send').addEventListener('click', save);
+
+  function upload(files, priv) {
+    if (!files || !files.length) return;
+    var fd = new FormData();
+    Array.prototype.forEach.call(files, function (f) { fd.append('files', f, f.name); });
+    fd.append('private', priv ? '1' : '0');
+    fetch('/api/files', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
+    }).then(function (d) {
+      pendingFly = pendingFly.concat(d.ids);
+      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (d.events ? (d.ids.length ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''));
+      if (d.events) htmx.trigger(document.body, 'sc-cal');
+      if (body.dataset.tab !== 'add') show('add');
+      changed();
+    }).catch(function (e) { toast(e.message); });
+  }
+  $('pick').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () { upload($('file').files, false); $('file').value = ''; });
+  var depth = 0, drop = $('drop');
+  function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+  window.addEventListener('dragenter', function (e) { if (hasFiles(e)) { depth++; drop.hidden = false; } });
+  window.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
+  window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
+
+  /* ---------- 찾기 ---------- */
+  var find = $('find-input'), findT;
+  function runSearch(q, viewKey) {
+    lastQ = q; browseView = viewKey || '';
+    var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '');
+    $('results').dataset.loaded = '1';
+    htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
+  }
+  find.addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220); });
+  find.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); } });
+  function highlightResults() {
+    if (!ctrl) return;
+    var w = document.querySelector('#results .result-wrap');
+    var ids = w && w.dataset.hits ? w.dataset.hits.split(',').filter(Boolean).map(Number) : [];
+    ctrl.highlightRefs(ids);
+  }
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.detail.target.id === 'results' && body.dataset.tab === 'find') highlightResults();
+  });
+
+  /* ---------- 서랍(자료 하나) ---------- */
+  var fromSub = null;   // 지도에서 소분류 → 자료로 들어왔으면 {id, name}
+  function openDrawer(id, sub) {
+    fromSub = sub || null;
+    $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
+  }
+  function openSubDrawer(subId) {
+    fromSub = null; $('drawer-back').hidden = true;
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/sub/' + subId, { target: '#drawer-body', swap: 'innerHTML' });
+  }
+  $('drawer-back').addEventListener('click', function () {   // 자료 → 소분류 목록으로
+    if (!fromSub) return;
+    var s = fromSub; openSubDrawer(s.id);
+    if (ctrl && body.dataset.tab === 'map') ctrl.unfocusItem();
+  });
+  function closeDrawer() {
+    if ($('drawer').hidden) return;
+    $('drawer').hidden = true; body.classList.remove('drawer-open'); fromSub = null; curSub = null; $('drawer-back').hidden = true;
+    if (ctrl && body.dataset.tab === 'map') ctrl.backToCat();   // 카테고리 화면으로 돌아감
+    if (ctrl && body.dataset.tab === 'find') highlightResults();
+    else if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([]);
+  }
+  $('drawer-close').addEventListener('click', closeDrawer);
+  document.body.addEventListener('sc-close', closeDrawer);
+
+  /* ---------- 클릭 모음 ---------- */
+  document.addEventListener('click', function (e) {
+    var evb = e.target.closest('[data-event]');
+    if (evb && !e.target.closest('#calbox')) { openEventDrawer(evb.getAttribute('data-event')); return; }
+    var it = e.target.closest('[data-item]');
+    if (it) {
+      var id = Number(it.getAttribute('data-item')), fs = it.getAttribute('data-from-sub');
+      var sheet = it.closest('.sub-sheet'), sub = fs && sheet ? { id: Number(fs), name: sheet.dataset.subName } : null;
+      if (ctrl && body.dataset.tab === 'map') {   // 지도에서도 그 자료로 (서랍은 onSelect가 엶)
+        curSub = sub ? { ref: sub.id, name: sub.name } : null;
+        if (ctrl.showRef(id)) return;
+      }
+      openDrawer(id, sub);
+      return;
+    }
+    var v = e.target.closest('[data-view]');
+    if (v) { runSearch('', v.getAttribute('data-view')); return; }
+    var m = e.target.closest('[data-show-on-map]');
+    if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.showRef(ref); return; }
+    var two = e.target.closest('[data-two-step]');
+    if (two && !two.dataset.armed) {
+      e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';
+      setTimeout(function () { delete two.dataset.armed; two.textContent = '삭제'; }, 3500);
+      return;
+    }
+    var pop = $('gear-pop');
+    if (!pop.hidden && !e.target.closest('#gear-pop') && !e.target.closest('#gear')) { pop.hidden = true; $('gear').setAttribute('aria-expanded', 'false'); }
+    if (!catPop.hidden && !e.target.closest('#cat-pop') && !e.target.closest('#add-cat')) closeCatPop();
+  });
+  $('gear').addEventListener('click', function () {
+    $('cat-pop').hidden = true;
+    var pop = $('gear-pop'); pop.hidden = !pop.hidden; $('gear').setAttribute('aria-expanded', String(!pop.hidden));
+  });
+  $('seed').addEventListener('click', function () {
+    $('seed').disabled = true;
+    fetch('/api/seed', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+      toast('예시 ' + d.added + '개 추가됨'); $('seed').hidden = true; $('gear-pop').hidden = true; changed();
+    });
+  });
+
+  /* ---------- 달력 ---------- */
+  var calState = { ym: '', day: '' };
+  function loadCal(ym, day) {
+    calState.ym = ym || ''; calState.day = day || '';
+    htmx.ajax('GET', '/f/cal?ym=' + encodeURIComponent(calState.ym) + '&d=' + encodeURIComponent(calState.day), { target: '#calbox', swap: 'innerHTML' });
+  }
+  document.body.addEventListener('sc-cal', function () { loadCal(calState.ym, calState.day); });
+  $('calbox').addEventListener('click', function (e) {
+    var d = e.target.closest('[data-day], [data-ym]');   // 날짜 칸·‹ ›·오늘 (화살표는 data-ym만 있음 → 그 달 1일)
+    if (d) { loadCal(d.getAttribute('data-ym') || '', d.getAttribute('data-day') || ''); return; }
+    var ev = e.target.closest('[data-event]');
+    if (ev) { e.stopPropagation(); openEventDrawer(ev.getAttribute('data-event')); }
+  });
+  $('calbox').addEventListener('submit', function (e) {
+    if (e.target.id !== 'ev-add') return;
+    e.preventDefault();
+    var fd = new FormData(e.target);
+    if (!String(fd.get('text') || '').trim()) return;
+    fetch('/api/events', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '넣지 못했어요'); return d; });
+    }).then(function (d) {
+      toast(d.title + ' 추가됨');
+      loadCal(d.day.slice(0, 7), d.day);
+      setTimeout(function () { var i = $('ev-text'); if (i) i.focus(); }, 120);
+    }).catch(function (e2) { toast(e2.message); });
+  });
+  function openEventDrawer(id) {
+    fromSub = null; $('drawer-back').hidden = true;
+    $('drawer').hidden = false; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/event/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+  }
+
+  /* ---------- ⚙ 호서대 LMS 달력 ---------- */
+  function lmsResult(d) {
+    $('lms-note').textContent = d.note || ''; $('lms-sync').hidden = false;
+    toast(d.ok === false ? 'LMS ' + d.note : 'LMS · ' + (d.note || '저장됨'));
+    htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed');
+  }
+  function lmsPost(url, fd) {
+    $('lms-note').textContent = '가져오는 중…';
+    return fetch(url, { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '실패'); return d; });
+    }).then(lmsResult).catch(function (e) { $('lms-note').textContent = e.message; toast(e.message); });
+  }
+  $('lms-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = $('lms-url').value.trim(); if (!v) return;
+    lmsPost('/api/lms', new FormData($('lms-form'))).then(function () { $('lms-url').value = ''; $('lms-url').placeholder = '연결됨 · 바꾸려면 새 주소'; });
+  });
+  $('lms-sync').addEventListener('click', function () { lmsPost('/api/lms/sync', new FormData()); });
+
+  /* ---------- 분류 추가 (지도 탭) ---------- */
+  var catPop = $('cat-pop');
+  function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
+  $('add-cat').addEventListener('click', function () {
+    $('gear-pop').hidden = true;
+    catPop.hidden = !catPop.hidden; $('add-cat').setAttribute('aria-expanded', String(!catPop.hidden));
+    if (!catPop.hidden) setTimeout(function () { $('cat-name').focus(); }, 20);
+  });
+  catPop.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var fd = new FormData(catPop);
+    fetch('/api/categories', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '만들지 못했어요'); return d; });
+    }).then(function (d) {
+      toast((d.top ? d.cat : d.sub) + ' 추가됨');
+      $('cat-name').value = ''; closeCatPop();
+      if (d.top) {   // 다음에 열 때 '안에' 목록에도 보이게
+        var o = document.createElement('option'); o.value = d.id; o.textContent = d.cat + ' 안에'; $('cat-parent').appendChild(o);
+      }
+      loadGraph(true).then(function () {
+        if (!ctrl) return;
+        var c = ctrl.cats.filter(function (x) { return x.name === d.cat; })[0];
+        renderCats(); if (c) ctrl.focusCategory(c.idx);
+      });
+      htmx.trigger(document.body, 'sc-changed');
+    }).catch(function (e2) { toast(e2.message); });
+  });
+
+  /* ---------- 키보드 ---------- */
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
+    if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
+    if (e.key === 'Escape') {
+      if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
+      if (!catPop.hidden) { closeCatPop(); return; }
+      if (!$('drawer').hidden) { closeDrawer(); return; }
+      if (ctrl && body.dataset.tab === 'map') ctrl.reset();
+    }
+  });
+
+  /* ---------- 바뀜 감지: 숫자·목록·지도 ---------- */
+  function changed() { poll(true); }
+  var pollT;
+  function poll(now) {
+    clearTimeout(pollT);
+    fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
+      var rc = $('review-count'); rc.textContent = c.check; rc.hidden = !c.check;
+      if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
+      calVersion = c.cal_version;
+      if (c.total) $('seed').hidden = true;
+      if (graphVersion !== null && c.version !== graphVersion) {
+        fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
+        if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
+        if (!c.working) loadGraph(true);
+      }
+      if (graphVersion === null) graphVersion = c.version;
+      if (!c.working) graphVersion = c.version;
+      pollT = setTimeout(poll, c.working ? 900 : 4000);
+    }).catch(function () { pollT = setTimeout(poll, 5000); });
+  }
+  var fromPoll = false;   // 서버가 알린 바뀜(옮기기·삭제)만 바로 다시 확인. 내가 낸 신호엔 반응 안 함(무한 반복 방지)
+  document.body.addEventListener('sc-changed', function () { if (!fromPoll) setTimeout(function () { poll(true); }, 50); });
+
+  /* ---------- 3D 지도 (배경 + 지도 탭) ---------- */
+  function variant() {
+    var rich = view.look === 'rich';
+    return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
+  }
+  function mountGraph(keepView) {
+    var v = keepView && ctrl ? ctrl.view() : null;
+    if (ctrl) { ctrl.dispose(); ctrl = null; }
+    syncShape();
+    if (!graphData) return;
+    var n = 0; graphData.categories.forEach(function (c) { c.subs.forEach(function (s) { n += s.items.length; }); });
+    if (!n) return;
+    try {
+      ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
+        variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
+        rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
+        catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
+        labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
+        itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
+          var w = window.innerWidth, dw = Math.min(Math.max(440, w * 0.34), 660);   // CSS의 서랍 너비와 같게
+          var free = Math.max(320, w - dw - 40);
+          return (free / 2) / w * 2 - 1;
+        },
+        onHover: function (it, x, y, w, h) {
+          var tip = $('tip');
+          if (!it || body.dataset.tab !== 'map' || !$('drawer').hidden) { tip.hidden = true; return; }
+          tip.textContent = it.title; tip.hidden = false;
+          tip.style.left = Math.min(x + 14, w - 260) + 'px'; tip.style.top = (y + 14) + 'px';
+        },
+        onSelect: function (it) {
+          if (body.dataset.tab !== 'map') return;
+          if (it && it.ref != null) {
+            var sub = curSub && it.path.indexOf(curSub.name) >= 0 ? { id: curSub.ref, name: curSub.name } : null;
+            openDrawer(it.ref, sub);
+          } else if (!$('drawer').hidden) closeDrawer();
+        },
+        onSubSelect: function (s) { curSub = s; if (s.ref != null) openSubDrawer(s.ref); },
+        onBack: function () { curSub = null; closeDrawer(); },
+        onNew: function () {}
+      });
+      if (body.dataset.tab === 'find') highlightResults();
+      if (body.dataset.tab === 'map') renderCats();
+      $('nogl').hidden = true;
+    } catch (e) { console.error(e); $('nogl').hidden = false; }
+  }
+  function loadGraph(keepView) {
+    return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {
+      graphData = d; mountGraph(keepView);
+      if (ctrl && pendingFly.length) { var ref = pendingFly.pop(); pendingFly = []; ctrl.flyIn(ref); }   // 방금 넣은 별이 제자리로 날아감
+    });
+  }
+  function renderCats() {
+    var box = $('map-cats'); box.innerHTML = '';
+    if (!ctrl) return;
+    ctrl.cats.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'mcat';
+      var dot = document.createElement('i'); dot.style.background = c.tint;
+      var name = document.createElement('span'); name.textContent = c.name;
+      b.append(dot, name); b.addEventListener('click', function () { ctrl.focusCategory(c.idx); });
+      box.appendChild(b);
+    });
+  }
+  function syncShape() {
+    document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
+    $('g-rich').checked = view.look === 'rich';
+  }
+  function setView(patch) {
+    var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
+    fetch('/api/settings/graph', { method: 'POST', body: fd }).catch(function () {});
+    $('g-time').checked = false;
+    mountGraph(true);
+  }
+  document.querySelectorAll('[data-shape]').forEach(function (b) {
+    b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
+  });
+  $('g-rich').addEventListener('change', function () { setView({ look: $('g-rich').checked ? 'rich' : 'calm' }); });
+  $('g-time').addEventListener('change', function () {   // 시간순: 바깥일수록 최근
+    if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
+    if ($('g-time').checked && body.dataset.tab !== 'map') show('map');
+  });
+
+  window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
+  window.scSub = function (ref, name) { curSub = { ref: ref, name: name }; ctrl.focusSubRef(ref); openSubDrawer(ref); };
+
+  /* ---------- 시작 ---------- */
+  function start() {
+    if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
+    syncShape();
+    var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
+    show(TABS.indexOf(h) >= 0 ? h : 'add', { keepHash: true });
+    loadGraph(false).then(function () { if (m) openDrawer(Number(m[1])); });
+    poll();
+  }
+  start();
+})();

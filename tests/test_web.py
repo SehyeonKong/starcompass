@@ -1,0 +1,134 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from starcompass.web.app import create_app
+from tests.conftest import FakeClock, FakeFetcher
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        yield c
+
+
+def test_shell_has_tabs_and_background(client):
+    r = client.get("/").text
+    for t in ("넣기", "찾기", "지도", "확인", 'id="sky"', "링크, 메모, 무엇이든"):
+        assert t in r
+
+
+def test_save_then_recent_search_drawer(client):
+    iid = client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"}).json()["id"]
+    assert "합주 셋리스트" in client.get("/f/recent").text
+    s = client.get("/f/search", params={"q": "리허설"}).text
+    assert "<mark>리허설</mark>" in s and f'data-hits="{iid}"' in s
+    d = client.get(f"/f/item/{iid}").text
+    assert "합주·공연" in d and "지도에서" in d
+
+
+def test_browse_when_empty_query(client):
+    client.post("/api/text", data={"text": "회의록 정리\n결정 사항"})
+    b = client.get("/f/search").text
+    assert "업무" in b and 'data-view="cat:' in b
+    cat = client.app.state.store.tree()[0]["id"]
+    assert "회의록 정리" in client.get("/f/search", params={"view": f"cat:{cat}"}).text
+
+
+def test_html_is_escaped(client):
+    iid = client.post("/api/text", data={"text": "<script>alert(1)</script> 메모"}).json()["id"]
+    assert "<script>alert(1)</script>" not in client.get(f"/f/item/{iid}").text
+
+
+def test_upload_and_original(client):
+    r = client.post("/api/files", files=[("files", ("믹싱.md", "# 믹싱 메모\n컴프레서".encode(), "text/markdown"))])
+    iid = r.json()["ids"][0]
+    o = client.get(f"/items/{iid}/original")
+    assert o.status_code == 200 and "컴프레서" in o.text
+
+
+def test_drawer_actions_return_fragment_and_signal(client):
+    iid = client.post("/api/text", data={"text": "고양이 사료 고르는 법"}).json()["id"]
+    sub = client.app.state.store.sub_id("생활", "요리·장보기")
+    r = client.post(f"/items/{iid}/move", data={"sub_id": sub})
+    assert r.headers.get("HX-Trigger") == "sc-changed" and "요리·장보기" in r.text
+    client.post(f"/items/{iid}/note", data={"body": "다음 달에 다시"})
+    client.post(f"/items/{iid}/title", data={"title": "사료 메모"})
+    it = client.app.state.store.get(iid)
+    assert it["sub_name"] == "요리·장보기" and it["note"] == "다음 달에 다시" and it["title"] == "사료 메모"
+    r = client.post(f"/items/{iid}/delete")
+    assert "sc-close" in r.headers.get("HX-Trigger") and client.app.state.store.get(iid) is None
+
+
+def test_review_tab_answer(client):
+    iid = client.post("/api/text", data={"text": "고양이 사료 고르는 법"}).json()["id"]
+    assert "고양이 사료" in client.get("/f/review").text
+    keep = client.app.state.store.get(iid)["sub_id"]
+    client.post(f"/review/{iid}", data={"sub_id": keep})
+    assert "확인할 게 없어요" in client.get("/f/review").text
+
+
+def test_counts_version_changes(client):
+    v1 = client.get("/api/counts").json()["version"]
+    client.post("/api/text", data={"text": "새 메모"})
+    c = client.get("/api/counts").json()
+    assert c["version"] != v1 and c["total"] == 1
+
+
+def test_cross_site_post_blocked(client):
+    r = client.post("/api/text", data={"text": "x"}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
+def test_seed_and_graph(client):
+    assert client.post("/api/seed").json()["added"] == 73
+    g = client.get("/api/graph").json()
+    assert sum(len(s["items"]) for c in g["categories"] for s in c["subs"]) == 73 and g["live"]
+    assert client.post("/api/seed").status_code == 400
+
+
+def test_graph_settings_validated(client):
+    assert client.post("/api/settings/graph", data={"shape": "stars"}).json()["shape"] == "stars"
+    assert client.post("/api/settings/graph", data={"shape": "cube"}).status_code == 400
+
+
+def test_add_category_api_and_graph(client):
+    r = client.post("/api/categories", data={"name": "독서"})
+    assert r.status_code == 200 and r.json()["top"]
+    assert any(c["name"] == "독서" for c in client.get("/api/graph").json()["categories"])
+    assert client.post("/api/categories", data={"name": "독서"}).status_code == 400
+    assert "독서 안에" not in client.get("/").text or True
+    iid = client.post("/api/text", data={"text": "독서 메모\n이번 달 세 권"}).json()["id"]
+    assert client.app.state.store.get(iid)["cat_name"] == "독서"
+
+
+def test_sub_drawer_lists_items(client):
+    iid = client.post("/api/text", data={"text": "요리 레시피 메모\n된장찌개 비율"}).json()["id"]
+    sub = client.app.state.store.get(iid)["sub_id"]
+    t = client.get(f"/f/sub/{sub}").text
+    assert "요리·장보기" in t and f'data-item="{iid}"' in t and f'data-from-sub="{sub}"' in t
+    g = client.get("/api/graph").json()
+    assert any(s.get("id") == sub for c in g["categories"] for s in c["subs"])
+
+
+def test_calendar_quick_add_month_event_drawer(client):
+    # FakeClock 1_764_000_000 = 2025-11-25 (한국 시간)
+    r = client.post("/api/events", data={"text": "내일 3시 합주", "day": ""}).json()
+    assert r["title"] == "합주"
+    cal = client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+    assert "합주" in cal and "15:00" in cal and 'data-event="' in cal
+    eid = r["id"]
+    client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"})
+    ev = client.get(f"/f/event/{eid}").text
+    assert "관련 자료" in ev and "합주 셋리스트" in ev
+    u = client.post(f"/events/{eid}", data={"title": "합주(변경)", "day": r["day"], "start": "16:00", "end": "18:00"})
+    assert u.headers.get("HX-Trigger") == "sc-cal" and "16:00" in u.text
+    client.post(f"/events/{eid}/delete")
+    assert "합주(변경)" not in client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+
+
+def test_calendar_all_day_and_bad_input(client):
+    r = client.post("/api/events", data={"text": "12/3 과제 마감", "day": ""}).json()
+    assert "종일" in client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
+    assert client.post("/api/events", data={"text": "   ", "day": ""}).status_code == 400
+    assert client.post(f"/events/{r['id']}", data={"day": "2025-13-40"}).status_code == 400

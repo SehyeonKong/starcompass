@@ -1,0 +1,13 @@
+{% set tc = type_code(it.kind, it.file_name) %}
+<button type="button" class="item {% if it.working %}working{% endif %}" data-item="{{ it.id }}">
+  <span class="shape {{ tc }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
+  <span class="item-main">
+    <span class="item-title">{{ it.title or '제목 없음' }}</span>
+    {% if snip %}<span class="item-snip">{% for txt, hit in snip %}{% if hit %}<mark>{{ txt }}</mark>{% else %}{{ txt }}{% endif %}{% endfor %}</span>{% endif %}
+  </span>
+  <span class="item-side">
+    {% if it.working %}<span class="live"><i aria-hidden="true"></i>정리 중</span>
+    {% endif %}
+    <span class="date">{{ it.created_at|md }}</span>
+  </span>
+</button>

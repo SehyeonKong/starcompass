@@ -1,0 +1,30 @@
+<article class="sheet">
+  <p class="crumb"><i class="evdot{% if e.kind == 'deadline' %} due{% endif %}" aria-hidden="true"></i><span>{{ e.label }}</span>{% if e.provider == 'lms' %}<span class="tag">LMS{% if e.calendar_id %} · {{ e.calendar_id }}{% endif %}</span>{% endif %}</p>
+  <form id="ev-form" hx-post="/events/{{ e.id }}" hx-target="#drawer-body" hx-trigger="change">
+    <label for="e-title" class="sr">제목</label>
+    <textarea id="e-title" name="title" class="sheet-title" rows="1">{{ e.title }}</textarea>
+    <div class="ev-when">
+      <label class="sr" for="e-day">날짜</label><input type="date" id="e-day" name="day" value="{{ e.day }}">
+      {% if not e.all_day %}
+      <label class="sr" for="e-start">시작</label><input type="time" id="e-start" name="start" value="{{ e.start }}">
+      <span class="dim">–</span>
+      <label class="sr" for="e-end">끝</label><input type="time" id="e-end" name="end" value="{{ e.end }}">
+      {% endif %}
+      <label class="switch"><input type="checkbox" name="all_day" value="1" {% if e.all_day %}checked{% endif %}><span>종일</span></label>
+    </div>
+    <div class="props">
+      <div class="prop top"><label for="e-note" class="sr">메모</label><textarea id="e-note" name="note" rows="2" placeholder="메모">{{ e.note_md or '' }}</textarea></div>
+    </div>
+  </form>
+  <div class="acts">
+    {% if e.kind == 'deadline' %}<form hx-post="/events/{{ e.id }}/done" hx-swap="none" style="flex:1;display:flex"><input type="hidden" name="undo" value="{{ 1 if e.done_at else 0 }}"><button class="{{ 'btn-sub' if e.done_at else 'btn-main' }}" type="submit" style="flex:1">{{ '다시 열기' if e.done_at else '끝냄' }}</button></form>{% endif %}
+    {% if e.item_id %}<button class="btn-sub" type="button" data-item="{{ e.item_id }}">원래 자료</button>{% endif %}
+  </div>
+  {% if related %}
+  <section class="rel">
+    <h3>관련 자료</h3>
+    {% for r in related %}<button type="button" class="rel-item" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }} c{{ cat_idx.get(r.cat_id, 0) }}" aria-hidden="true"></span><span>{{ r.title }}</span></button>{% endfor %}
+  </section>
+  {% endif %}
+  <form class="del" hx-post="/events/{{ e.id }}/delete" hx-swap="none"><button class="textbtn danger" type="submit" data-two-step>삭제</button></form>
+</article>
