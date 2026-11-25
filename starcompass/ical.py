@@ -74,7 +74,11 @@ def tidy_moodle(e: dict) -> dict:
     if kind == "deadline" and not e["all_day"]:
         t = datetime.fromtimestamp(e["start"])
         if (t.hour, t.minute, t.second) == (0, 0, 0):   # '25일 00:00 마감' = 24일 밤 → 하루 앞 23:59로 보여 준다
-            e = dict(e, start=e["start"] - 60, end=max(e["end"], e["start"]))
+            e = dict(e, start=e["start"] - 60)
+    if kind == "deadline" and not e["all_day"]:   # 마감은 '그 순간' → 자정을 넘겨 다음 날 칸에 찍히지 않게 1분짜리로
+        d = datetime.fromtimestamp(e["start"])
+        midnight = (datetime(d.year, d.month, d.day) + timedelta(days=1)).timestamp()
+        e = dict(e, end=max(e["start"] + 1, min(e["start"] + 60, midnight - 1)))
     course = course_name(e["categories"])
     if course and course not in title:
         title = f"{title} · {course}"

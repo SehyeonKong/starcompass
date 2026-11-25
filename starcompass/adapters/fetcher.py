@@ -20,9 +20,21 @@ def assert_public(url: str) -> None:
     except socket.gaierror as e:
         raise FetchError(f"주소를 찾지 못함: {p.hostname}") from e
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+        if not is_public_ip(info[4][0]):
             raise FetchError("내부 주소로는 가지 않아요")
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")   # IPv6 전용 망(핫스팟 등)이 IPv4 사이트를 감싸 주는 주소
+
+
+def is_public_ip(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip in _NAT64:   # 안에 든 IPv4로 판단
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):

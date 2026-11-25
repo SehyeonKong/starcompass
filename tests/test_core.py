@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from starcompass.adapters.fetcher import assert_public
+from starcompass.adapters.fetcher import assert_public, is_public_ip
 from starcompass.adapters.rule_enricher import RuleEnricher, summarize
 from starcompass.ports import FetchError
 from starcompass.services import decide_enter, safe_name, terms_of
@@ -52,6 +52,15 @@ def test_terms_strip_particles_and_stopwords():
 def test_fetch_blocks_internal(url):
     with pytest.raises(FetchError):
         assert_public(url)
+
+
+@pytest.mark.parametrize("addr,ok", [("64:ff9b::7355:b116", True),    # IPv6 전용 망의 NAT64(안은 115.85.177.22)
+                                     ("64:ff9b::a00:1", False),       # NAT64로 감싼 10.0.0.1
+                                     ("64:ff9b::7f00:1", False),      # NAT64로 감싼 127.0.0.1
+                                     ("::ffff:192.168.0.1", False), ("::1", False), ("fe80::1", False), ("fd00::1", False),
+                                     ("2001:4860:4860::8888", True), ("8.8.8.8", True)])
+def test_public_ip_check_handles_nat64(addr, ok):
+    assert is_public_ip(addr) is ok
 
 
 # ---- 넣기 → 처리 ----

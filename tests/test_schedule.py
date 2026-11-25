@@ -75,6 +75,8 @@ def test_moodle_titles_are_tidied():
     assert ev["2@x"]["title"].startswith("퀴즈 (13주차 1교시) 열림") and ev["2@x"]["kind"] == "event"
     assert ev["3@x"]["title"] == "13주차 1차시 수강 · 홈페이지입문" and ev["3@x"]["kind"] == "deadline" and at(ev["3@x"]) == "12-06 23:59"
     assert at(ev["4@x"]) == "11-24 23:59" and ev["4@x"]["title"].endswith("· 컴퓨터비전")
+    for k in ("1@x", "3@x", "4@x", "5@x"):   # 마감이 다음 날 칸으로 넘치지 않음
+        assert datetime.fromtimestamp(ev[k]["end"]).date() == datetime.fromtimestamp(ev[k]["start"]).date()
     assert ev["5@x"]["title"] == "사후조사 마감 · 자살 예방 교육"
 
 

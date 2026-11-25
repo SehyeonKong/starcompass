@@ -276,4 +276,4 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .lms-row { display: flex; align-items: center; gap: 6px; } .lms-row .fine { flex: 1; margin: 0; font-size: 12px; }
 .lms .pill { height: 30px; padding: 0 12px; font-size: 12px; }
 
-.cal-day .dots i.due { background: #F4A259; }
+.cal-day .dots i.k-due { background: #F4A259; }
