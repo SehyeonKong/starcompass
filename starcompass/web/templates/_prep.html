@@ -1,0 +1,14 @@
+<section class="prep" id="prep"{% if p and p.status == 'run' %} hx-get="/f/prep/{{ e.id }}" hx-trigger="load delay:1.5s" hx-swap="outerHTML"{% endif %}>
+  <div class="prep-h"><span>준비 계획</span>
+    {% if p and p.status in ('done', 'error') %}<button type="button" class="textbtn" hx-post="/api/prep/{{ e.id }}" hx-target="#prep" hx-swap="outerHTML">다시</button>{% endif %}
+  </div>
+  {% if not p %}
+  <button type="button" class="btn-sub prep-go" hx-post="/api/prep/{{ e.id }}" hx-target="#prep" hx-swap="outerHTML">Claude에게 계획 받기</button>
+  {% elif p.status == 'run' %}<p class="live"><i aria-hidden="true"></i>과제 설명과 내 자료를 보는 중</p>
+  {% elif p.status == 'error' %}<p class="ans-err">{{ p.error or '계획을 만들지 못했어요' }}</p>
+  {% else %}
+  <div class="prep-body">{{ p.text|mdtext }}</div>
+  {% if p.docs %}<div class="ans-src">{% for d in p.docs %}<button type="button" class="src" data-item="{{ d.id }}"><span class="src-n num">{{ loop.index }}</span><span class="src-t">{{ d.title or '제목 없음' }}</span></button>{% endfor %}</div>{% endif %}
+  {% if todos %}<div class="ans-acts"><span class="prep-todo"><button class="btn-sub small" type="button" hx-post="/api/prep/{{ e.id }}/todos" hx-target="closest .prep-todo" hx-swap="innerHTML">할 일 {{ todos|length }}개 확인에 올리기</button></span></div>{% endif %}
+  {% endif %}
+</section>

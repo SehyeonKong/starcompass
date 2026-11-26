@@ -20,6 +20,7 @@
     {% if e.kind == 'deadline' %}<form hx-post="/events/{{ e.id }}/done" hx-swap="none" style="flex:1;display:flex"><input type="hidden" name="undo" value="{{ 1 if e.done_at else 0 }}"><button class="{{ 'btn-sub' if e.done_at else 'btn-main' }}" type="submit" style="flex:1">{{ '다시 열기' if e.done_at else '끝냄' }}</button></form>{% endif %}
     {% if e.item_id %}<button class="btn-sub" type="button" data-item="{{ e.item_id }}">원래 자료</button>{% endif %}
   </div>
+  {% if e.kind == 'deadline' and not e.done_at %}<div hx-get="/f/prep/{{ e.id }}" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {% if related %}
   <section class="rel">
     <h3>관련 자료</h3>

@@ -36,3 +36,8 @@ class Answerer(Protocol):
 
 class AnswerError(Exception):
     pass
+
+
+class Notifier(Protocol):
+    """맥 알림 센터 등으로 알림 보내기. 시험은 가짜."""
+    def notify(self, title: str, body: str, subtitle: str = "") -> None: ...

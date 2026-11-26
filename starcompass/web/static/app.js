@@ -360,10 +360,29 @@
     $('list-none').hidden = any;
   });
 
+  /* ---------- 비서 창 (⌘J) ---------- */
+  function assistOpen() { return !$('assist').hidden; }
+  function setAssist(open) {
+    $('assist').hidden = !open; $('assist-btn').setAttribute('aria-expanded', String(open));
+    if (open) {
+      htmx.ajax('GET', '/f/chat', { target: '#chat-log', swap: 'innerHTML' }).then(chatBottom);
+      setTimeout(function () { $('chat-input').focus(); }, 30);
+    }
+  }
+  function chatBottom() { var l = $('chat-log'); l.scrollTop = l.scrollHeight; }
+  $('assist-btn').addEventListener('click', function () { setAssist(!assistOpen()); });
+  $('assist-close').addEventListener('click', function () { setAssist(false); });
+  $('assist').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-say]'); if (!c) return;
+    $('chat-input').value = c.dataset.say; htmx.trigger($('chat-form'), 'submit');
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) { if ($('chat-log').contains(e.detail.target)) chatBottom(); });
+  document.body.addEventListener('htmx:afterSettle', function (e) { if ($('chat-log').contains(e.detail.elt)) chatBottom(); });
+
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
-    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea')) return;   // 제 스크롤이 있는 곳은 그대로
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist')) return;   // 제 스크롤이 있는 곳은 그대로
     var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll');
     if (!sc || sc.scrollHeight <= sc.clientHeight) return;
     sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
@@ -372,9 +391,11 @@
 
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAssist(!assistOpen()); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
     if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
+      if (assistOpen()) { setAssist(false); return; }
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }
