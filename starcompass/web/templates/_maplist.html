@@ -1,0 +1,26 @@
+<section class="sheet list-sheet">
+  <h2 class="sub-title">전체 목록</h2>
+  <p class="facts"><span class="num">{{ total }}</span>개 · 대분류 › 소분류 › 자료</p>
+  <label class="sr" for="list-filter">목록에서 거르기</label>
+  <input id="list-filter" class="list-filter" type="search" placeholder="제목으로 거르기" autocomplete="off" spellcheck="false">
+  <p class="list-none" id="list-none" hidden>맞는 자료가 없어요</p>
+  {% for c in groups %}
+  <details class="lc"{% if c.count %} open{% endif %}>
+    <summary><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i><span class="lc-name">{{ c.name }}</span><span class="n num">{{ c.count }}</span></summary>
+    {% for s in c.subs %}{% if s.docs %}
+    <details class="ls"{% if s.docs|length <= 6 %} open{% endif %}>
+      <summary><span class="ls-name">{{ s.name }}</span><span class="n num">{{ s.docs|length }}</span></summary>
+      <div class="sub-list">
+        {% for it in s.docs %}
+        <button type="button" class="sub-item" data-item="{{ it.id }}" data-from-sub="{{ s.id }}" data-t="{{ (it.title or '')|lower }}">
+          <span class="shape {{ type_code(it.kind, it.file_name) }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
+          <span class="sub-item-main"><span class="sub-item-title">{{ it.title or '제목 없음' }}</span></span>
+          <span class="date">{{ it.created_at|md }}</span>
+        </button>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}{% endfor %}
+  </details>
+  {% endfor %}
+</section>

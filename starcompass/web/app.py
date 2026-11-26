@@ -287,6 +287,17 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         items = store.list(limit=300, sub_id=sub_id)
         return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
 
+    @app.get("/f/maplist", response_class=HTMLResponse)
+    def maplist_fragment(request: Request):
+        """지도 옆 '목록으로 보기': 대분류 › 소분류 › 자료(새것 먼저). 많아져도 지도 대신 훑을 수 있게."""
+        items = store.list(limit=100_000)
+        by_sub: dict[int, list] = {}
+        for it in items:
+            by_sub.setdefault(it["sub_id"], []).append(it)
+        groups = [dict(name=c["name"], count=c["count"], subs=[dict(id=sb["id"], name=sb["name"], docs=by_sub.get(sb["id"], [])) for sb in c["subs"]])
+                  for c in store.tree()]
+        return tpl.TemplateResponse(request, "_maplist.html", ctx(request, groups=groups, total=len(items)))
+
     @app.get("/f/cal", response_class=HTMLResponse)
     def cal_fragment(request: Request, ym: str = "", d: str = ""):
         return tpl.TemplateResponse(request, "_cal.html", ctx(request, m=cal.month(ym or None, d or None)))

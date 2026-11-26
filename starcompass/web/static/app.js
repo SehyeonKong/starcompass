@@ -14,6 +14,7 @@
   function show(tab, opts) {
     opts = opts || {};
     body.dataset.tab = tab;
+    if (tab !== 'map' && !$('map-list').hidden) setList(false);
     TABS.forEach(function (t) {
       $('t-' + t).setAttribute('aria-selected', String(t === tab));
       $('p-' + t).hidden = t !== tab;
@@ -305,6 +306,32 @@
     }).catch(function (e2) { toast(e2.message); });
   });
 
+  /* ---------- 지도 옆 '목록으로 보기' (많아지면 지도만으로 찾기 어려우니) ---------- */
+  function listOpen() { return !$('map-list').hidden; }
+  function loadList() { htmx.ajax('GET', '/f/maplist', { target: '#list-body', swap: 'innerHTML' }); }
+  function setList(open) {
+    $('map-list').hidden = !open; body.classList.toggle('list-open', open);
+    $('list-btn').setAttribute('aria-expanded', String(open));
+    if (open) { closeCatPop(); loadList(); }
+  }
+  $('list-btn').addEventListener('click', function () { setList(!listOpen()); });
+  $('list-close').addEventListener('click', function () { setList(false); });
+  document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(loadList, 300); });
+  $('list-body').addEventListener('input', function (e) {   // 제목으로 거르기: 맞는 것만 보이고 그 묶음은 펼침
+    if (e.target.id !== 'list-filter') return;
+    var q = e.target.value.trim().toLowerCase(), any = false;
+    $('list-body').querySelectorAll('.ls').forEach(function (ls) {
+      var n = 0;
+      ls.querySelectorAll('.sub-item').forEach(function (b) { var hit = !q || b.dataset.t.indexOf(q) >= 0; b.hidden = !hit; if (hit) n++; });
+      ls.hidden = !n; if (q && n) ls.open = true;
+      if (!ls.dataset.wasOpen) ls.dataset.wasOpen = ls.open ? '1' : '0';
+      if (!q) ls.open = ls.dataset.wasOpen === '1';
+      any = any || n > 0;
+    });
+    $('list-body').querySelectorAll('.lc').forEach(function (lc) { var vis = !!lc.querySelector('.ls:not([hidden])'); lc.hidden = !vis; if (q && vis) lc.open = true; });
+    $('list-none').hidden = any;
+  });
+
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
@@ -323,6 +350,7 @@
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }
+      if (listOpen()) { setList(false); return; }
       if (ctrl && body.dataset.tab === 'map') ctrl.reset();
     }
   });
@@ -351,6 +379,10 @@
   document.body.addEventListener('sc-changed', function () { if (!fromPoll) setTimeout(function () { poll(true); }, 50); });
 
   /* ---------- 3D 지도 (배경 + 지도 탭) ---------- */
+  function devDensity() {   // 미리보기용: ?dens=500·2000 이면 예시 점을 채워 많아졌을 때 모습을 봄
+    var d = new URLSearchParams(location.search).get('dens');
+    return d === '500' || d === '2000' ? d : '예시만';
+  }
   function variant() {
     var rich = view.look === 'rich';
     return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
@@ -364,7 +396,7 @@
     if (!n) return;
     try {
       ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
-        variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
+        variant: variant(), data: graphData, density: devDensity(), quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,

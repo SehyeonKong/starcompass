@@ -336,3 +336,31 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .ans-acts .textbtn { margin-left: auto; }
 
 .inbox-path { margin: 2px 0 8px; word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 지도 옆 '목록으로 보기' */
+.bar-r { justify-self: end; display: flex; gap: 10px; }
+.bar-r .round { justify-self: auto; }
+body:not([data-tab="map"]) .list-btn { display: none; }
+.list-btn[aria-expanded="true"] { color: var(--accent); border-color: rgba(242,196,109,0.45); }
+.list-panel { z-index: 24; }
+body.list-open .add-cat, body.drawer-open .add-cat, body.list-open .cat-pop { display: none !important; }
+body.list-open .map-cats { opacity: 0.35; }
+.list-sheet .facts { margin-bottom: 14px; }
+.list-filter { height: 40px; padding: 0 14px; margin-bottom: 10px; border-radius: 12px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 14px; outline: none; }
+.list-filter:focus { border-color: rgba(242,196,109,0.45); }
+.list-filter::-webkit-search-cancel-button { display: none; }
+.list-none { margin: 18px 0; color: var(--t3); font-size: 14px; }
+.lc { border-top: 1px solid var(--line); }
+.lc > summary, .ls > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.lc > summary::-webkit-details-marker, .ls > summary::-webkit-details-marker { display: none; }
+.lc > summary { padding: 14px 2px; font-size: 16px; color: var(--t1); }
+.lc > summary .dot { width: 8px; height: 8px; border-radius: 50%; }
+.lc-name, .ls-name { flex: 1; min-width: 0; }
+.lc .n, .ls .n { font-size: 12px; color: var(--t3); }
+.lc > summary::after, .ls > summary::after { content: "›"; color: var(--t3); transition: transform .2s var(--ease); }
+.lc[open] > summary::after, .ls[open] > summary::after { transform: rotate(90deg); }
+.ls { margin: 0 0 4px 18px; }
+.ls > summary { padding: 8px 2px; font-size: 14px; color: var(--t2); }
+.ls .sub-list { margin-top: 2px; margin-bottom: 8px; }
+.ls .sub-item { padding: 9px 12px; }
+.ls .sub-item-title { font-size: 14px; }

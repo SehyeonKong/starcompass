@@ -132,3 +132,16 @@ def test_calendar_all_day_and_bad_input(client):
     assert "종일" in client.get("/f/cal", params={"ym": r["day"][:7], "d": r["day"]}).text
     assert client.post("/api/events", data={"text": "   ", "day": ""}).status_code == 400
     assert client.post(f"/events/{r['id']}", data={"day": "2025-13-40"}).status_code == 400
+
+
+def test_map_list_groups_everything(tmp_path):
+    from starcompass.web.app import create_app
+    from tests.conftest import FakeClock, FakeFetcher
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        c.post("/api/text", data={"text": "합주 셋리스트 정리\n밴드 공연 순서", "as_note": "1"})
+        c.post("/api/text", data={"text": "fastapi 서버 배포 체크리스트", "as_note": "1"})
+        html = c.get("/f/maplist").text
+        assert "전체 목록" in html and ">2</span>개" in html
+        assert html.index("음악") < html.index("합주 셋리스트 정리") and "fastapi 서버 배포 체크리스트" in html
+        assert 'id="list-btn"' in c.get("/").text
