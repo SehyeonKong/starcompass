@@ -282,6 +282,8 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .cal-day .dots i.k-due { background: #F4A259; }
 
 /* ---------- 묻기(구독 Claude) ---------- */
+.find-home { display: block; margin: 0 6px 10px; font-size: 13px; }
+.find-home[hidden] { display: none; }
 .find-scroll { margin-top: 18px; max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 .ask-btn { width: 40px; height: 40px; margin-right: 10px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--t2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .ask-btn:hover { background: var(--raise); color: var(--accent); }

@@ -89,6 +89,17 @@
     var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '');
     $('results').dataset.loaded = '1';
     htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
+    homeBtn();
+  }
+  function homeBtn() {   // 검색어나 Claude 답이 있으면 '처음으로'를 보임(대분류 보기는 자기 ←가 있음)
+    $('find-home').hidden = !(find.value.trim() || lastQ || $('answer-box').children.length);
+  }
+  function resetFind() {   // 처음 찾기 화면(대분류)으로
+    clearTimeout(findT); find.value = ''; askedQ = '';
+    $('answer-box').innerHTML = '';
+    runSearch('');
+    $('find-scroll').scrollTop = 0;
+    find.focus();
   }
   var askedQ = '';
   function askClaude(q, force) {   // 부탁이면(또는 ✦) 구독 Claude가 내 자료를 근거로 답함
@@ -97,16 +108,19 @@
     fetch('/api/ask', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (d) {
       if (!d.id) return;
       askedQ = q;
-      htmx.ajax('GET', '/f/answer/' + d.id, { target: '#answer-box', swap: 'innerHTML' });
+      htmx.ajax('GET', '/f/answer/' + d.id, { target: '#answer-box', swap: 'innerHTML' }).then(homeBtn);
     });
   }
   find.addEventListener('input', function () {
     clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220);
     if (find.value.trim() !== askedQ) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 말이 바뀌면 지난 답은 치움
+    homeBtn();
   });
   find.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); }
+    if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
   });
+  $('find-home').addEventListener('click', resetFind);
   $('answer-box').addEventListener('click', function (e) {   // 답 속 [1]·[E2]를 누르면 그 근거를 엶
     var c = e.target.closest('.cite'); if (!c) return;
     var srcs = Array.prototype.slice.call($('answer-box').querySelectorAll('.src'));
