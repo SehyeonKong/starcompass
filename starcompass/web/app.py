@@ -202,7 +202,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
         return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
 
-    # ---------- 화면: 한 페이지 + 탭(넣기·찾기·지도·확인) ----------
+    # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------
     def prefs():
         return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 

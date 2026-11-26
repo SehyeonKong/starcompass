@@ -1,4 +1,4 @@
-/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·찾기·지도·확인) */
+/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·검색·지도·달력·확인) */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
@@ -83,7 +83,7 @@
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
   window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
 
-  /* ---------- 찾기 ---------- */
+  /* ---------- 검색 ---------- */
   var find = $('find-input'), findT;
   var scope = null;   // 대분류·소분류를 열어 둔 채 찾으면 그 안에서만: {view, name}
   function setScope(view, name) {
@@ -91,7 +91,7 @@
     scope = view ? { view: view, name: name || (scope && scope.view === view ? scope.name : '') } : null;
     $('scope-chip').hidden = !scope;
     $('scope-name').textContent = scope ? scope.name : '';
-    find.placeholder = scope ? scope.name + '에서 찾기' : '무엇을 찾을까요?';
+    find.placeholder = scope ? scope.name + '에서 검색' : '무엇을 찾을까요?';
     if (was !== (scope ? scope.view : '')) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 범위가 바뀌면 지난 답은 치움
   }
   function clearScope() { setScope(null); runSearch(find.value.trim(), ''); find.focus(); }
@@ -107,7 +107,7 @@
   function homeBtn() {   // 검색어나 Claude 답이 있으면 '처음으로'를 보임(대분류 보기는 자기 ←가 있음)
     $('find-home').hidden = !(find.value.trim() || lastQ || $('answer-box').children.length);
   }
-  function resetFind() {   // 처음 찾기 화면(대분류)으로
+  function resetFind() {   // 처음 검색 화면(대분류)으로
     clearTimeout(findT); find.value = ''; askedQ = '';
     $('answer-box').innerHTML = '';
     runSearch('');

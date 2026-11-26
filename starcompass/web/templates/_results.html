@@ -12,7 +12,7 @@
 {% if res.results %}
 {% for r in res.results %}{% set it = r.item %}{% set snip = r.snippet %}{% include "_row.html" %}{% endfor %}
 {% else %}
-{% if scope %}<p class="nothing">{{ scope }}엔 없어요 · <button type="button" class="textbtn link" data-scope-clear>전체에서 찾기</button></p>
+{% if scope %}<p class="nothing">{{ scope }}엔 없어요 · <button type="button" class="textbtn link" data-scope-clear>전체에서 검색</button></p>
 {% elif not when %}<p class="nothing">찾지 못했어요</p>{% endif %}
 {% endif %}
 </div>
