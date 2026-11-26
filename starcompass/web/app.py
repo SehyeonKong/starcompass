@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 import re
 import threading
 import time
@@ -24,6 +25,7 @@ from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..store import Store
@@ -34,7 +36,8 @@ TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
-def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None) -> FastAPI:
+def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
+               inbox_dir: str | None = None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -64,6 +67,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
+    # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
+    in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background else None)
+    inbox = Inbox(in_dir, ingest, clock) if in_dir else None
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -82,13 +88,25 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                         except Exception:
                             log.exception("LMS 가져오기 실패")
             threading.Thread(target=weekly, daemon=True, name="LMS").start()
+
+            if inbox:
+                inbox.ensure()
+
+                def watch():                          # 3초마다 받은 폴더 훑기
+                    while not stop.wait(3):
+                        try:
+                            if inbox.scan():
+                                log.info("받은 폴더에서 %d개 넣음", inbox.last["n"])
+                        except Exception:
+                            log.exception("받은 폴더 훑기 실패")
+                threading.Thread(target=watch, daemon=True, name="받은 폴더").start()
         yield
         stop.set()
         if pool:
             pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
-    app.state.store, app.state.ingest = store, ingest
+    app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     static_dir = os.path.join(HERE, "static")
@@ -143,10 +161,26 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def prefs():
         return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 
+    def inbox_status() -> dict | None:
+        if not inbox:
+            return None
+        home = os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs")
+        shown = inbox.folder.replace(home, "iCloud Drive").replace(os.path.expanduser("~"), "~").replace(os.sep, " › ")
+        return dict(path=shown.strip(" ›"), **inbox.last)
+
+    @app.post("/api/inbox/open")
+    def inbox_open():
+        """받은 폴더를 Finder로 엶(맥에서 도는 프로토타입 전용)."""
+        if not inbox:
+            raise HTTPException(404, "받은 폴더가 없어요")
+        inbox.ensure()
+        subprocess.run(["open", inbox.folder], check=False, timeout=10)
+        return {"ok": True}
+
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
         st = lms.status()
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st))
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status()))
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):

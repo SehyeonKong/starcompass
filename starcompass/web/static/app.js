@@ -133,6 +133,7 @@
     if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
   });
   $('find-home').addEventListener('click', resetFind);
+  if ($('inbox-open')) $('inbox-open').addEventListener('click', function () { fetch('/api/inbox/open', { method: 'POST' }); });
   $('scope-chip').addEventListener('click', clearScope);
   $('answer-box').addEventListener('click', function (e) {   // 답 속 [1]·[E2]를 누르면 그 근거를 엶
     var c = e.target.closest('.cite'); if (!c) return;

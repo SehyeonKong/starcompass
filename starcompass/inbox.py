@@ -1,0 +1,142 @@
+"""받은 폴더: 아이폰 단축어·Finder가 떨어뜨린 파일을 스타컴퍼스로 넣음.
+
+- 기본 위치는 iCloud Drive/스타컴퍼스/받은 폴더 (맥이 꺼져 있어도 iCloud에 쌓였다가 켜지면 들어옴)
+- 글·링크 파일(.txt .md .url .webloc)은 글/링크로, 그 밖(사진·PDF 등)은 파일로 넣음
+- 다 쓴 파일은 '처리됨/'으로, 못 넣은 파일은 '못 넣음/'으로 옮김(지우지 않음)
+- 아직 안 내려받은 iCloud 자리표시(.이름.icloud)는 내려받기만 부탁하고 다음 번에 넣음
+- 크기가 두 번 연속 같을 때만 넣음(쓰는 중인 파일 건드리지 않기)
+"""
+from __future__ import annotations
+
+import logging
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass, field
+from typing import Callable
+
+log = logging.getLogger("starcompass.inbox")
+
+DONE_DIR, FAIL_DIR = "처리됨", "못 넣음"
+TEXT_EXT = {".txt", ".md", ".text", ".url", ".webloc"}
+MAX_TEXT = 1_000_000
+MAX_FILE = 200 * 1024 * 1024
+URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+", re.I)
+
+
+def default_dir() -> str | None:
+    cloud = os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs")
+    return os.path.join(cloud, "스타컴퍼스", "받은 폴더") if os.path.isdir(cloud) else None
+
+
+def icloud_download(path: str) -> None:
+    """iCloud 자리표시를 실제 파일로 내려받아 달라고 맥에 부탁(결과는 다음 훑기에서)."""
+    try:
+        subprocess.run(["brctl", "download", path], capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def read_link_file(name: str, data: bytes) -> str:
+    """.webloc(plist)·.url(인터넷 바로가기)·글 파일 → 글."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".webloc":
+        try:
+            return str(plistlib.loads(data).get("URL", "")).strip()
+        except Exception:
+            pass
+    text = data[:MAX_TEXT].decode("utf-8", errors="replace").lstrip("﻿").strip()
+    if ext == ".url":
+        m = re.search(r"^URL=(\S+)", text, re.M)
+        if m:
+            return m.group(1)
+    return text
+
+
+def split_link(text: str) -> tuple[str | None, str]:
+    """글에 링크가 하나 있으면 (링크, 나머지 글). 인스타 공유처럼 '설명 + 링크'면 링크로 넣고 설명은 메모로."""
+    urls = URL_IN_TEXT.findall(text)
+    if len(urls) != 1:
+        return None, text
+    url = urls[0].rstrip(").,]")
+    rest = " ".join(text.replace(urls[0], " ").split())
+    return url, rest
+
+
+@dataclass
+class Inbox:
+    folder: str
+    ingest: object                       # Ingest (add_text·add_file·set_note)
+    clock: object
+    downloader: Callable[[str], None] = icloud_download
+    seen: dict = field(default_factory=dict)   # 이름 → 지난번 크기
+    last: dict = field(default_factory=lambda: dict(at=None, n=0, failed=0))
+
+    def ensure(self) -> None:
+        os.makedirs(self.folder, exist_ok=True)
+
+    def scan(self) -> int:
+        """한 번 훑어 넣을 수 있는 것을 넣고, 넣은 개수를 돌려줌."""
+        if not os.path.isdir(self.folder):
+            return 0
+        n = 0
+        now_seen = {}
+        for name in sorted(os.listdir(self.folder)):
+            path = os.path.join(self.folder, name)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            if name.startswith("."):
+                if name.endswith(".icloud"):
+                    self.downloader(path)
+                continue
+            size = os.path.getsize(path)
+            now_seen[name] = size
+            if self.seen.get(name) != size:
+                continue                  # 처음 봤거나 아직 쓰는 중 → 다음 번에
+            ok = self._take(name, path, size)
+            n += ok
+            now_seen.pop(name, None)
+        self.seen = now_seen
+        if n:
+            self.last.update(at=self.clock.now(), n=n)
+        return n
+
+    def _take(self, name: str, path: str, size: int) -> int:
+        try:
+            if size > MAX_FILE:
+                raise ValueError("파일이 너무 커요(200MB까지)")
+            with open(path, "rb") as f:
+                data = f.read()
+            ext = os.path.splitext(name)[1].lower()
+            if ext in TEXT_EXT:
+                text = read_link_file(name, data)
+                url, rest = split_link(text)
+                if url:
+                    iid = self.ingest.add_text(url, channel="inbox")
+                    if rest:
+                        self.ingest.set_note(iid, rest[:20000])
+                else:
+                    self.ingest.add_text(text, channel="inbox")
+            else:
+                self.ingest.add_file(name, data, channel="inbox")
+            self._move(path, name, DONE_DIR)
+            return 1
+        except Exception as e:
+            log.warning("받은 폴더 %s 못 넣음: %s", name, e)
+            self.last["failed"] = self.last.get("failed", 0) + 1
+            self._move(path, name, FAIL_DIR)
+            return 0
+
+    def _move(self, path: str, name: str, sub: str) -> None:
+        dest_dir = os.path.join(self.folder, sub)
+        os.makedirs(dest_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock.now()))
+        dest = os.path.join(dest_dir, f"{stamp} {name}")
+        i = 2
+        while os.path.exists(dest):
+            dest = os.path.join(dest_dir, f"{stamp} {i} {name}")
+            i += 1
+        shutil.move(path, dest)

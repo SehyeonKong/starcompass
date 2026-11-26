@@ -334,3 +334,5 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .answer.in-item { margin: 14px 0 0; padding: 16px 18px 14px; background: transparent; }
 .ans-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .ans-acts .textbtn { margin-left: auto; }
+
+.inbox-path { margin: 2px 0 8px; word-break: keep-all; overflow-wrap: anywhere; }
