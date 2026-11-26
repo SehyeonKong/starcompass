@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var body = document.body;
   var prefs = JSON.parse(body.dataset.prefs || '{}');
-  var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
+  var view = { shape: prefs.shape || 'solar', look: 'rich' };   // 화려하게 고정(11/26 사용자)
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
   var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
@@ -446,7 +446,6 @@
   }
   function syncShape() {
     document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
-    $('g-rich').checked = view.look === 'rich';
   }
   function setView(patch) {
     var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
@@ -457,7 +456,6 @@
   document.querySelectorAll('[data-shape]').forEach(function (b) {
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
   });
-  $('g-rich').addEventListener('change', function () { setView({ look: $('g-rich').checked ? 'rich' : 'calm' }); });
   $('g-time').addEventListener('change', function () {   // 시간순: 바깥일수록 최근
     if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
     if ($('g-time').checked && body.dataset.tab !== 'map') show('map');
