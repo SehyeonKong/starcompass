@@ -43,6 +43,7 @@ class Ingest:
     enricher: Enricher
     clock: Clock
     files_dir: str
+    social: object | None = None             # 인스타 게시물 읽기(handles(url)·fetch(url, dir)); 없으면 보통 링크로
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
     after: Callable | None = None           # 정리가 끝난 뒤(예: 기한 찾기)
 
@@ -119,6 +120,8 @@ class Ingest:
                 logging.getLogger("starcompass").exception("정리 뒤 작업 실패 %s", iid)
 
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
+        if it["kind"] == KIND_LINK and self.social and self.social.handles(it["source_url"]):
+            return self._extract_social(it), None
         if it["kind"] == KIND_LINK:
             try:
                 ctype, body = self.fetcher.fetch(it["source_url"])
@@ -133,6 +136,40 @@ class Ingest:
             title = first if len(first) <= 60 else first[:58] + "…"
             return Extracted(title, raw, "note"), None
         return self.extractor.extract_file(it["file_path"], it["file_name"]), None
+
+    def _extract_social(self, it: dict) -> Extracted:
+        """인스타: 설명글 + 사진 속 글자(맥 글자 인식). 못 받으면 링크만 두고 '내용 못 가져옴'."""
+        url = it["source_url"]
+        folder = os.path.join(self.files_dir, "insta", str(it["id"]))
+        try:
+            post = self.social.fetch(url, folder)
+        except Exception as e:
+            reason = str(e).splitlines()[0][:120] if str(e) else "알 수 없는 이유"
+            return Extracted("인스타 게시물", "", "instagram", f"내용 못 가져옴 · {reason}")
+        cap = post.get("caption") or ""
+        first = next((ln.strip() for ln in cap.splitlines() if ln.strip()), "")
+        who = f'@{post["author"]}' if post.get("author") else "인스타"
+        title = (first if len(first) <= 60 else first[:58] + "…") if first else f"{who} 게시물"
+        parts = [f"{who}{' · ' + post['fullname'] if post.get('fullname') else ''}", cap]
+        ocr = getattr(self.extractor, "ocr", None)
+        seen_txt = []
+        for path in post.get("images", []):
+            txt = ""
+            if ocr:
+                try:
+                    txt = (ocr.read(path) or "").strip()
+                except Exception:
+                    txt = ""
+            if txt and txt not in seen_txt:
+                seen_txt.append(txt)
+        if seen_txt:
+            parts.append("[사진 속 글자]\n" + "\n\n".join(seen_txt))
+        imgs = post.get("images", [])
+        note = f"사진 {len(imgs)}장" + (" · 영상은 표지만" if post.get("video") else "")
+        ex = Extracted(title, "\n\n".join(p for p in parts if p)[:200_000], "instagram", note)
+        if imgs:   # 첫 사진을 표지로(서랍에 보임)
+            self.store.save_content(it["id"], ex, self.clock.now(), imgs[0], f"{who} 표지.jpg", "image/jpeg", os.path.getsize(imgs[0]))
+        return ex
 
     def store_raw(self, iid: int) -> str:
         with self.store.conn() as db:

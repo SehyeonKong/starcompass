@@ -11,11 +11,12 @@
     <label for="d-title" class="sr">제목</label>
     <textarea id="d-title" name="title" class="sheet-title" rows="2">{{ it.title }}</textarea>
   </form>
-  <p class="facts"><span class="num">{{ it.created_at|md }}</span></p>
+  <p class="facts"><span class="num">{{ it.created_at|md }}</span>{% if it.extract_method == 'instagram' %} · 인스타{% if it.extract_note %} · {{ it.extract_note }}{% endif %}{% endif %}</p>
 
   {% if it.working %}<p class="live"><i aria-hidden="true"></i>정리 중</p>{% endif %}
   {% if it.summary %}<p class="lead">{{ it.summary }}</p>{% endif %}
-  {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">{% endif %}
+  {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">
+  {% elif it.file_path and it.kind == 'link' and (it.mime or '').startswith('image/') %}<img class="sheet-photo" src="/items/{{ it.id }}/cover" alt="">{% endif %}
 
   <div class="acts">
     {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
@@ -59,7 +60,7 @@
     </form>
   </div>
 
-  {% if it.error %}<p class="fine">본문 못 가져옴</p>{% elif it.extract_note and not it.text %}<p class="fine">글 없음</p>{% endif %}
+  {% if it.error %}<p class="fine">본문 못 가져옴</p>{% elif it.extract_note and not it.text and it.extract_method != 'instagram' %}<p class="fine">글 없음</p>{% endif %}
 
   {% if related %}
   <section class="rel">

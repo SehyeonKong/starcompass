@@ -305,6 +305,16 @@
     }).catch(function (e2) { toast(e2.message); });
   });
 
+  /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
+  document.addEventListener('wheel', function (e) {
+    if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea')) return;   // 제 스크롤이 있는 곳은 그대로
+    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll');
+    if (!sc || sc.scrollHeight <= sc.clientHeight) return;
+    sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }

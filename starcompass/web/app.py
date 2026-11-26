@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import re
 import threading
 import time
@@ -21,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
+from ..adapters.instagram import InstagramGalleryDl
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
@@ -44,6 +46,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="정리") if background else None
     ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
     ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
+    gdl = os.path.join(os.path.dirname(sys.executable), "gallery-dl")
+    if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
+        ingest.social = InstagramGalleryDl(gdl)
 
     def safe_process(iid: int) -> None:
         try:
@@ -377,6 +382,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(404, "원본 파일이 없어요")
         return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
                             content_disposition_type="attachment" if download else "inline")
+
+    @app.get("/items/{iid}/cover")
+    def cover(iid: int):
+        """링크 자료(인스타)의 표지 사진. 스타컴퍼스 파일 폴더 안의 사진만."""
+        it = store.get(iid)
+        files_root = os.path.realpath(ingest.files_dir) + os.sep
+        if not it or not it["file_path"] or not (it["mime"] or "").startswith("image/") \
+                or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
+            raise HTTPException(404)
+        return FileResponse(it["file_path"], media_type=it["mime"])
 
     # ---------- 동작 ----------
     @app.post("/api/text")
