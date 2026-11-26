@@ -159,7 +159,20 @@
 
   /* ---------- 서랍(자료 하나) ---------- */
   var fromSub = null;   // 지도에서 소분류 → 자료로 들어왔으면 {id, name}
+  var optsFor = null;   // 옵션을 열어 둔 자료 — 분류·메모를 바꿔 다시 그려도 옵션 화면 유지
+  function setOpts(sheet, open) {
+    if (!sheet) return;
+    sheet.querySelector('.it-main').hidden = open; sheet.querySelector('.it-opts').hidden = !open;
+    optsFor = open ? sheet.dataset.itemId : null;
+    $('drawer').scrollTop = 0;
+  }
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.detail.target.id !== 'drawer-body') return;
+    var sh = e.detail.target.querySelector('.it');
+    if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
+  });
   function openDrawer(id, sub) {
+    optsFor = null;
     fromSub = sub || null;
     $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
     $('drawer').hidden = false; body.classList.add('drawer-open');
@@ -206,6 +219,8 @@
     if (v) { runSearch('', v.getAttribute('data-view')); return; }
     var m = e.target.closest('[data-show-on-map]');
     if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.showRef(ref); return; }
+    var op = e.target.closest('[data-opts]');   // 자료 서랍: 옵션(분류·메모·삭제) ↔ 보기
+    if (op) { var sh = op.closest('.it'); setOpts(sh, sh.querySelector('.it-opts').hidden); return; }
     var two = e.target.closest('[data-two-step]');
     if (two && !two.dataset.armed) {
       e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';

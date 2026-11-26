@@ -394,6 +394,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
                             content_disposition_type="attachment" if download else "inline")
 
+    @app.post("/items/{iid}/reveal")
+    def reveal(iid: int):
+        """파일 위치: Finder에서 그 파일을 골라 보여 줌(맥에서 도는 프로토타입 전용). 스타컴퍼스 파일 폴더 안만."""
+        it = store.get(iid)
+        files_root = os.path.realpath(ingest.files_dir) + os.sep
+        if not it or not it["file_path"] or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
+            raise HTTPException(404, "원본 파일이 없어요")
+        subprocess.run(["open", "-R", it["file_path"]], check=False, timeout=10)
+        return {"ok": True}
+
     @app.get("/items/{iid}/cover")
     def cover(iid: int):
         """링크 자료(인스타)의 표지 사진. 스타컴퍼스 파일 폴더 안의 사진만."""
