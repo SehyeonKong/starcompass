@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from starcompass.adapters.claude_cli import ClaudeCliAnswerer
 from starcompass.ports import AnswerError
-from starcompass.services import looks_like_request, terms_of
+from starcompass.services import date_scope, looks_like_request, terms_of
 from starcompass.web.app import create_app
 from starcompass.web.mdtext import render_md
 from tests.conftest import FakeClock, FakeFetcher
@@ -33,6 +33,7 @@ class FakeAnswerer:
 
 
 @pytest.mark.parametrize("q,yes", [("기말고사 네트워크 프로그래밍 자료 정리해줘", True), ("합주 곡 추천해줘", True), ("다음 주 마감 뭐야", True),
+                                   ("이번 주 과제 뭐 있어", True), ("네트워크 시험 언제", True), ("이번주 과제", False),
                                    ("브랜딩 잘한 회사 예시 찾아줘", False), ("회의록", False), ("작업물 보여줘", False)])
 def test_request_or_search(q, yes):
     assert looks_like_request(q) is yes
@@ -187,3 +188,34 @@ def test_scoped_search_and_ask_stay_in_category(ask_env):
     assert "개발엔 없어요" in none and "data-scope-clear" in none
     c.post("/api/ask", data={"q": "체크리스트 정리해줘", "view": f"cat:{music}"})
     assert "셋리스트" in fake.calls[-1][1] and "파이썬" not in fake.calls[-1][1]
+
+
+@pytest.mark.parametrize("q,label,due", [("이번주 과제", "이번 주", True), ("내일 일정", "내일", False), ("오늘", "오늘", False),
+                                         ("다음 주 마감", "다음 주", True), ("오늘의집 레시피", None, None), ("네트워크 과제", None, None)])
+def test_date_scope(q, label, due):
+    ds = date_scope(q, NOW)   # NOW = 11/25 수
+    assert (ds and ds["label"]) == label
+    if ds:
+        assert ds["due_only"] is due
+
+
+def test_this_week_deadlines_show_on_top_without_claude(ask_env):
+    c, fake = ask_env
+    html = c.get("/f/search", params={"q": "이번주 과제"}).text
+    assert "이번 주 마감" in html and "11.23 월 – 11.29 일" in html
+    assert "컴퓨터비전" in html and "홈페이지입문" in html          # 11/24·11/26 마감
+    assert "12주차" not in html and "사후조사" not in html            # 11/22(지난 주)·12/4(다음 주)는 빼고
+    assert "퀴즈" not in html                                          # 마감만
+    assert "D-1" in html                                              # 11/26 마감 → D-1
+    assert fake.calls == []                                           # Claude는 안 부름
+    nxt = c.get("/f/search", params={"q": "다음 주 마감"}).text
+    assert "사후조사" in nxt and "컴퓨터비전" not in nxt
+    none = c.get("/f/search", params={"q": "모레 과제"}).text
+    assert "모레엔 마감이 없어요" in none and "찾지 못했어요" not in none
+
+
+def test_ask_with_date_words_uses_that_period(ask_env):
+    c, fake = ask_env
+    assert c.post("/api/ask", data={"q": "이번 주 과제 뭐 있어"}).json()["id"]
+    prompt = fake.calls[-1][1]
+    assert "컴퓨터비전" in prompt and "홈페이지입문" in prompt and "사후조사" not in prompt and "12주차" not in prompt

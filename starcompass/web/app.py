@@ -24,7 +24,7 @@ from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view
+from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..store import Store
 
@@ -164,7 +164,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def search_fragment(request: Request, q: str = "", view: str = ""):
         title = scope_title(view)
         if q.strip():   # 대분류·소분류를 열어 둔 채 찾으면 그 안에서만
-            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title))
+            ds = date_scope(q, clock.now())   # '이번 주 과제' → 그 기간 일정을 맨 위에(Claude 없이 바로)
+            when = dict(ds, events=cal.in_scope(ds)) if ds else None
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title, when=when))
         if title:
             key, num = parse_view(view)
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **{key: num}), title=title, view=view))

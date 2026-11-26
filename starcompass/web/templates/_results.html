@@ -1,8 +1,18 @@
 <div class="result-wrap" data-hits="{{ res.results|map(attribute='item.id')|join(',') }}">
+{% if when %}
+<div class="when">
+  <p class="when-h">{{ when.label }} {{ '마감' if when.due_only else '일정' }} <span class="num">{{ when.span }}</span></p>
+  {% for e in when.events %}
+  <button type="button" class="ev{% if e.kind == 'deadline' %} due{% endif %}{% if e.done_at %} done{% endif %}" data-event="{{ e.id }}"><span class="when-day num">{{ e.day }}</span><span class="ev-title">{{ e.title }}</span>{% if e.dd %}<span class="dd {{ e.dd.tone }}">{{ e.dd.label }}</span>{% elif e.time %}<span class="ev-time num">{{ e.time }}</span>{% endif %}</button>
+  {% else %}
+  <p class="when-none">{{ when.label }}엔 {{ '마감이' if when.due_only else '일정이' }} 없어요</p>
+  {% endfor %}
+</div>
+{% endif %}
 {% if res.results %}
 {% for r in res.results %}{% set it = r.item %}{% set snip = r.snippet %}{% include "_row.html" %}{% endfor %}
 {% else %}
 {% if scope %}<p class="nothing">{{ scope }}엔 없어요 · <button type="button" class="textbtn link" data-scope-clear>전체에서 찾기</button></p>
-{% else %}<p class="nothing">찾지 못했어요</p>{% endif %}
+{% elif not when %}<p class="nothing">찾지 못했어요</p>{% endif %}
 {% endif %}
 </div>
