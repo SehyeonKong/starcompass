@@ -2,9 +2,12 @@
 {% set ext = (it.file_name.rsplit('.', 1)[-1]|upper) if it.file_name and '.' in it.file_name else '' %}
 {% set host = (it.source_url.split('/')[2] if it.source_url and it.source_url.count('/') >= 2 else '')|replace('www.', '') %}
 {% set can_ask = not it.private and (it.text or it.note) %}
-{% set body_txt = (it.text or '').strip() %}
-{% set has_body = body_txt and body_txt != (it.title or '').strip() %}
-{% set lead = (it.summary or '').lstrip('#').strip() if (it.summary and (not has_body or body_txt|length >= 400)) else '' %}
+{% set title_n = (it.title or '').strip() %}
+{% set raw_body = (it.text or '').strip() %}
+{% set parts = raw_body.split('\n', 1) %}
+{% set body_txt = (parts[1] if parts|length > 1 else '').strip() if parts[0].lstrip('#').strip() == title_n else raw_body %}
+{% set show_txt = body_txt if body_txt and body_txt != title_n else (it.summary or '').lstrip('#').strip() %}
+{% set opener = it.kind == 'link' or it.file_path %}
 <article class="sheet it" data-item-id="{{ it.id }}">
   <div class="it-head">
     <p class="crumb">
@@ -27,43 +30,42 @@
       {% if it.extract_method == 'instagram' %}<span>인스타</span>{% elif host %}<span>{{ host }}</span>{% elif ext %}<span>{{ ext }}</span>{% endif %}
       {% if it.extract_method == 'instagram' and it.extract_note %}<span>{{ it.extract_note }}</span>{% endif %}
       {% if it.error %}<span>본문 못 가져옴</span>{% endif %}
+      {% if it.working %}<span class="live"><i aria-hidden="true"></i>정리 중</span>{% endif %}
     </p>
 
-    {% if it.working %}<p class="live"><i aria-hidden="true"></i>정리 중</p>{% endif %}
     {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">
     {% elif it.file_path and it.kind == 'link' and (it.mime or '').startswith('image/') %}<img class="sheet-photo" src="/items/{{ it.id }}/cover" alt="">{% endif %}
-    {% if lead and lead != (it.title or '').strip() %}<p class="lead">{{ lead }}</p>{% endif %}
+
+    {% if show_txt %}
+    <div class="read" data-clamp>
+      <div class="read-txt">{{ show_txt|mdtext }}</div>
+      <button type="button" class="read-more" data-more hidden>더 보기</button>
+    </div>
+    {% endif %}
 
     {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
 
-    <div class="acts">
-      {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
-      {% elif it.file_path %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">열기 <span aria-hidden="true">↗</span></a>
-      <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/reveal" hx-swap="none">파일 위치</button>{% endif %}
-    </div>
-
     {% if can_ask %}
-    <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
-      <label for="d-ask" class="sr">이 자료에 묻기</label>
-      <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
-    </form>
-    <div class="ask-chips">
-      <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">요약</button>
-      <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "쉽게 설명해줘"}' hx-target="#item-ask" hx-swap="innerHTML">쉽게 설명</button>
-      <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "여기서 내가 할 일이나 기억할 것만 뽑아줘"}' hx-target="#item-ask" hx-swap="innerHTML">할 일</button>
+    <div class="ask-box">
+      <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+        <label for="d-ask" class="sr">이 자료에 묻기</label>
+        <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
+      </form>
+      <div class="ask-chips">
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">요약</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "쉽게 설명해줘"}' hx-target="#item-ask" hx-swap="innerHTML">쉽게 설명</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "여기서 내가 할 일이나 기억할 것만 뽑아줘"}' hx-target="#item-ask" hx-swap="innerHTML">할 일</button>
+      </div>
     </div>
     {% endif %}
     <div id="item-ask"></div>
 
-    {% if has_body %}
-    <details class="body-box"{% if not lead %} open{% endif %}><summary>본문</summary><div>{{ it.text }}</div></details>
-    {% endif %}
-
-    {% if related %}
-    <section class="rel">
-      <h3>같은 분류</h3>
-      {% for r in related[:3] %}<button type="button" class="rel-item" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }} c{{ cat_idx.get(r.cat_id, 0) }}" aria-hidden="true"></span><span>{{ r.title }}</span></button>{% endfor %}
-    </section>
+    {% if opener %}
+    <div class="it-foot">
+      {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
+      {% else %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">열기 <span aria-hidden="true">↗</span></a>
+      <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/reveal" hx-swap="none">파일 위치</button>{% endif %}
+    </div>
     {% endif %}
   </div>
 

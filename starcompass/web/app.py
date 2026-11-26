@@ -278,8 +278,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         it = store.get(iid)
         if not it:
             return HTMLResponse('<p class="muted pad">지워진 자료예요.</p>')
-        related = [r for r in store.list(limit=6, sub_id=it["sub_id"]) if r["id"] != iid][:4]
-        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, related=related))
+        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it))
 
     @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
     def sub_fragment(request: Request, sub_id: int):

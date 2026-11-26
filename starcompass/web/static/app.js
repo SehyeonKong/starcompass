@@ -166,8 +166,21 @@
     optsFor = open ? sheet.dataset.itemId : null;
     $('drawer').scrollTop = 0;
   }
+  function clampRead(root) {   // 내용이 길면 접고 '더 보기'
+    root.querySelectorAll('[data-clamp]').forEach(function (r) {
+      var t = r.querySelector('.read-txt'), b = r.querySelector('[data-more]');
+      var lh = parseFloat(getComputedStyle(t).lineHeight) || 28;
+      if (t.scrollHeight > lh * 8) { r.classList.add('clamped'); b.hidden = false; }
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-more]'); if (!b) return;
+    var r = b.closest('[data-clamp]'), open = r.classList.toggle('clamped');
+    b.textContent = open ? '더 보기' : '접기';
+  });
   document.body.addEventListener('htmx:afterSwap', function (e) {
     if (e.detail.target.id !== 'drawer-body') return;
+    clampRead(e.detail.target);
     var sh = e.detail.target.querySelector('.it');
     if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
   });
