@@ -24,7 +24,7 @@ from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request
+from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view
 from .mdtext import render_md
 from ..store import Store
 
@@ -152,24 +152,31 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def recent(request: Request):
         return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6)))
 
+    def scope_title(view: str) -> str:
+        sc = parse_view(view)
+        if not sc:
+            return ""
+        if sc[0] == "sub_id":
+            return " › ".join(store.sub_path(sc[1]))
+        return next((c["name"] for c in store.tree() if c["id"] == sc[1]), "")
+
     @app.get("/f/search", response_class=HTMLResponse)
     def search_fragment(request: Request, q: str = "", view: str = ""):
-        if q.strip():
-            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q), q=q))
-        if view.startswith("sub:") or view.startswith("cat:"):
-            key, _, num = view.partition(":")
-            f = {"sub_id" if key == "sub" else "cat_id": int(num)}
-            title = " › ".join(store.sub_path(int(num))) if key == "sub" else next((c["name"] for c in store.tree() if c["id"] == int(num)), "")
-            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **f), title=title))
+        title = scope_title(view)
+        if q.strip():   # 대분류·소분류를 열어 둔 채 찾으면 그 안에서만
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title))
+        if title:
+            key, num = parse_view(view)
+            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **{key: num}), title=title, view=view))
         return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
 
     @app.post("/api/ask")
-    def ask_start(q: str = Form(...), force: int = Form(0)):
-        """찾기 칸의 부탁 → 구독 Claude가 내 자료를 근거로 답함(읽기만, 아무것도 바꾸지 않음)."""
+    def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
+        """찾기 칸의 부탁 → 구독 Claude가 내 자료를 근거로 답함(읽기만, 아무것도 바꾸지 않음). view가 있으면 그 분류 자료만."""
         q = q.strip()[:500]
         if not q or (not force and not looks_like_request(q)):
             return {"id": None}
-        return {"id": ask.start(q, ask_submit)}
+        return {"id": ask.start(q, ask_submit, view=view if scope_title(view) else "")}
 
     def todo_section(text: str) -> str:
         m = re.search(r"^#+\s*할\s*일.*?$(.*?)(?=^#+\s|\Z)", text or "", re.M | re.S)

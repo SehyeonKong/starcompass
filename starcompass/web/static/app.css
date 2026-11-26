@@ -284,6 +284,13 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 /* ---------- 묻기(구독 Claude) ---------- */
 .ask-btn.find-home { margin-right: 6px; }
 .find-home[hidden] { display: none; }
+.scope-chip { margin-left: 14px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px; max-width: 40%; padding: 6px 10px 6px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--raise); color: var(--t1); font: inherit; font-size: 13px; cursor: pointer; }
+.scope-chip[hidden] { display: none; }
+.scope-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-chip svg { color: var(--t3); flex-shrink: 0; }
+.scope-chip:hover svg { color: var(--t1); }
+.scope-chip:not([hidden]) + input { padding-left: 12px; }
+.textbtn.link { font-size: inherit; color: var(--accent); }
 .find-scroll { margin-top: 18px; max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 .ask-btn { width: 40px; height: 40px; margin-right: 10px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--t2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .ask-btn:hover { background: var(--raise); color: var(--accent); }

@@ -169,3 +169,21 @@ def test_item_question_and_guards(item_env, tmp_path):
     assert n == 1                                                         # 비공개는 Claude를 부르지 않음
     jid = c.post(f"/items/{iid}/ask", data={"q": ""}).text.split('data-job="')[1].split('"')[0]
     assert c.post(f"/items/{pid}/note/append", data={"jid": jid}).status_code == 400   # 다른 자료의 정리는 못 넣음
+
+
+def test_scoped_search_and_ask_stay_in_category(ask_env):
+    c, fake = ask_env
+    c.post("/api/text", data={"text": "합주 셋리스트 체크리스트: 밴드 공연 전에 3곡 순서 바꾸기", "as_note": "1"})
+    c.post("/api/text", data={"text": "fastapi 서버 배포 체크리스트: 파이썬 백엔드 점검", "as_note": "1"})
+    page = c.get("/f/search", params={"q": ""}).text
+    import re as _re
+    cats = dict((name, cid) for cid, name in _re.findall(r'data-view="cat:(\d+)"><span><i[^>]*></i>([^<]+)</span>', page))
+    music, dev = cats["음악"], cats["개발"]
+    browse = c.get("/f/search", params={"view": f"cat:{music}"}).text
+    assert 'data-scope="cat:' in browse and 'data-scope-name="음악"' in browse
+    scoped = c.get("/f/search", params={"q": "체크리스트", "view": f"cat:{music}"}).text
+    assert "셋리스트" in scoped and "파이썬" not in scoped
+    none = c.get("/f/search", params={"q": "멀티플렉싱", "view": f"cat:{dev}"}).text
+    assert "개발엔 없어요" in none and "data-scope-clear" in none
+    c.post("/api/ask", data={"q": "체크리스트 정리해줘", "view": f"cat:{music}"})
+    assert "셋리스트" in fake.calls[-1][1] and "파이썬" not in fake.calls[-1][1]

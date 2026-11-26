@@ -189,11 +189,21 @@ def terms_of(q: str) -> list[str]:
     return out
 
 
+def parse_view(view: str) -> tuple[str, int] | None:
+    """'cat:3'·'sub:12' → ('cat_id', 3)·('sub_id', 12). 그 밖은 None(전체)."""
+    key, _, num = (view or "").partition(":")
+    if key in ("cat", "sub") and num.isdigit():
+        return (f"{key}_id", int(num))
+    return None
+
+
 @dataclass
 class Search:
     store: Store
 
-    def run(self, q: str, limit: int = 40) -> dict:
+    def run(self, q: str, limit: int = 40, view: str = "") -> dict:
+        """view('cat:N'·'sub:N')를 주면 그 대분류·소분류 안에서만 찾음."""
+        scope = parse_view(view)
         terms = terms_of(q)
         if not terms:
             return dict(q=q, terms=[], results=[], related_subs=[])
@@ -214,6 +224,8 @@ class Search:
             for sid in related:
                 items += [it for it in self.store.list(limit=200, sub_id=sid) if it["id"] not in seen]
                 seen = {it["id"] for it in items}
+        if scope:
+            items = [it for it in items if it[scope[0]] == scope[1]]
         scored = []
         for it in items:
             fields = [(normalize(it["title"]), W_TITLE), (normalize(" ".join(it["tags"])), W_TAGS), (normalize(it["summary"] or ""), W_SUMMARY),
@@ -577,8 +589,8 @@ class Ask:
         self.jobs: dict[str, dict] = {}
 
     # 근거 고르기: 자료(비공개 빼고) + 일정(LMS 과제 설명 포함)
-    def gather(self, q: str) -> tuple[list[dict], list[dict]]:
-        items = [r["item"] for r in self.search.run(q, limit=MAX_ITEMS * 2)["results"] if not r["item"]["private"]][:MAX_ITEMS]
+    def gather(self, q: str, view: str = "") -> tuple[list[dict], list[dict]]:
+        items = [r["item"] for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"] if not r["item"]["private"]][:MAX_ITEMS]
         terms = terms_of(q)
         keys = set(t.replace(" ", "") for t in terms)
         keys |= {a + b for a, b in zip(terms, terms[1:])}   # '네트워크 프로그래밍' ↔ '네트워크프로그래밍'
@@ -648,8 +660,8 @@ class Ask:
         return self._new(question or "", submit, mode="item", iid=it["id"], docs=[it], evs=[],
                          prompt=self.item_prompt(it, question), system=ITEM_SYSTEM)
 
-    def start(self, q: str, submit) -> str:
-        items, events = self.gather(q)
+    def start(self, q: str, submit, view: str = "") -> str:
+        items, events = self.gather(q, view)
         return self._new(q, submit, mode="find", docs=items, evs=events, prompt=self.prompt(q, items, events), system=ASK_SYSTEM)
 
     def _new(self, q: str, submit, **kw) -> str:

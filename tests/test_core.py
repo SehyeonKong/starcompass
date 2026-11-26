@@ -194,3 +194,18 @@ def test_add_sub_category_and_validation(env):
         env["store"].add_category("   ")                  # 빈 이름
     with pytest.raises(ValueError):
         env["store"].add_category("x", 999999)           # 없는 대분류
+
+
+def test_search_inside_category_only(env):
+    """대분류·소분류를 열어 둔 채 찾으면 그 안에서만."""
+    a = env["ingest"].add_text("합주 셋리스트 체크리스트\n밴드 공연 전에 3곡 순서 바꾸기")
+    b = env["ingest"].add_text("fastapi 서버 배포 체크리스트\n파이썬 백엔드 점검")
+    ia, ib = env["store"].get(a), env["store"].get(b)
+    assert ia["cat_id"] != ib["cat_id"]
+    every = {r["item"]["id"] for r in env["search"].run("체크리스트")["results"]}
+    assert {a, b} <= every
+    only = {r["item"]["id"] for r in env["search"].run("체크리스트", view=f"cat:{ia['cat_id']}")["results"]}
+    assert only == {a}
+    sub = {r["item"]["id"] for r in env["search"].run("체크리스트", view=f"sub:{ib['sub_id']}")["results"]}
+    assert sub == {b}
+    assert {r["item"]["id"] for r in env["search"].run("체크리스트", view="nonsense")["results"]} == every   # 이상한 값이면 전체
