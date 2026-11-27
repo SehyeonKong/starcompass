@@ -1675,7 +1675,7 @@
     function onUp(e) {
       if (drag && !drag.moved) click(e);
       drag = null;
-      canvas.style.cursor = hovered >= 0 || hoverCat >= 0 ? 'pointer' : 'grab';
+      canvas.style.cursor = hovered >= 0 || hoverCat !== -1 ? 'pointer' : '';   // 누를 수 있는 것 위에서만 손가락, 평소엔 화살표
     }
     function onLeave() { hoverReq = null; if (hovered >= 0 && opts.onHover) opts.onHover(null); hovered = -1; hoverCat = -1; }
     function onWheel(e) {
@@ -1893,7 +1893,7 @@
         }
         hoverCat = hc;
         catLabels.forEach(function (l) { l.material.opacity = l.userData.cat === hc ? 1 : l.userData.baseOpacity; });
-        canvas.style.cursor = hi >= 0 || hc >= 0 ? 'pointer' : 'grab';
+        canvas.style.cursor = hi >= 0 || hc !== -1 ? 'pointer' : '';
       }
     }
     raf = requestAnimationFrame(frame);

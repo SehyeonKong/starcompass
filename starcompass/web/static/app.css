@@ -25,7 +25,7 @@ button { font: inherit; color: inherit; -webkit-appearance: none; appearance: no
 .scrim { position: fixed; inset: 0; z-index: 1; background: rgba(3,6,13,0.34); pointer-events: none; transition: opacity .7s var(--ease); }
 body:not([data-tab="map"]) .stage { pointer-events: none; }
 body[data-tab="map"] .scrim { opacity: 0; }
-body[data-tab="map"] .stage canvas { cursor: grab; }
+body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 · 끄는 동안 쥔 손 · 별·행성 위 손가락 (sc-engine) */
 
 /* 위 막대 */
 .bar { position: fixed; top: 0; left: 0; right: 0; z-index: 20; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 18px 24px; pointer-events: none; }
