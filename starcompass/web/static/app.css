@@ -477,3 +477,14 @@ body.list-open .map-cats { opacity: 0.35; }
 .sheet-title.ro:hover { border-color: transparent; }
 .ev-note { margin-top: 14px; }
 .ro-note { margin-top: 26px; font-size: 12px; }
+
+/* ⚙ 설정: 글씨 키움(11/27 사용자 — 너무 작음) */
+#gear-pop { width: min(360px, calc(100vw - 32px)); padding: 18px; gap: 14px; max-height: calc(100vh - 96px); overflow-y: auto; }
+#gear-pop .pop-h { font-size: 14px; color: var(--t2); }
+#gear-pop .seg button { height: 36px; padding: 0 18px; font-size: 15px; }
+#gear-pop .switch { font-size: 15px; gap: 10px; } #gear-pop .switch input { width: 18px; height: 18px; }
+#gear-pop .lms input { height: 40px; padding: 0 12px; font-size: 15px; }
+#gear-pop .fine, #gear-pop .lms-row .fine, #gear-pop .phone-msg, #gear-pop .phone-cals summary { font-size: 14px; line-height: 1.5; }
+#gear-pop .pill { height: 34px; padding: 0 14px; font-size: 14px; }
+#gear-pop .textbtn { font-size: 14px; }
+.phone-ask-row .fine { font-size: 13px; }

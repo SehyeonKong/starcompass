@@ -4,7 +4,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 
 from starcompass.assistant import DeadlineAlerts
-from starcompass.phonecal import PhoneCalendar, alarms_for, day_end, occurrence_key
+from starcompass.phonecal import PhoneCalendar, alarms_for, day_end, default_skip, occurrence_key
 from starcompass.web.app import create_app
 from tests.conftest import FakeClock, FakeFetcher
 
@@ -88,6 +88,13 @@ def test_helpers():
     assert alarms_for(due, ts(2026, 11, 29, 21)) == []                       # 지난 알림은 안 넣음
     assert alarms_for(dict(due, done_at=1.0), ts(2026, 11, 26)) == []        # 끝낸 건 알림 없음
     assert alarms_for(dict(kind="event", start_at=1, all_day=0), 0) == []
+
+
+def test_one_holiday_calendar_by_default():
+    cals = [dict(id="g", title="대한민국의 휴일", type="caldav", writable=False), dict(id="home", title="집", type="caldav", writable=True),
+            dict(id="a", title="대한민국 공휴일", type="subscription", writable=False)]
+    assert default_skip(cals) == ["g"]                                               # 애플 구독 공휴일만 남김
+    assert default_skip(cals[:2]) == []
 
 
 def test_connect_and_read(env):

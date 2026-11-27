@@ -29,6 +29,14 @@ PAST_DAYS, AHEAD_DAYS = 31, 366          # 읽는 기간
 PUSH_PAST = 7 * 86400                    # 끝난 지 일주일 넘은 일정은 새로 넣지 않음
 BATCH = 150
 LMS_PROVIDERS = ("lms", "ics")
+HOLIDAY_RE = re.compile(r"공휴일|휴일|holiday", re.I)
+
+
+def default_skip(cals: list[dict]) -> list[str]:
+    """공휴일 달력이 여럿이면(애플 구독 + 구글 등) 같은 날이 두 번 보이니 하나만 남김. 애플 구독 달력을 먼저."""
+    hol = [c for c in cals if not c.get("writable") and HOLIDAY_RE.search(c.get("title") or "")]
+    hol.sort(key=lambda c: c.get("type") != "subscription")
+    return [c["id"] for c in hol[1:]]
 
 
 def _day0(ts: float) -> float:
@@ -145,7 +153,11 @@ class PhoneCalendar:
         if st != "full":
             self._set("note", "맥 설정에서 달력 권한이 꺼져 있어요" if st in ("denied", "restricted") else "연결이 필요해요")
             return dict(skipped=True, status=st)
-        self._set("cals", json.dumps(self.device.calendars(), ensure_ascii=False))
+        cals = self.device.calendars()
+        self._set("cals", json.dumps(cals, ensure_ascii=False))
+        if not self._get("skip_init"):          # 처음 한 번만 기본값(그 뒤엔 사용자가 고른 대로)
+            self._set("skip", json.dumps(sorted(self.skip() | set(default_skip(cals)))))
+            self._set("skip_init", "1")
         r = dict(self.pull())
         if self.push_on():
             r.update(self.push())
