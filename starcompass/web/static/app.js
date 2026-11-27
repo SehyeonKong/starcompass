@@ -306,6 +306,43 @@
   });
   $('lms-sync').addEventListener('click', function () { lmsPost('/api/lms/sync', new FormData()); });
 
+  /* ---------- ⚙ 아이폰 달력 ---------- */
+  var phoneBox = $('phone-box');
+  function phoneRefresh() {
+    htmx.ajax('GET', '/f/phone', { target: '#phone-box', swap: 'innerHTML' });
+    htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed');
+  }
+  function phonePost(url, fd, wait) {
+    var note = $('phone-note');
+    if (note && wait) note.textContent = wait;
+    return fetch(url, { method: 'POST', body: fd || new FormData() }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '실패'); return d; });
+    }).then(function (d) { phoneRefresh(); return d; })
+      .catch(function (e) { if ($('phone-note')) $('phone-note').textContent = e.message; toast(e.message); });
+  }
+  if (phoneBox) {
+    phoneBox.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-phone]'); if (!b) return;
+      var act = b.dataset.phone;
+      if (act === 'connect') {
+        b.disabled = true;
+        phonePost('/api/phone/connect', null, '맥 허용 창이 뜨면 ‘허용’을 눌러 주세요').then(function (d) {
+          if (d && d.on) toast('아이폰 달력 연결됨'); else if (d) toast('달력 권한이 없어요');
+        });
+      } else if (act === 'sync') phonePost('/api/phone/sync', null, '맞추는 중…');
+      else if (act === 'off') phonePost('/api/phone/off').then(function () { toast('아이폰 달력 끊음'); });
+      else if (act === 'settings') fetch('/api/phone/settings', { method: 'POST' });
+    });
+    phoneBox.addEventListener('change', function (e) {
+      if (e.target.id === 'phone-push') {
+        var fd = new FormData(); if (e.target.checked) fd.append('on', '1');
+        phonePost('/api/phone/push', fd);
+      } else if (e.target.name === 'shown') {
+        phonePost('/api/phone/cals', new FormData($('phone-cals')));
+      }
+    });
+  }
+
   /* ---------- 분류 추가 (지도 탭) ---------- */
   var catPop = $('cat-pop');
   function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }

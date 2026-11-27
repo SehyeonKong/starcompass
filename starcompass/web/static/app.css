@@ -457,3 +457,23 @@ body.list-open .map-cats { opacity: 0.35; }
 .chat-form input { width: 100%; height: 48px; padding: 0 18px; border-radius: 16px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 15px; outline: none; }
 .chat-form input:focus { border-color: rgba(242,196,109,0.45); }
 .assist-btn[aria-expanded="true"] { color: var(--accent); border-color: rgba(242,196,109,0.45); }
+
+/* 아이폰 달력: 설정 칸 · 확인 탭 카드 · 보기만 하는 일정 */
+.phone { display: flex; flex-direction: column; gap: 8px; }
+.phone-msg { margin: 0; font-size: 12px; line-height: 1.6; }
+.phone .pill { height: 30px; padding: 0 12px; font-size: 12px; }
+.phone .switch { font-size: 13px; }
+.phone-cals summary { cursor: pointer; list-style: none; font-size: 12px; }
+.phone-cals summary::-webkit-details-marker { display: none; }
+.phone-cals form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 180px; overflow-y: auto; }
+.cal-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.phone-off { align-self: flex-start; font-size: 12px; color: var(--t3); }
+.phone-ask { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line2); background: var(--surface); margin-bottom: 14px; }
+.phone-ask-h { margin: 0 0 10px; font-size: 15px; }
+.phone-ask-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--t2); }
+.phone-ask-list li { display: flex; gap: 10px; } .phone-ask-list .num { color: var(--t3); min-width: 34px; }
+.phone-ask-row { display: flex; align-items: center; gap: 6px; margin-top: 14px; } .phone-ask-row .fine { flex: 1; margin: 0; font-size: 12px; }
+.sheet-title.ro { margin: 0; padding: 2px 0; border: 0; }
+.sheet-title.ro:hover { border-color: transparent; }
+.ev-note { margin-top: 14px; }
+.ro-note { margin-top: 26px; font-size: 12px; }

@@ -80,6 +80,8 @@ class DeadlineAlerts:
                 continue
             for k in passed:
                 self.store.set_setting(f"notice:ev:{e['id']}:{k}", str(now))
+            if e.get("push_id") and (passed[-1] == "d1" or (passed[-1] == "h3" and not e["all_day"])):
+                continue   # 아이폰 '스타컴퍼스' 달력 사본의 알림이 같은 때 울림(맥 캘린더에도 뜸) → 겹치지 않게
             fired.append(dict(e, stage=passed[-1]))
         if fired:
             title, sub, body = self.message(fired, now)

@@ -1,0 +1,22 @@
+{# 설정 팝업의 '아이폰 달력' 칸. /f/phone로 다시 그림 #}
+<p class="pop-h">아이폰 달력</p>
+{% if not phone.on %}
+  {% if phone.status in ('denied', 'restricted') %}
+  <p class="fine phone-msg">맥이 막아 두었어요. 시스템 설정 › 개인정보 보호 › 캘린더에서 ‘스타컴퍼스 달력’을 켜 주세요.</p>
+  <div class="lms-row"><span class="fine"></span><button class="pill" type="button" data-phone="settings">설정 열기</button><button class="pill" type="button" id="phone-connect" data-phone="connect">다시 확인</button></div>
+  {% else %}
+  <div class="lms-row"><span class="fine" id="phone-note">아이폰 일정을 보고, 내 일정을 아이폰에 넣어요</span><button class="pill" type="button" id="phone-connect" data-phone="connect">연결</button></div>
+  {% endif %}
+{% else %}
+  <div class="lms-row"><span class="fine" id="phone-note">{% if phone.last %}{{ phone.last|md }} {{ phone.last|hm }} · {{ phone.note }}{% else %}맞추는 중…{% endif %}</span><button class="pill" type="button" id="phone-sync" data-phone="sync">지금</button></div>
+  <label class="switch"><input type="checkbox" id="phone-push" {% if phone.push %}checked{% endif %}><span>내 일정도 아이폰 ‘스타컴퍼스’ 달력에</span></label>
+  {% if phone.cals %}
+  <details class="phone-cals">
+    <summary class="fine">보여 줄 달력 <span class="num">{{ phone.cals|selectattr('on')|list|length }}/{{ phone.cals|length }}</span></summary>
+    <form id="phone-cals">
+      {% for c in phone.cals %}<label class="switch"><input type="checkbox" name="shown" value="{{ c.id }}" {% if c.on %}checked{% endif %}><i class="cal-dot" style="background: {{ c.color }}" aria-hidden="true"></i><span>{{ c.title }}</span></label>{% endfor %}
+    </form>
+  </details>
+  {% endif %}
+  <button class="textbtn small phone-off" type="button" data-phone="off">연결 끊기</button>
+{% endif %}

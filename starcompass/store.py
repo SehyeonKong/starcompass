@@ -74,7 +74,8 @@ class Store:
             db.executescript(SCHEMA)
             # 예전 DB에 새 칸 붙이기(프로토타입용 간단 이전)
             cols = {r[1] for r in db.execute("PRAGMA table_info(events)")}
-            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'event'"), ("done_at", "REAL"), ("item_id", "INTEGER")):
+            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'event'"), ("done_at", "REAL"), ("item_id", "INTEGER"),
+                             ("push_id", "TEXT"), ("push_hash", "TEXT"), ("push_state", "TEXT")):   # 아이폰 '스타컴퍼스' 달력에 넣은 사본
                 if col not in cols:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
