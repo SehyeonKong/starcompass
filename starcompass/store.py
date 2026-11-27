@@ -112,7 +112,8 @@ class Store:
         with self.conn() as db:
             rows = db.execute("SELECT * FROM categories ORDER BY sort, id").fetchall()
             counts = {r["sub_id"]: r["n"] for r in db.execute("SELECT sub_id, COUNT(*) n FROM item_view GROUP BY sub_id")}
-        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, subs=[]) for r in rows if r["parent_id"] is None]
+        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", subs=[])
+                for r in rows if r["parent_id"] is None]
         by_id = {c["id"]: c for c in cats}
         for r in rows:
             if r["parent_id"] is not None and r["parent_id"] in by_id:

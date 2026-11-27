@@ -237,6 +237,7 @@ def test_category_colors_stay_put(env):
     assert next(c["color"] for c in store.tree() if c["id"] == made["id"]) == before["업무"]   # 비어 있던 첫 색
     g = env["graph"].export()
     assert {c["name"]: c["color"] for c in g["categories"]}["새 분류"] == before["업무"]
+    assert {c["name"]: c["user"] for c in g["categories"]} == {**{n: False for n in after}, "새 분류": True}   # 지도: 내가 만든 분류는 바깥 궤도
 
 
 def test_delete_category_guards(env):

@@ -63,7 +63,7 @@
     var today = Date.parse(data.today + 'T00:00:00Z');
     var cats = [], items = [], subs = [];
     data.categories.forEach(function (c, ci) {
-      var cat = { idx: ci, id: c.id, name: c.name, color: c.color != null ? c.color : ci, subs: [], items: [] };
+      var cat = { idx: ci, id: c.id, name: c.name, color: c.color != null ? c.color : ci, user: !!c.user, subs: [], items: [] };
       cats.push(cat);
       c.subs.forEach(function (s) {
         var sub = { idx: cat.subs.length, gid: subs.length, name: s.name, cat: ci, tags: s.tags || [], items: [], ref: s.id != null ? s.id : null };
@@ -268,8 +268,11 @@
     function realN(c) { return c.items.filter(function (id) { return !M.items[id].synthetic; }).length; }
     // 행성은 작게 (크면 촌스러움): 해보다 확실히 작고, 자료가 많아도 천천히만 커짐
     M.cats.forEach(function (c) { c.body = 0.8 + 0.5 * Math.log10(c.items.length + 1); });
-    var order = M.cats.slice().sort(function (a, b) { return (a.subs.length - b.subs.length) || (realN(a) - realN(b)) || (a.idx - b.idx); });
-    var ringed = order[order.length - 1];
+    function bySize(a, b) { return (a.subs.length - b.subs.length) || (realN(a) - realN(b)) || (a.idx - b.idx); }
+    // 기본 분류는 작은 것부터 안쪽, 내가 만든 분류는 그 바깥에 만든 순서대로(새 분류가 해 옆에 묻히지 않고, 다른 행성도 안 밀림)
+    var order = M.cats.filter(function (c) { return !c.user; }).sort(bySize)
+      .concat(M.cats.filter(function (c) { return c.user; }).sort(function (a, b) { return a.idx - b.idx; }));
+    var ringed = M.cats.slice().sort(bySize)[M.cats.length - 1];   // 고리는 가장 큰 분류에
     M.cats.forEach(function (c) {
       var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
