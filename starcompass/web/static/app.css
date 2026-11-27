@@ -514,3 +514,4 @@ body.list-open .map-cats { opacity: 0.35; }
 .cl-del.armed { color: #FF8A80; border-color: rgba(255,138,128,0.5); }
 .mcat-edit { margin-top: 10px; padding: 6px 16px; border: 0; background: transparent; color: var(--t3); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .mcat-edit:hover { color: var(--t1); }
+#cat-pop.left { right: auto; top: 84px; max-height: calc(100vh - 108px); }

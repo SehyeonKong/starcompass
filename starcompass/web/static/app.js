@@ -347,12 +347,16 @@
   var catPop = $('cat-pop');
   function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
   $('add-cat').addEventListener('click', function () {
-    $('gear-pop').hidden = true;
+    $('gear-pop').hidden = true; placeCatPop(false);
     catPop.hidden = !catPop.hidden; $('add-cat').setAttribute('aria-expanded', String(!catPop.hidden));
     if (!catPop.hidden) setTimeout(function () { $('cat-name').focus(); }, 20);
   });
+  function placeCatPop(left) {   // '분류 편집'(왼쪽 목록)에서 열면 목록 바로 옆 왼쪽에, +에서 열면 오른쪽 위에
+    catPop.classList.toggle('left', left);
+    catPop.style.left = left ? Math.round($('map-cats').getBoundingClientRect().right + 16) + 'px' : '';
+  }
   function openCatPop() {
-    $('gear-pop').hidden = true; catPop.hidden = false; $('add-cat').setAttribute('aria-expanded', 'true');
+    $('gear-pop').hidden = true; placeCatPop(true); catPop.hidden = false; $('add-cat').setAttribute('aria-expanded', 'true');
   }
   catPop.addEventListener('click', function (e) {   // 분류 지우기: 한 번 누르면 어디로 옮기는지 보여 주고, 한 번 더 누르면 지움
     var b = e.target.closest('[data-cat-del]'); if (!b) return;
