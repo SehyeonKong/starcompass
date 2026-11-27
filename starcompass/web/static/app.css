@@ -493,3 +493,24 @@ body.list-open .map-cats { opacity: 0.35; }
 #gear-pop .phone-cals form { gap: 10px; max-height: 260px; }
 .phone-ask-row .fine { font-size: 13px; }
 #gear-pop .fine, #gear-pop .phone-msg { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 분류 추가·지우기 팝업(+), 지도 왼쪽 '분류 편집' — 설정처럼 큰 글씨 */
+#cat-pop { width: min(420px, calc(100vw - 32px)); padding: 22px; gap: 14px; max-height: calc(100vh - 150px); overflow-y: auto; }
+#cat-pop .pop-h { font-size: 18px; color: var(--t3); }
+#cat-pop input, #cat-pop select { height: 48px; font-size: 19px; }
+#cat-pop select { padding: 0 10px; border-radius: 12px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 19px; }
+#cat-pop .pill { height: 46px; font-size: 19px; }
+#cat-pop > * { flex-shrink: 0; }   /* 스크롤되는 팝업에서 입력칸이 눌리지 않게 */
+.cat-list { display: flex; flex-direction: column; gap: 2px; }
+.cl-group summary { list-style: none; cursor: pointer; } .cl-group summary::-webkit-details-marker { display: none; }
+.cl-caret { width: 14px; flex-shrink: 0; color: var(--t3); transition: transform .2s var(--ease); display: inline-block; }
+.cl-group[open] .cl-caret { transform: rotate(90deg); }
+.cl-row { display: flex; align-items: center; gap: 10px; min-height: 46px; font-size: 19px; }
+.cl-row.sub { padding-left: 24px; font-size: 17px; color: var(--t2); min-height: 40px; }
+.cl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-n { color: var(--t3); font-size: 16px; }
+.cl-del { height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--t2); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.cl-del:hover { color: var(--t1); border-color: var(--t3); }
+.cl-del.armed { color: #FF8A80; border-color: rgba(255,138,128,0.5); }
+.mcat-edit { margin-top: 10px; padding: 6px 16px; border: 0; background: transparent; color: var(--t3); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.mcat-edit:hover { color: var(--t1); }

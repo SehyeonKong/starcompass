@@ -351,6 +351,29 @@
     catPop.hidden = !catPop.hidden; $('add-cat').setAttribute('aria-expanded', String(!catPop.hidden));
     if (!catPop.hidden) setTimeout(function () { $('cat-name').focus(); }, 20);
   });
+  function openCatPop() {
+    $('gear-pop').hidden = true; catPop.hidden = false; $('add-cat').setAttribute('aria-expanded', 'true');
+  }
+  catPop.addEventListener('click', function (e) {   // 분류 지우기: 한 번 누르면 어디로 옮기는지 보여 주고, 한 번 더 누르면 지움
+    var b = e.target.closest('[data-cat-del]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    var n = Number(b.dataset.catN), name = b.dataset.catName;
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.classList.add('armed');
+      b.textContent = n ? '자료 ' + n + '개 → ' + b.dataset.catTo + ', 지우기' : '한 번 더 누르면 지움';
+      setTimeout(function () { if (b.isConnected) { delete b.dataset.armed; b.classList.remove('armed'); b.textContent = '지우기'; } }, 4000);
+      return;
+    }
+    b.disabled = true;
+    fetch('/api/categories/' + b.dataset.catDel + '/delete', { method: 'POST' }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '지우지 못했어요'); return d; });
+    }).then(function (d) {
+      toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''));
+      if (d.top) { var o = $('cat-parent').querySelector('option[value="' + b.dataset.catDel + '"]'); if (o) o.remove(); }
+      loadGraph(true).then(function () { renderCats(); });
+      htmx.trigger(document.body, 'sc-changed');
+    }).catch(function (e2) { b.disabled = false; toast(e2.message); });
+  });
   catPop.addEventListener('submit', function (e) {
     e.preventDefault();
     var fd = new FormData(catPop);
@@ -529,6 +552,9 @@
       b.append(dot, name); b.addEventListener('click', function () { ctrl.focusCategory(c.idx); });
       box.appendChild(b);
     });
+    var ed = document.createElement('button'); ed.type = 'button'; ed.className = 'mcat-edit'; ed.textContent = '분류 편집';
+    ed.addEventListener('click', function (e) { e.stopPropagation(); openCatPop(); });
+    box.appendChild(ed);
   }
   function syncShape() {
     document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });

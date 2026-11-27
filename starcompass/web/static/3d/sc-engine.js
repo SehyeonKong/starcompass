@@ -97,6 +97,7 @@
     });
     items.forEach(function (it) {
       var pool = subs[it.sub].items, rel = [];
+      if (data.live) { it.related = rel; return; }   // 실제 앱: 진짜 관련 자료가 없으니 점선을 안 그림(아래는 시안용 흉내)
       for (var g = 0; g < 6 && rel.length < 2 && pool.length > 1; g++) {
         var cand = pool[Math.floor(r() * pool.length)];
         if (cand !== it.id && rel.indexOf(cand) < 0) rel.push(cand);

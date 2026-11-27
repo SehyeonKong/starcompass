@@ -158,18 +158,21 @@
   {% endif %}
 </div>
 
-<button class="round add-cat" id="add-cat" type="button" aria-label="분류 추가" aria-expanded="false">
+<button class="round add-cat" id="add-cat" type="button" aria-label="분류 추가·지우기" title="분류 추가·지우기" aria-expanded="false">
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 </button>
 <form id="cat-pop" class="pop cat-pop" hidden>
   <label for="cat-name" class="sr">이름</label>
-  <input id="cat-name" name="name" maxlength="20" placeholder="이름" autocomplete="off" required>
+  <input id="cat-name" name="name" maxlength="20" placeholder="새 분류 이름" autocomplete="off" required>
   <label for="cat-parent" class="sr">어디에</label>
   <select id="cat-parent" name="parent_id">
     <option value="">대분류로</option>
     {% for c in tree %}<option value="{{ c.id }}">{{ c.name }} 안에</option>{% endfor %}
   </select>
   <button class="pill accent" type="submit">만들기</button>
+  <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">지우기 <span class="dim">· 자료는 옮겨져요</span></p>
+  <div id="cat-list" hx-get="/f/catlist" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
 </form>
 <div id="tip" class="tip" hidden></div>
 <div id="drop" class="drop" hidden><div>놓으면 저장<small>⌥ 비공개</small></div></div>

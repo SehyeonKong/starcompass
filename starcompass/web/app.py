@@ -29,7 +29,7 @@ from ..adapters.mac_notify import MacNotifier
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
-from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
 from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep
 from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
@@ -65,6 +65,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
             store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
 
+    if hasattr(ingest.enricher, "keep_only"):
+        ingest.enricher.keep_only((c["name"], sb["name"]) for c in store.tree() for sb in c["subs"])
     if hasattr(ingest.enricher, "add_rule"):
         for c, s in store.user_subs():
             ingest.enricher.add_rule(c, s)
@@ -692,6 +694,32 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if hasattr(ingest.enricher, "add_rule"):
             ingest.enricher.add_rule(made["cat"], made["sub"])
         return made
+
+    @app.post("/api/categories/{cid}/delete")
+    def delete_category(cid: int):
+        """분류 지우기: 자료는 '기타'(소분류면 같은 대분류의 '모음')로 옮기고 분류만 지움."""
+        try:
+            r = store.delete_category(cid, clock.now())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if hasattr(ingest.enricher, "remove_rules"):
+            ingest.enricher.remove_rules(r["pairs"])
+        return r
+
+    @app.get("/f/catlist", response_class=HTMLResponse)
+    def cat_list(request: Request):
+        """+ 팝업 아래 분류 목록: 지우면 자료가 어디로 가는지 함께."""
+        groups = []
+        for c in store.tree():
+            subs = []
+            if len(c["subs"]) > 1:   # 소분류가 '모음' 하나뿐이면 대분류로 지우면 됨
+                for sb in c["subs"]:
+                    others = [x for x in c["subs"] if x["id"] != sb["id"]]
+                    dest = next((x for x in others if x["name"] == "모음"), others[0])
+                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False,
+                                     can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs))
+        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups))
 
     @app.post("/api/seed")
     def seed_examples():
