@@ -237,7 +237,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     def ctx(request: Request, **kw):
         tree = store.tree()
-        cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
+        cat_idx = {c["id"]: c["color"] % 12 for c in tree}   # 지도와 같은 카테고리 색(분류마다 정해진 색 번호)
         return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
 
     # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------

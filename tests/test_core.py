@@ -225,6 +225,20 @@ def test_delete_sub_category_moves_to_moeum(env):
     assert store.get(iid)["cat_name"] == work["name"]
 
 
+def test_category_colors_stay_put(env):
+    """분류를 지워도 다른 분류 색이 밀리지 않고, 새 분류는 비어 있는 색을 받음."""
+    store = env["store"]
+    before = {c["name"]: c["color"] for c in store.tree()}
+    assert sorted(before.values()) == list(range(len(before)))
+    store.delete_category(next(c["id"] for c in store.tree() if c["name"] == "업무"), 0)
+    after = {c["name"]: c["color"] for c in store.tree()}
+    assert all(after[n] == before[n] for n in after)
+    made = store.add_category("새 분류")
+    assert next(c["color"] for c in store.tree() if c["id"] == made["id"]) == before["업무"]   # 비어 있던 첫 색
+    g = env["graph"].export()
+    assert {c["name"]: c["color"] for c in g["categories"]}["새 분류"] == before["업무"]
+
+
 def test_delete_category_guards(env):
     store = env["store"]
     tree = {c["name"]: c for c in store.tree()}

@@ -55,6 +55,7 @@
   function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
   function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
   function lin(hex) { return new T.Color(hex).convertSRGBToLinear(); }
+  function hstr(str) { var h = 2166136261; str = String(str); for (var i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; }
 
   /* ---------- 자료 모델 ---------- */
   function buildModel(data, density) {
@@ -62,7 +63,7 @@
     var today = Date.parse(data.today + 'T00:00:00Z');
     var cats = [], items = [], subs = [];
     data.categories.forEach(function (c, ci) {
-      var cat = { idx: ci, id: c.id, name: c.name, subs: [], items: [] };
+      var cat = { idx: ci, id: c.id, name: c.name, color: c.color != null ? c.color : ci, subs: [], items: [] };
       cats.push(cat);
       c.subs.forEach(function (s) {
         var sub = { idx: cat.subs.length, gid: subs.length, name: s.name, cat: ci, tags: s.tags || [], items: [], ref: s.id != null ? s.id : null };
@@ -91,9 +92,10 @@
       it.recency = 1 - it.days / maxDays;
       var d = new Date(today - it.days * DAY);
       it.dateStr = d.getUTCFullYear() + '.' + String(d.getUTCMonth() + 1).padStart(2, '0') + '.' + String(d.getUTCDate()).padStart(2, '0');
-      it.phase = r();
-      it.mag = 0.78 + 0.22 * r();
-      it.whiten = r() * 0.22;
+      var ri = it.ref != null ? rng(hstr('p' + it.ref)) : r;   // 실제 자료는 자기 번호로(다시 그려도 반짝임이 그대로)
+      it.phase = ri();
+      it.mag = 0.78 + 0.22 * ri();
+      it.whiten = ri() * 0.22;
     });
     items.forEach(function (it) {
       var pool = subs[it.sub].items, rel = [];
@@ -269,18 +271,19 @@
     var order = M.cats.slice().sort(function (a, b) { return (a.subs.length - b.subs.length) || (realN(a) - realN(b)) || (a.idx - b.idx); });
     var ringed = order[order.length - 1];
     M.cats.forEach(function (c) {
+      var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
       var b0 = c.ring ? c.ring.b + 0.85 : c.body + 1.25;
       c.subs.forEach(function (s, j) {
         s.band = b0 + j * 0.9;
         s.spread = Math.min(2.4, 0.25 + 0.11 * Math.sqrt(s.items.length));
-        s.ang = j * 2.39996323 + r() * 0.8;
+        s.ang = j * 2.39996323 + (s.ref != null ? rng(hstr('s' + s.ref))() : r()) * 0.8;
         s.rel = Math.pow(s.band / 4, 1.2);
         s.center = new T.Vector3(); s.orb = null; s.labelLift = 0.9;
       });
       c.sysR = b0 + (c.subs.length - 1) * 0.9 + 0.45;
-      var axis = new T.Vector3(r() - 0.5, 0, r() - 0.5).normalize();
-      c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * r());
+      var axis = new T.Vector3(rc() - 0.5, 0, rc() - 0.5).normalize();
+      c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * rc());
       c.center = new T.Vector3();
     });
     var R = 10, prev = null;
@@ -299,10 +302,10 @@
     M.cats.forEach(function (c) { c.rel = c.orbitR / Rmax; });
     M.geo = { Rmax: Rmax, extent: Rmax + prev.sysR, v: new T.Vector3() };
     M.items.forEach(function (it) {
-      var s = M.subs[it.sub];
-      it.dA = clamp(gauss(r) * s.spread * 0.5, -s.spread, s.spread);
-      it.dR = gauss(r) * 0.12; it.dY = gauss(r) * 0.05;
-      it.bj1 = gauss(r) * 1.0; it.bj2 = gauss(r) * 0.45;
+      var s = M.subs[it.sub], ri = it.ref != null ? rng(hstr('i' + it.ref)) : r;
+      it.dA = clamp(gauss(ri) * s.spread * 0.5, -s.spread, s.spread);
+      it.dR = gauss(ri) * 0.12; it.dY = gauss(ri) * 0.05;
+      it.bj1 = gauss(ri) * 1.0; it.bj2 = gauss(ri) * 0.45;
       it.posA = new T.Vector3(); it.posB = new T.Vector3();
     });
     solarPlace(M);
@@ -924,7 +927,8 @@
     points.frustumCulled = false; points.renderOrder = 5;
     content.add(points);
 
-    function catTint(ci) { return glow ? COSMIC[ci % COSMIC.length] : cfg.tint ? TINTS[ci % TINTS.length] : NEUTRAL; }
+    function hue(ci) { return M.cats[ci] ? M.cats[ci].color : ci; }   // 분류마다 정해진 색 번호(지워도 다른 분류 색이 밀리지 않게)
+    function catTint(ci) { return glow ? COSMIC[hue(ci) % COSMIC.length] : cfg.tint ? TINTS[hue(ci) % TINTS.length] : NEUTRAL; }
     var WHITE = glow ? lin('#F4F6FB') : new T.Color('#F4F6FB'), DIM = glow ? lin('#5E6A80') : new T.Color('#5E6A80');
     function applyColors() {
       var c = new T.Color();
@@ -1005,16 +1009,16 @@
       uniforms.uItemGain.value = glow ? 0.45 : 1; uniforms.uItemSize.value = 0.7;
       var bearing = [], cons = [], WHITE_S = new T.Color(1, 1, 1);
       M.cats.forEach(function (c, i) {
-        var col = glow ? lin(COSMIC[i]) : new T.Color(catTint(i));
+        var col = glow ? lin(COSMIC[hue(i) % COSMIC.length]) : new T.Color(catTint(i));
         var coreR = 0.5 + 0.16 * Math.log10(c.items.length + 1);
         var st = breathe(starSprite(col, coreR, 5, glow ? 2.4 : 1.0, glow ? 0.5 : 1.0), 'scale', 1);
-        st.position.copy(c.center); st.userData.cat = i;
+        st.position.copy(c.center); st.userData.cat = i; c.sprite = st;
         decor.add(st); billboards.push(st); breathers.push(st);
         gapSeg(bearing, new T.Vector3(), c.center, 5.2, coreR * 3);
         c.subs.forEach(function (s) {
           var sc = col.clone().lerp(WHITE_S, 0.3);
           var ss = starSprite(sc, 0.3, 4.5, glow ? 1.7 : 0.9, glow ? 0.3 : 0.75);
-          ss.position.copy(s.center); decor.add(ss); billboards.push(ss);
+          ss.position.copy(s.center); decor.add(ss); billboards.push(ss); s.sprite = ss;
           var sh = new T.Mesh(new T.SphereGeometry(1.6, 10, 8), new T.MeshBasicMaterial());
           sh.visible = false; sh.position.copy(s.center); sh.userData.sub = s.gid; decor.add(sh); subTargets.push(sh);
           gapSeg(cons, c.center, s.center, coreR * 2.6, 1.0);
@@ -1082,7 +1086,7 @@
       uniforms.uItemGain.value = glow ? 0.38 : 1; uniforms.uItemSize.value = 0.62;
       var WH = glow ? lin('#FFFFFF') : new T.Color('#FFFFFF');
       M.cats.forEach(function (c, i) {
-        var col = glow ? lin(COSMIC[i]) : new T.Color(catTint(i));
+        var col = glow ? lin(COSMIC[hue(i) % COSMIC.length]) : new T.Color(catTint(i));
         var tcol = col.clone().lerp(WH, 0.35);
         c.trail = trailLine(c.orbitR, tcol, glow ? 0.05 : 0.1, glow ? 0.7 : 0.45, 0.75);
         c.trail.userData.cat = i; decor.add(c.trail);
@@ -1183,7 +1187,7 @@
       catSubLines = dynSegs(nCS, lineMat(glow ? 0.06 : 0.08)); decor.add(catSubLines);
       M.cats.forEach(function (c, i) {
         c.body = (1.3 + 0.9 * Math.log10(c.items.length + 1)) * (glow ? 1.15 : 1);
-        var col = glow ? lin(COSMIC[i]) : new T.Color(catTint(i));
+        var col = glow ? lin(COSMIC[hue(i) % COSMIC.length]) : new T.Color(catTint(i));
         var pm = new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: PFS, uniforms: {
           uColor: { value: col }, uLight: planetLight, uNoise: { value: getNoise() }, uSeed: { value: i * 0.137 },
           uBands: { value: glow ? 1 : 0 }, uGlow: { value: glow ? 1 : 0 } } });
@@ -1228,7 +1232,7 @@
     function buildNebulaDecor() {
       var r = rng(515), emit = [], dust = [], qp = Q.qp;
       M.cats.forEach(function (c, i) {
-        var base = lin(COSMIC[i]), alt = lin(COSMIC[(i + 2) % COSMIC.length]);
+        var base = lin(COSMIC[hue(i) % COSMIC.length]), alt = lin(COSMIC[(hue(i) + 2) % COSMIC.length]);
         var nE = Math.round(34 * qp), nD = Math.round(14 * qp), k;
         for (k = 0; k < nE; k++) {
           var off = new T.Vector3(gauss(r), gauss(r) * 0.8, gauss(r)).multiplyScalar(6.0);
@@ -1285,7 +1289,7 @@
       emit.push({ p: new T.Vector3(), size: 30, color: lin('#FFD9A8').multiplyScalar(0.6), alpha: 0.9, rot: 0, seed: [0.1, 0.2] });
       emit.push({ p: new T.Vector3(), size: 12, color: lin('#FFE9CC').multiplyScalar(1.1), alpha: 1.0, rot: 1, seed: [0.5, 0.3] });
       M.cats.forEach(function (c, i) {
-        var base = lin(COSMIC[i]);
+        var base = lin(COSMIC[hue(i) % COSMIC.length]);
         for (var rr2 = G.r0 + 2; rr2 < G.R1; rr2 += 3.2 / qp) {
           var p = G.armPoint(i, rr2).add(new T.Vector3(gauss(r) * 1.2, gauss(r) * 0.4, gauss(r) * 1.2));
           emit.push({ p: p, size: 7 + 5 * r(), color: lin('#9FB7E8').lerp(base, 0.35).multiplyScalar(0.06 + 0.06 * r()), alpha: 0.6, rot: r() * 6.28, seed: [r(), r()] });
@@ -1453,7 +1457,7 @@
     var catFirst = !!opts.catFirst, focusedCat = -1, itemView = null, subView = null;   // catFirst: 전체 화면에선 카테고리만, 들어간 뒤에 자료
     var selected = null, searchSet = null, flash = new Float32Array(N);
     var typeOn = [true, true, true, true, true];
-    var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false;
+    var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false, firstDrawn = false;
     var hoverReq = null, hovered = -1, hoverCat = -1;
     var newcomer = null, nextNew = 14;
     var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3(), labelsOn = opts.labels !== false;
@@ -1832,12 +1836,13 @@
         setPositions(mix); placeSubDecor(); updateLines();
         if (memberLines) memberMat.opacity = memberBase * (1 - mix);
       }
+      if (fx.length) runFx();
 
       uniforms.uTime.value = reduced ? 0 : t;
       uniforms.uDrift.value = reduced ? 0 : cfg.drift * 0.32;
       var br = reduced ? 0 : Math.sin(t * Math.PI * 2 / 8);
       breathers.forEach(function (o) {
-        if (o.userData.breath === 'scale') o.scale.setScalar(1 + 0.012 * br);
+        if (o.userData.breath === 'scale') o.scale.setScalar((o.userData.grow == null ? 1 : Math.max(1e-4, o.userData.grow)) * (1 + 0.012 * br));
         else o.material.opacity = o.userData.base + 0.04 * br;
       });
       if (!reduced && (glow || isSolar)) planets.concat(moons).forEach(function (p) { p.rotation.y += dt * 0.05; });
@@ -1884,6 +1889,7 @@
       if (anyFlash) updateHL();
 
       renderFrame();
+      if (!firstDrawn) { firstDrawn = true; if (opts.onFirstFrame) setTimeout(opts.onFirstFrame, 0); }   // 다시 그릴 때: 이제 예전 화면을 치워도 됨
 
       if (hoverReq && !drag) {
         var h = pick(hoverReq.x, hoverReq.y), hr = hoverReq; hoverReq = null;
@@ -1912,6 +1918,140 @@
       }).catch(function () {});
     }
 
+    /* ---------- 분류가 생기고 없어질 때 ----------
+       새 분류: 행성이 살짝 튀듯 자라나고 가는 고리가 퍼짐. 지운 분류: 고리가 오므라들며 행성이 사그라들고, 안의 자료 점은 옮겨 갈 곳으로 빨려 들어감.
+       나머지 행성은 예전 자리(궤도·각도)에서 새 궤도로 미끄러지듯 옮겨 감(순간이동 X). 움직임 줄이기 설정이면 바로 바뀜. */
+    var fx = [];
+    function addFx(dur, step, done, delay) {
+      var f = { t0: t + (delay || 0), dur: reduced ? 1e-3 : dur, step: step, done: done };
+      fx.push(f); touch(); return f;
+    }
+    function runFx() {
+      for (var q = fx.length - 1; q >= 0; q--) {
+        var f = fx[q];
+        if (t < f.t0) continue;
+        var k = clamp((t - f.t0) / f.dur, 0, 1);
+        f.step(k);
+        if (k >= 1) { fx.splice(q, 1); if (f.done) f.done(); }
+      }
+    }
+    function easeOutBack(x) { var c1 = 1.25, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+    function catIdx(id) { for (var q = 0; q < M.cats.length; q++) if (M.cats[q].id === id) return q; return -1; }
+    function subIdx(ref) { for (var q = 0; q < M.subs.length; q++) if (M.subs[q].ref === ref) return q; return -1; }
+    function catR(i) { var c = M.cats[i]; return isSolar ? (c.sysR || 5) : 6; }
+    function ripple(getC, r0, r1, ci, dur, delay, inward) {   // 가는 고리 하나(빛 번짐 없이)
+      if (reduced) return;
+      var col = glow ? lin(COSMIC[hue(ci) % COSMIC.length]) : new T.Color(catTint(ci));
+      var mat = new T.LineBasicMaterial({ color: col, transparent: true, opacity: 0, depthWrite: false });
+      var ring = new T.LineLoop(new T.BufferGeometry().setFromPoints(circlePoints(1, 160, isSolar ? 'xz' : 'xy')), mat);
+      ring.renderOrder = 8; ring.frustumCulled = false; ring.scale.setScalar(1e-3);
+      if (!isSolar) billboards.push(ring);
+      decor.add(ring);
+      addFx(dur, function (k) {
+        var e = inward ? easeInOut(k) : easeOut(k);
+        ring.position.copy(getC()); ring.scale.setScalar(Math.max(1e-3, r0 + (r1 - r0) * e));
+        mat.opacity = (inward ? Math.sin(Math.PI * Math.min(1, k * 1.15)) : Math.pow(1 - k, 1.4)) * 0.55;
+      }, function () {
+        decor.remove(ring); ring.geometry.dispose(); mat.dispose();
+        var bi = billboards.indexOf(ring); if (bi >= 0) billboards.splice(bi, 1);
+      }, delay);
+    }
+    function setGrow(o, g) { o.userData.grow = g; if (o.userData.breath !== 'scale') o.scale.setScalar(Math.max(1e-4, g)); }
+    function trailFade(tr) {
+      if (!tr || !tr.material.uniforms) return function () {};
+      var u = tr.material.uniforms, b = u.uBase.value, tt = u.uTrail.value;
+      return function (a) { u.uBase.value = b * a; u.uTrail.value = tt * a; };
+    }
+    function grow(objs, labels, trails, dir, dur, delay) {   // dir 1: 자라남, -1: 사그라듦
+      var lo = labels.map(function (l) { return l.userData.baseOpacity != null ? l.userData.baseOpacity : l.material.opacity; });
+      var tf = trails.map(trailFade);
+      function step(k) {
+        var g = dir > 0 ? easeOutBack(k) : 1 - easeInOut(k), a = dir > 0 ? clamp((k - 0.3) / 0.7, 0, 1) : 1 - clamp(k / 0.6, 0, 1);
+        objs.forEach(function (o) { setGrow(o, g); });
+        labels.forEach(function (l, q) { l.material.opacity = lo[q] * a; });
+        tf.forEach(function (f) { f(dir > 0 ? clamp(k * 1.5, 0, 1) : 1 - k); });
+      }
+      if (dir > 0) step(0);   // 첫 장면부터 작게
+      return addFx(dur, step, function () { if (dir > 0) objs.forEach(function (o) { delete o.userData.grow; if (o.userData.breath !== 'scale') o.scale.setScalar(1); }); }, delay);
+    }
+    function catObjs(i) {
+      var c = M.cats[i], o = [], tr = [c.trail];
+      if (isSolar) { if (c.sys) o.push(c.sys); c.subs.forEach(function (sb) { if (sb.moon) o.push(sb.moon); }); }
+      else { if (c.sprite) o.push(c.sprite); c.subs.forEach(function (sb) { if (sb.sprite) o.push(sb.sprite); if (sb.ring) o.push(sb.ring); }); }
+      return { objs: o, labels: catLabels[i] ? [catLabels[i]] : [], trails: tr.filter(Boolean) };
+    }
+    function subObjs(g) {
+      var sb = M.subs[g], o = [];
+      if (sb.moon) o.push(sb.moon); if (sb.sprite) o.push(sb.sprite); if (sb.ring) o.push(sb.ring);
+      return { objs: o, labels: [], trails: sb.trail ? [sb.trail] : [] };
+    }
+    function subCenter(g) { return function () { return M.subs[g].center; }; }
+    function catCenter(i) { return function () { return M.cats[i].center; }; }
+    function moveItems(list, getFrom, getTo, dur, delay, done) {   // 자료 점을 from(i) → to(i)로
+      if (!list.length) { if (done) done(); return; }
+      addFx(dur, function (k) {
+        var e = easeInOut(k);
+        list.forEach(function (i) {
+          var a = getFrom(i), b = getTo(i);
+          pos[i * 3] = a.x + (b.x - a.x) * e; pos[i * 3 + 1] = a.y + (b.y - a.y) * e; pos[i * 3 + 2] = a.z + (b.z - a.z) * e;
+        });
+        geom.attributes.position.needsUpdate = true;
+      }, function () { setPositions(mix); if (done) done(); }, delay);
+    }
+
+    // 다시 그린 지도: 예전 자리에서 이어서(태양계 모양)
+    var pv = opts.prev;
+    if (pv && pv.solar && isSolar) {
+      M.cats.forEach(function (c) {
+        var p0 = pv.cats && pv.cats[c.id];
+        if (!p0) return;
+        c.ang = p0.ang;
+        if (!reduced && Math.abs(p0.orbitR - c.orbitR) > 0.01) { c.morph = { r0: p0.orbitR, r1: c.orbitR }; c.orbitR = p0.orbitR; }
+      });
+      M.subs.forEach(function (sb) { if (sb.ref != null && pv.subs && pv.subs[sb.ref] != null) sb.ang = pv.subs[sb.ref]; });
+      var beltFrom = belt && pv.belt && !reduced ? pv.belt / ((M.belt.a + M.belt.b) / 2) : null;
+      M.cats.forEach(function (c) { if (c.morph) c.trail.scale.setScalar(c.orbitR / c.morph.r1); });
+      if (beltFrom) belt.scale.setScalar(beltFrom);
+      solarPlace(M); placeSolarDecor(); setPositions(mix); placeSubDecor();
+      if (M.cats.some(function (c) { return c.morph; }) || beltFrom) {
+        addFx(1.7, function (k) {
+          var e = easeInOut(k);
+          M.cats.forEach(function (c) {
+            if (!c.morph) return;
+            c.orbitR = c.morph.r0 + (c.morph.r1 - c.morph.r0) * e; c.trail.scale.setScalar(c.orbitR / c.morph.r1);
+          });
+          if (beltFrom) belt.scale.setScalar(beltFrom + (1 - beltFrom) * e);
+        }, function () {
+          M.cats.forEach(function (c) { if (c.morph) { c.orbitR = c.morph.r1; c.trail.scale.setScalar(1); c.morph = null; } });
+          if (belt) belt.scale.setScalar(1);
+        });
+      }
+    }
+    // 새로 생긴 분류
+    if (opts.enter) {
+      var en = opts.enter, ei;
+      if (en.cat != null && (ei = catIdx(en.cat)) >= 0) {
+        var co = catObjs(ei);
+        grow(co.objs, co.labels, co.trails, 1, 1.25, 0.1);
+        var cb = isSolar ? M.cats[ei].body : 1.2;
+        ripple(catCenter(ei), cb * 1.3, catR(ei) * 2.6, ei, 1.6, 0.15);
+        ripple(catCenter(ei), cb * 1.3, catR(ei) * 3.6, ei, 2.0, 0.45);
+      } else if (en.sub != null && (ei = subIdx(en.sub)) >= 0) {
+        var so = subObjs(ei);
+        grow(so.objs, so.labels, so.trails, 1, 1.0, 0.1);
+        ripple(subCenter(ei), 0.4, 3.2, M.subs[ei].cat, 1.4, 0.15);
+      }
+    }
+    // 지운 분류에서 옮겨 온 자료: 들어온 곳(행성·위성 가운데)에서 제자리로 퍼짐
+    if (opts.arrive && opts.arrive.items && opts.arrive.items.length && !reduced) {
+      var want = {}, al = [];
+      opts.arrive.items.forEach(function (r0) { want[r0] = 1; });
+      for (var ai = 0; ai < N; ai++) if (want[M.items[ai].ref]) al.push(ai);
+      var fromCat = opts.arrive.from === 'cat';
+      moveItems(al, function (i) { return fromCat ? M.cats[M.items[i].cat].center : M.subs[M.items[i].sub].center; },
+        function (i) { return M.items[i].posA; }, 1.1, 0.05);
+    }
+
     rebuildLines();
     var cats = M.cats.map(function (c) { return { idx: c.idx, name: c.name, count: c.items.length, tint: catTint(c.idx) }; });
 
@@ -1930,6 +2070,35 @@
         return false;
       },
       setLabels: function (on) { labelsOn = !!on; },
+      snapshot: function () {   // 다시 그리기 전 자리(새 지도가 여기서 이어서 움직임)
+        var cs = {}, ss = {};
+        M.cats.forEach(function (c) { if (c.id != null) cs[c.id] = { orbitR: c.morph ? c.morph.r1 : c.orbitR, ang: c.ang }; });
+        M.subs.forEach(function (sb) { if (sb.ref != null) ss[sb.ref] = sb.ang; });
+        return { solar: isSolar, cats: cs, subs: ss, belt: M.belt ? (M.belt.a + M.belt.b) / 2 : null };
+      },
+      vanish: function (what, dest) {   // 지운 분류가 사그라드는 동안 기다렸다가 끝나면 알려 줌
+        return new Promise(function (resolve) {
+          if (reduced) { resolve(); return; }
+          var dur = 1.3, gi, di, done = function () { setTimeout(resolve, 60); };
+          if (what && what.cat != null && (gi = catIdx(what.cat)) >= 0) {
+            var co = catObjs(gi);
+            grow(co.objs, co.labels, co.trails, -1, dur);
+            ripple(catCenter(gi), catR(gi) * 2.4, 0.2, gi, dur, 0, true);
+            di = dest && dest.cat != null ? catIdx(dest.cat) : -1;
+            var to = di >= 0 ? catCenter(di) : function () { return new T.Vector3(); };
+            moveItems(M.cats[gi].items.slice(), function (i) { return M.items[i].posA; }, function () { return to(); }, dur * 0.95, 0.1);
+            addFx(dur, function () {}, done);
+          } else if (what && what.sub != null && (gi = subIdx(what.sub)) >= 0) {
+            var so = subObjs(gi);
+            grow(so.objs, so.labels, so.trails, -1, dur * 0.85);
+            ripple(subCenter(gi), 3, 0.15, M.subs[gi].cat, dur * 0.85, 0, true);
+            di = dest && dest.sub != null ? subIdx(dest.sub) : -1;
+            var tos = di >= 0 ? subCenter(di) : catCenter(M.subs[gi].cat);
+            moveItems(M.subs[gi].items.slice(), function (i) { return M.items[i].posA; }, function () { return tos(); }, dur * 0.85, 0.1);
+            addFx(dur, function () {}, done);
+          } else resolve();
+        });
+      },
       showRef: function (ref) {   // '지도에서': 그 카테고리로 들어가 자료를 한쪽에 두고 보여 줌
         for (var k = 0; k < N; k++) if (M.items[k].ref === ref) {
           var cv = subView && focusedCat === M.items[k].cat ? { yaw: cam.yaw, pitch: cam.pitch } : catViewFor(M.items[k].cat);

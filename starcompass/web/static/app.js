@@ -374,8 +374,12 @@
     }).then(function (d) {
       toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''));
       if (d.top) { var o = $('cat-parent').querySelector('option[value="' + b.dataset.catDel + '"]'); if (o) o.remove(); }
-      loadGraph(true).then(function () { renderCats(); });
-      htmx.trigger(document.body, 'sc-changed');
+      var id = Number(b.dataset.catDel);
+      var what = d.top ? { cat: 'c' + id } : { sub: id }, dest = { cat: 'c' + d.target_cat, sub: d.target_sub };
+      var gone = ctrl && ctrl.vanish ? ctrl.vanish(what, dest) : Promise.resolve();   // 행성이 사그라들고 자료가 옮겨 갈 곳으로
+      gone.then(function () {
+        return loadGraph(true, { carry: true, arrive: { items: d.items || [], from: d.top ? 'cat' : 'sub' } });
+      }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
   catPop.addEventListener('submit', function (e) {
@@ -389,10 +393,10 @@
       if (d.top) {   // 다음에 열 때 '안에' 목록에도 보이게
         var o = document.createElement('option'); o.value = d.id; o.textContent = d.cat + ' 안에'; $('cat-parent').appendChild(o);
       }
-      loadGraph(true).then(function () {
+      loadGraph(true, { carry: true, enter: d.top ? { cat: 'c' + d.id } : { sub: d.id } }).then(function () {
         if (!ctrl) return;
         var c = ctrl.cats.filter(function (x) { return x.name === d.cat; })[0];
-        renderCats(); if (c) ctrl.focusCategory(c.idx);
+        renderCats(); if (c) setTimeout(function () { if (ctrl) ctrl.focusCategory(c.idx); }, 700);   // 자라나는 걸 잠깐 본 뒤 다가감
       });
       htmx.trigger(document.body, 'sc-changed');
     }).catch(function (e2) { toast(e2.message); });
@@ -500,17 +504,33 @@
     var rich = view.look === 'rich';
     return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
   }
-  function mountGraph(keepView) {
+  function mountGraph(keepView, extra) {
     var v = keepView && ctrl ? ctrl.view() : null;
-    if (ctrl) { ctrl.dispose(); ctrl = null; }
+    if (extra && extra.carry && ctrl && ctrl.snapshot) extra.prev = ctrl.snapshot();   // 바로 직전 자리에서 이어서
+    // 이어서 그릴 때: 새 화면이 첫 장면을 그릴 때까지 예전 화면을 위에 남겨 둠(다시 그리는 동안 까맣게 깜빡이지 않게)
+    var old = null, oldCanvas = null, cv = $('sky');
+    if (ctrl && extra && extra.carry) {
+      old = ctrl; oldCanvas = cv;
+      cv = document.createElement('canvas'); cv.tabIndex = -1; cv.setAttribute('aria-label', '내 자료 지도');
+      oldCanvas.removeAttribute('id'); cv.id = 'sky';
+      $('stage').insertBefore(cv, oldCanvas);   // 예전 것이 뒤에 있어 위에 보임
+    } else if (ctrl) ctrl.dispose();
+    ctrl = null;
+    function retire() {
+      if (old) { old.dispose(); old = null; }
+      if (oldCanvas) { oldCanvas.remove(); oldCanvas = null; }
+    }
+    if (old) setTimeout(retire, 2500);   // 혹시 첫 장면 알림이 안 와도
     syncShape();
-    if (!graphData) return;
+    if (!graphData) { retire(); return; }
     var n = 0; graphData.categories.forEach(function (c) { c.subs.forEach(function (s) { n += s.items.length; }); });
-    if (!n) return;
+    if (!n) { retire(); return; }
     try {
-      ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
+      ctrl = window.StarcompassScene.mount(cv, $('stage'), {
+        onFirstFrame: retire,
         variant: variant(), data: graphData, density: devDensity(), quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
+        prev: extra && extra.prev, enter: extra && extra.enter, arrive: extra && extra.arrive,   // 분류가 생기고 없어질 때 이어지는 움직임
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
@@ -538,11 +558,11 @@
       if (body.dataset.tab === 'find') highlightResults();
       if (body.dataset.tab === 'map') renderCats();
       $('nogl').hidden = true;
-    } catch (e) { console.error(e); $('nogl').hidden = false; }
+    } catch (e) { console.error(e); retire(); $('nogl').hidden = false; }
   }
-  function loadGraph(keepView) {
+  function loadGraph(keepView, extra) {
     return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {
-      graphData = d; mountGraph(keepView);
+      graphData = d; mountGraph(keepView, extra);
       if (ctrl && pendingFly.length) { var ref = pendingFly.pop(); pendingFly = []; ctrl.flyIn(ref); }   // 방금 넣은 별이 제자리로 날아감
     });
   }
