@@ -536,15 +536,10 @@
   function setView(patch) {
     var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
     fetch('/api/settings/graph', { method: 'POST', body: fd }).catch(function () {});
-    $('g-time').checked = false;
     mountGraph(true);
   }
   document.querySelectorAll('[data-shape]').forEach(function (b) {
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
-  });
-  $('g-time').addEventListener('change', function () {   // 시간순: 바깥일수록 최근
-    if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
-    if ($('g-time').checked && body.dataset.tab !== 'map') show('map');
   });
 
   window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
