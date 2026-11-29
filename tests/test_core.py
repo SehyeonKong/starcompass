@@ -196,6 +196,66 @@ def test_add_sub_category_and_validation(env):
         env["store"].add_category("x", 999999)           # 없는 대분류
 
 
+# ---- 분류 지우기 ----
+def test_delete_top_category_moves_items_to_etc(env):
+    store, ing = env["store"], env["ingest"]
+    made = store.add_category("드르렁")
+    ing.enricher.add_rule(made["cat"], made["sub"])
+    iid = ing.add_text("드르렁 낮잠 기록\n오후 2시")
+    assert store.get(iid)["cat_name"] == "드르렁"
+    r = store.delete_category(made["id"], env["clock"].now())
+    assert (r["moved"], r["to"], r["top"]) == (1, "기타", True)
+    assert all(c["name"] != "드르렁" for c in store.tree())
+    it = store.get(iid)
+    assert (it["cat_name"], it["sub_name"]) == ("기타", "모음")                    # 자료는 남고 기타로
+    ing.enricher.remove_rules(r["pairs"])
+    again = ing.add_text("드르렁 낮잠 기록 2")
+    assert store.get(again)["cat_name"] == "기타"                                  # 지운 분류로 다시 안 감
+    assert any(h["item"]["id"] == iid for h in env["search"].run("낮잠")["results"])   # 검색도 그대로
+
+
+def test_delete_sub_category_moves_to_moeum(env):
+    store = env["store"]
+    work = store.tree()[0]
+    made = store.add_category("채용", work["id"])
+    iid = env["ingest"].add_text("면접 일정 정리")
+    store.set_override(iid, "category_id", str(made["id"]), 0)
+    r = store.delete_category(made["id"], 1)
+    assert r["moved"] == 1 and r["to"].startswith(work["name"] + " › ")
+    assert store.get(iid)["cat_name"] == work["name"]
+
+
+def test_category_colors_stay_put(env):
+    """분류를 지워도 다른 분류 색이 밀리지 않고, 새 분류는 비어 있는 색을 받음."""
+    store = env["store"]
+    before = {c["name"]: c["color"] for c in store.tree()}
+    assert sorted(before.values()) == list(range(len(before)))
+    store.delete_category(next(c["id"] for c in store.tree() if c["name"] == "업무"), 0)
+    after = {c["name"]: c["color"] for c in store.tree()}
+    assert all(after[n] == before[n] for n in after)
+    made = store.add_category("새 분류")
+    assert next(c["color"] for c in store.tree() if c["id"] == made["id"]) == before["업무"]   # 비어 있던 첫 색
+    g = env["graph"].export()
+    assert {c["name"]: c["color"] for c in g["categories"]}["새 분류"] == before["업무"]
+    assert {c["name"]: c["user"] for c in g["categories"]} == {**{n: False for n in after}, "새 분류": True}   # 지도: 내가 만든 분류는 바깥 궤도
+
+
+def test_delete_category_guards(env):
+    store = env["store"]
+    tree = {c["name"]: c for c in store.tree()}
+    with pytest.raises(ValueError):
+        store.delete_category(tree["기타"]["id"], 0)                                # 기타는 못 지움
+    with pytest.raises(ValueError):
+        store.delete_category(next(s["id"] for s in tree["기타"]["subs"] if s["name"] == "모음"), 0)
+    solo = store.add_category("혼자")
+    with pytest.raises(ValueError):
+        store.delete_category(solo["sub_id"], 0)                                    # 마지막 소분류는 대분류로 지움
+    with pytest.raises(ValueError):
+        store.delete_category(999999, 0)
+    store.delete_category(tree["업무"]["id"], 0)                                     # 기본 분류도 지울 수 있음
+    assert "업무" not in {c["name"] for c in store.tree()}
+
+
 def test_search_inside_category_only(env):
     """대분류·소분류를 열어 둔 채 찾으면 그 안에서만."""
     a = env["ingest"].add_text("합주 셋리스트 체크리스트\n밴드 공연 전에 3곡 순서 바꾸기")

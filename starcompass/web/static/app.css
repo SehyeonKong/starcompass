@@ -457,3 +457,61 @@ body.list-open .map-cats { opacity: 0.35; }
 .chat-form input { width: 100%; height: 48px; padding: 0 18px; border-radius: 16px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 15px; outline: none; }
 .chat-form input:focus { border-color: rgba(242,196,109,0.45); }
 .assist-btn[aria-expanded="true"] { color: var(--accent); border-color: rgba(242,196,109,0.45); }
+
+/* 아이폰 달력: 설정 칸 · 확인 탭 카드 · 보기만 하는 일정 */
+.phone { display: flex; flex-direction: column; gap: 8px; }
+.phone-msg { margin: 0; font-size: 12px; line-height: 1.6; }
+.phone .pill { height: 30px; padding: 0 12px; font-size: 12px; }
+.phone .switch { font-size: 13px; }
+.phone-cals summary { cursor: pointer; list-style: none; font-size: 12px; }
+.phone-cals summary::-webkit-details-marker { display: none; }
+.phone-cals form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 180px; overflow-y: auto; }
+.cal-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.phone-off { align-self: flex-start; font-size: 12px; color: var(--t3); }
+.phone-ask { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line2); background: var(--surface); margin-bottom: 14px; }
+.phone-ask-h { margin: 0 0 10px; font-size: 15px; }
+.phone-ask-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--t2); }
+.phone-ask-list li { display: flex; gap: 10px; } .phone-ask-list .num { color: var(--t3); min-width: 34px; }
+.phone-ask-row { display: flex; align-items: center; gap: 6px; margin-top: 14px; } .phone-ask-row .fine { flex: 1; margin: 0; font-size: 12px; }
+.sheet-title.ro { margin: 0; padding: 2px 0; border: 0; }
+.sheet-title.ro:hover { border-color: transparent; }
+.ev-note { margin-top: 14px; }
+.ro-note { margin-top: 26px; font-size: 12px; }
+
+/* ⚙ 설정: 글씨 20px(11/27 사용자). 제목은 색으로 구분 */
+#gear-pop { width: min(480px, calc(100vw - 32px)); padding: 24px; gap: 18px; border-radius: 22px; max-height: calc(100vh - 96px); overflow-y: auto; }
+#gear-pop .pop-h { font-size: 20px; color: var(--t3); }
+#gear-pop .seg button { height: 46px; padding: 0 22px; font-size: 20px; }
+#gear-pop .switch { font-size: 20px; gap: 12px; } #gear-pop .switch input { width: 22px; height: 22px; }
+#gear-pop .lms { gap: 12px; } #gear-pop .phone { gap: 12px; }
+#gear-pop .lms input { height: 50px; padding: 0 14px; border-radius: 12px; font-size: 20px; }
+#gear-pop .fine, #gear-pop .lms-row .fine, #gear-pop .phone-msg, #gear-pop .phone-cals summary { font-size: 20px; line-height: 1.45; color: var(--t2); }
+#gear-pop .lms-row { gap: 8px; }
+#gear-pop .pill { height: 44px; padding: 0 18px; font-size: 20px; }
+#gear-pop .textbtn { font-size: 20px; }
+#gear-pop .cal-dot { width: 10px; height: 10px; }
+#gear-pop .phone-cals form { gap: 10px; max-height: 260px; }
+.phone-ask-row .fine { font-size: 13px; }
+#gear-pop .fine, #gear-pop .phone-msg { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 분류 추가·지우기 팝업(+), 지도 왼쪽 '분류 편집' — 설정처럼 큰 글씨 */
+#cat-pop { width: min(420px, calc(100vw - 32px)); padding: 22px; gap: 14px; max-height: calc(100vh - 150px); overflow-y: auto; }
+#cat-pop .pop-h { font-size: 18px; color: var(--t3); }
+#cat-pop input, #cat-pop select { height: 48px; font-size: 19px; }
+#cat-pop select { padding: 0 10px; border-radius: 12px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: 19px; }
+#cat-pop .pill { height: 46px; font-size: 19px; }
+#cat-pop > * { flex-shrink: 0; }   /* 스크롤되는 팝업에서 입력칸이 눌리지 않게 */
+.cat-list { display: flex; flex-direction: column; gap: 2px; }
+.cl-group summary { list-style: none; cursor: pointer; } .cl-group summary::-webkit-details-marker { display: none; }
+.cl-caret { width: 14px; flex-shrink: 0; color: var(--t3); transition: transform .2s var(--ease); display: inline-block; }
+.cl-group[open] .cl-caret { transform: rotate(90deg); }
+.cl-row { display: flex; align-items: center; gap: 10px; min-height: 46px; font-size: 19px; }
+.cl-row.sub { padding-left: 24px; font-size: 17px; color: var(--t2); min-height: 40px; }
+.cl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-n { color: var(--t3); font-size: 16px; }
+.cl-del { height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--t2); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.cl-del:hover { color: var(--t1); border-color: var(--t3); }
+.cl-del.armed { color: #FF8A80; border-color: rgba(255,138,128,0.5); }
+.mcat-edit { margin-top: 10px; padding: 6px 16px; border: 0; background: transparent; color: var(--t3); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.mcat-edit:hover { color: var(--t1); }
+#cat-pop.left { right: auto; top: 84px; max-height: calc(100vh - 108px); }

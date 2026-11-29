@@ -39,6 +39,17 @@ class RuleEnricher:
         self.rules.append((cat, sub, [(key, _matcher(key))]))
         self.user.add((cat, sub))
 
+    def remove_rules(self, pairs) -> None:
+        """지운 분류의 규칙을 뺌(남겨 두면 그 분류 낱말이 점수를 가져가 '기타'로 떨어짐)."""
+        gone = set(pairs)
+        self.rules = [r for r in self.rules if (r[0], r[1]) not in gone]
+        self.user -= gone
+
+    def keep_only(self, pairs) -> None:
+        """켤 때: 지금 있는 분류의 규칙만 남김(기본 분류를 지웠으면 그 규칙도 빠짐)."""
+        have = set(pairs)
+        self.rules = [r for r in self.rules if (r[0], r[1]) in have]
+
     def enrich(self, title: str, text: str) -> Enrichment:
         t, b = normalize(title), normalize(text)
         scored = []

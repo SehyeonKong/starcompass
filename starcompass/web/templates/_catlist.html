@@ -1,0 +1,14 @@
+{# + 팝업 아래: 분류 목록과 지우기(두 번 눌러야 지움, 자료는 옮김). 소분류는 접어 둠 #}
+{% macro del(r) %}{% if r.can %}<button type="button" class="cl-del" data-cat-del="{{ r.id }}" data-cat-name="{{ r.name }}" data-cat-n="{{ r.n }}" data-cat-to="{{ r.to }}" data-cat-top="{{ 1 if r.top else 0 }}" aria-label="{{ r.name }} 지우기">지우기</button>{% endif %}{% endmacro %}
+<div class="cat-list">
+  {% for g in groups %}
+  {% if g.subs %}
+  <details class="cl-group">
+    <summary class="cl-row"><span class="cl-caret" aria-hidden="true">›</span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ del(g) }}</summary>
+    {% for s in g.subs %}<div class="cl-row sub"><span class="cl-name">{{ s.name }}</span><span class="cl-n num">{{ s.n }}</span>{{ del(s) }}</div>{% endfor %}
+  </details>
+  {% else %}
+  <div class="cl-row"><span class="cl-caret" aria-hidden="true"></span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ del(g) }}</div>
+  {% endif %}
+  {% endfor %}
+</div>

@@ -103,6 +103,20 @@ def test_add_category_api_and_graph(client):
     assert client.app.state.store.get(iid)["cat_name"] == "독서"
 
 
+def test_delete_category_api(client):
+    made = client.post("/api/categories", data={"name": "드르렁이야"}).json()
+    iid = client.post("/api/text", data={"text": "드르렁이야 메모\n코 골기"}).json()["id"]
+    lst = client.get("/f/catlist").text
+    assert "드르렁이야" in lst and f'data-cat-del="{made["id"]}"' in lst and 'data-cat-to="기타"' in lst
+    etc = next(c for c in client.app.state.store.tree() if c["name"] == "기타")
+    assert f'data-cat-del="{etc["id"]}"' not in lst                                   # 기타는 지우기 버튼 없음
+    r = client.post(f"/api/categories/{made['id']}/delete").json()
+    assert r["moved"] == 1 and r["to"] == "기타"
+    assert all(c["name"] != "드르렁이야" for c in client.get("/api/graph").json()["categories"])
+    assert client.app.state.store.get(iid)["cat_name"] == "기타"
+    assert client.post(f"/api/categories/{etc['id']}/delete").status_code == 400
+
+
 def test_sub_drawer_lists_items(client):
     iid = client.post("/api/text", data={"text": "요리 레시피 메모\n된장찌개 비율"}).json()["id"]
     sub = client.app.state.store.get(iid)["sub_id"]

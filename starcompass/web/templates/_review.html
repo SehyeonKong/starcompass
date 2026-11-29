@@ -1,3 +1,18 @@
+{% if to_phone %}
+<form class="phone-ask" aria-label="아이폰 달력에 넣기">
+  <input type="hidden" name="ids" value="{{ to_phone|map(attribute='id')|join(',') }}">
+  <p class="phone-ask-h">LMS 마감 <span class="num">{{ to_phone|length }}</span>개, 아이폰 달력에 넣을까요?</p>
+  <ul class="phone-ask-list">
+    {% for e in to_phone[:5] %}<li><span class="num">{{ e.start_at|md }}</span><span>{{ e.title }}</span></li>{% endfor %}
+    {% if to_phone|length > 5 %}<li class="dim">외 {{ to_phone|length - 5 }}개</li>{% endif %}
+  </ul>
+  <div class="phone-ask-row">
+    <span class="fine">‘스타컴퍼스’ 달력에만 · 하루 전 9시, 3시간 전 알림</span>
+    <button class="pill" type="button" hx-post="/phone/lms" hx-include="closest form" hx-vals='{"ok": 0}' hx-swap="none">안 넣기</button>
+    <button class="pill accent" type="button" hx-post="/phone/lms" hx-include="closest form" hx-vals='{"ok": 1}' hx-swap="none">넣기</button>
+  </div>
+</form>
+{% endif %}
 {% if dl %}
 <div class="dl-list">
 {% for d in dl %}
@@ -32,7 +47,7 @@
 </form>
 {% endfor %}
 {% endif %}
-{% if not dl and not items %}
+{% if not dl and not items and not to_phone %}
 <div class="nothing big">
   <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="1"/><path d="M9 14.5l3.4 3.4L19.5 10" fill="none" stroke="#F2C46D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   <span>확인할 게 없어요</span>

@@ -74,7 +74,8 @@ class Store:
             db.executescript(SCHEMA)
             # 예전 DB에 새 칸 붙이기(프로토타입용 간단 이전)
             cols = {r[1] for r in db.execute("PRAGMA table_info(events)")}
-            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'event'"), ("done_at", "REAL"), ("item_id", "INTEGER")):
+            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'event'"), ("done_at", "REAL"), ("item_id", "INTEGER"),
+                             ("push_id", "TEXT"), ("push_hash", "TEXT"), ("push_state", "TEXT")):   # 아이폰 '스타컴퍼스' 달력에 넣은 사본
                 if col not in cols:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
@@ -82,6 +83,16 @@ class Store:
                     cid = db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(NULL, ?, ?)", (cat.name, ci)).lastrowid
                     for si, sub in enumerate(cat.subs):
                         db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(?, ?, ?)", (cid, sub.name, si))
+            # 대분류 색 번호: 한 번 정하면 그대로(다른 분류를 지워도 색이 밀리지 않게). 예전 DB는 지금 보이는 순서대로
+            if "color" not in {r[1] for r in db.execute("PRAGMA table_info(categories)")}:
+                db.execute("ALTER TABLE categories ADD COLUMN color INTEGER")
+            tops = db.execute("SELECT id, color FROM categories WHERE parent_id IS NULL ORDER BY sort, id").fetchall()
+            used = {r["color"] for r in tops if r["color"] is not None}
+            for i, r in enumerate(tops):
+                if r["color"] is None:
+                    col = i if i not in used else next(k for k in range(64) if k not in used)
+                    used.add(col)
+                    db.execute("UPDATE categories SET color = ? WHERE id = ?", (col, r["id"]))
 
     @contextmanager
     def conn(self):
@@ -101,7 +112,8 @@ class Store:
         with self.conn() as db:
             rows = db.execute("SELECT * FROM categories ORDER BY sort, id").fetchall()
             counts = {r["sub_id"]: r["n"] for r in db.execute("SELECT sub_id, COUNT(*) n FROM item_view GROUP BY sub_id")}
-        cats = [dict(id=r["id"], name=r["name"], subs=[]) for r in rows if r["parent_id"] is None]
+        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", subs=[])
+                for r in rows if r["parent_id"] is None]
         by_id = {c["id"]: c for c in cats}
         for r in rows:
             if r["parent_id"] is not None and r["parent_id"] in by_id:
@@ -132,13 +144,61 @@ class Store:
             if parent_id is None and db.execute("SELECT COUNT(*) FROM categories WHERE parent_id IS NULL").fetchone()[0] >= 12:
                 raise ValueError("대분류는 12개까지예요")
             sort = db.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM categories WHERE parent_id IS ?", (parent_id,)).fetchone()[0]
-            cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by) VALUES(?,?,?,'user')", (parent_id, name, sort)).lastrowid
+            color = None
+            if parent_id is None:   # 비어 있는 색 중 첫 번째
+                used = {r[0] for r in db.execute("SELECT color FROM categories WHERE parent_id IS NULL AND color IS NOT NULL")}
+                color = next(k for k in range(64) if k not in used)
+            cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by, color) VALUES(?,?,?,'user',?)",
+                             (parent_id, name, sort, color)).lastrowid
             sub = cid
             if parent_id is None:
                 sub = db.execute("INSERT INTO categories(parent_id, name, sort, created_by) VALUES(?,?,0,'user')", (cid, "모음")).lastrowid
             cat_name = name if parent_id is None else db.execute("SELECT name FROM categories WHERE id = ?", (parent_id,)).fetchone()[0]
             sub_name = "모음" if parent_id is None else name
         return dict(id=cid, sub_id=sub, cat=cat_name, sub=sub_name, top=parent_id is None)
+
+    def delete_category(self, cid: int, now: float) -> dict:
+        """분류 지우기. 자료는 지우지 않고 옮김: 대분류 → '기타 › 모음', 소분류 → 같은 대분류의 '모음'(없으면 첫 소분류).
+        '기타 › 모음'(갈 곳 없는 자료가 모이는 곳)과 대분류의 마지막 소분류는 지우지 않음."""
+        with self.conn() as db:
+            row = db.execute("SELECT * FROM categories WHERE id = ?", (cid,)).fetchone()
+            if not row:
+                raise ValueError("없는 분류예요")
+            fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
+                            "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
+            top = row["parent_id"] is None
+            if fb and cid in (fb["id"], fb["parent_id"]):
+                raise ValueError(f"‘{FALLBACK[0]}’는 갈 곳 없는 자료가 모이는 곳이라 지울 수 없어요")
+            if top:
+                subs = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id = ?", (cid,))]
+                target, to = fb["id"], FALLBACK[0]
+            else:
+                sib = db.execute("SELECT id, name FROM categories WHERE parent_id = ? AND id != ? ORDER BY sort, id",
+                                 (row["parent_id"], cid)).fetchall()
+                if not sib:
+                    raise ValueError("마지막 소분류는 지울 수 없어요. 대분류를 지워 주세요")
+                dest = next((r for r in sib if r["name"] == "모음"), sib[0])
+                parent = db.execute("SELECT name FROM categories WHERE id = ?", (row["parent_id"],)).fetchone()["name"]
+                subs, target, to = [cid], dest["id"], f"{parent} › {dest['name']}"
+            target_cat = db.execute("SELECT parent_id FROM categories WHERE id = ?", (target,)).fetchone()["parent_id"]
+            gone = subs + ([cid] if top else [])
+            qs = ",".join("?" * len(gone))
+            sq = ",".join("?" * len(subs)) or "NULL"
+            moved = [r["id"] for r in db.execute(f"SELECT id FROM item_view WHERE sub_id IN ({sq})", subs)]
+            for iid in moved:
+                db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?, 'category_id', ?, ?)",
+                           (iid, str(target), now))
+            db.execute(f"UPDATE enrichments SET category_id = ? WHERE category_id IN ({qs})", (target, *gone))
+            db.execute(f"DELETE FROM field_overrides WHERE field = 'category_id' AND value IN ({qs})", tuple(str(g) for g in gone))
+            pairs = [(row["name"], r["name"]) for r in db.execute(f"SELECT name FROM categories WHERE id IN ({sq})", subs)] if top else \
+                [(parent, row["name"])]
+            db.execute(f"DELETE FROM categories WHERE id IN ({sq})", subs)
+            if top:
+                db.execute("DELETE FROM categories WHERE id = ?", (cid,))
+        for iid in moved:
+            self.reindex(iid)    # 검색 색인의 분류 경로도 바꿈
+        return dict(name=row["name"], top=top, moved=len(moved), to=to, pairs=pairs, items=moved,
+                    target_sub=target, target_cat=target_cat)   # 화면: 자료가 날아갈 곳
 
     def user_subs(self) -> list[tuple[str, str]]:
         with self.conn() as db:

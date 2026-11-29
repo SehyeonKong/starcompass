@@ -19,7 +19,7 @@
 <div class="day">
   <p class="day-h">{{ m.day_label }}</p>
   {% for e in m.events %}
-  <button type="button" class="ev{% if e.kind == 'deadline' %} due{% endif %}{% if e.done_at %} done{% endif %}" data-event="{{ e.id }}"><span class="ev-time num">{{ '마감' if e.kind == 'deadline' and e.all_day else e.time }}</span><span class="ev-title">{{ e.title }}</span>{% if e.provider == 'lms' %}<span class="ev-src">LMS</span>{% endif %}</button>
+  <button type="button" class="ev{% if e.kind == 'deadline' %} due{% endif %}{% if e.done_at %} done{% endif %}" data-event="{{ e.id }}"><span class="ev-time num">{{ '마감' if e.kind == 'deadline' and e.all_day else e.time }}</span><span class="ev-title">{{ e.title }}</span>{% if e.provider == 'lms' %}<span class="ev-src">LMS</span>{% elif e.provider == 'icloud' %}<span class="ev-src">아이폰</span>{% endif %}</button>
   {% endfor %}
   <form class="ev-add" id="ev-add">
     <label for="ev-text" class="sr">일정 추가</label>

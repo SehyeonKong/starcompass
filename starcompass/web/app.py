@@ -24,13 +24,16 @@ from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
 from ..adapters.instagram import InstagramGalleryDl
+from ..adapters.mac_calendar import MacCalendar
 from ..adapters.mac_notify import MacNotifier
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
-from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
 from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep
 from ..inbox import Inbox, default_dir as default_inbox_dir
+from ..phonecal import PhoneCalendar
+from ..ports import CalendarError
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..store import Store
@@ -42,7 +45,7 @@ GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
-               inbox_dir: str | None = None, notifier=None) -> FastAPI:
+               inbox_dir: str | None = None, notifier=None, device_calendar=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -62,6 +65,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
             store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
 
+    if hasattr(ingest.enricher, "keep_only"):
+        ingest.enricher.keep_only((c["name"], sb["name"]) for c in store.tree() for sb in c["subs"])
     if hasattr(ingest.enricher, "add_rule"):
         for c, s in store.user_subs():
             ingest.enricher.add_rule(c, s)
@@ -99,6 +104,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             brief.start("weekly", bg, notify=True)
     app_tick = assistant_tick
 
+    # 아이폰 달력(맥 캘린더 = iCloud) — 시험에선 가짜를 줌, 앱에선 '스타컴퍼스 달력' 도우미
+    device = device_calendar or (MacCalendar(os.path.join(data_dir, "bin")) if background and sys.platform == "darwin" else None)
+    phone = PhoneCalendar(store, clock, device) if device else None
+    phone_wake = threading.Event()
+
+    def phone_kick() -> None:
+        """스타컴퍼스에서 일정이 바뀌면 곧바로 아이폰에도(1분마다 기다리지 않고)."""
+        if phone and phone.on():
+            phone_wake.set()
+
     # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
     in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background else None)
     inbox = Inbox(in_dir, ingest, clock) if in_dir else None
@@ -133,6 +148,25 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                         return
             threading.Thread(target=assistant_loop, daemon=True, name="비서").start()
 
+            if phone:
+                def phone_loop():                     # 아이폰 달력: 3분마다, 스타컴퍼스에서 바꾸면 바로
+                    first = True
+                    while True:
+                        if not first and phone_wake.wait(180) and stop.is_set():
+                            return
+                        if stop.is_set():
+                            return
+                        first = False
+                        phone_wake.clear()
+                        if phone.on():
+                            try:
+                                phone.sync()
+                            except CalendarError as e:
+                                phone._set("note", f"실패: {e}")
+                            except Exception:
+                                log.exception("아이폰 달력 맞추기 실패")
+                threading.Thread(target=phone_loop, daemon=True, name="아이폰 달력").start()
+
             if inbox:
                 inbox.ensure()
 
@@ -146,12 +180,14 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 threading.Thread(target=watch, daemon=True, name="받은 폴더").start()
         yield
         stop.set()
+        phone_wake.set()
         if pool:
             pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
     app.state.tick = app_tick
+    app.state.phone = phone
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     static_dir = os.path.join(HERE, "static")
@@ -161,6 +197,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl.env.filters["mdtext"] = render_md
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
     tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
+    tpl.env.filters["hm"] = lambda ts: time.strftime("%H:%M", time.localtime(ts)) if ts else ""
     tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
     tpl.env.filters["size"] = lambda n: "" if not n else f"{n / 1024:.0f}KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f}MB"
 
@@ -189,17 +226,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                              ev_kind=pl.get("kind", "event"), **dday(due, now)))
         for e in store.deadlines(now - 3 * 86400, now + 60 * 86400):
             rows.append(dict(kind="deadline", id=e["id"], title=e["title"], due=e["start_at"], item_id=e["item_id"],
-                             src="LMS" if e["provider"] == "lms" else "", ev_kind="deadline", **dday(e["start_at"], now)))
+                             src={"lms": "LMS", "icloud": "아이폰"}.get(e["provider"], ""), ev_kind="deadline", **dday(e["start_at"], now)))
         rows.sort(key=lambda r: r["due"])
         return rows
 
     def check_count(rows=None) -> int:
         rows = check_list() if rows is None else rows
-        return store.counts()["review"] + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+        waiting = 1 if phone and phone.lms_waiting() else 0      # 'LMS 마감을 아이폰에 넣을까요' 카드
+        return store.counts()["review"] + waiting + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
 
     def ctx(request: Request, **kw):
         tree = store.tree()
-        cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
+        cat_idx = {c["id"]: c["color"] % 12 for c in tree}   # 지도와 같은 카테고리 색(분류마다 정해진 색 번호)
         return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
 
     # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------
@@ -225,7 +263,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
         st = lms.status()
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status()))
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status(),
+                                                                phone=phone.state() if phone else None))
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):
@@ -311,7 +350,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):
-        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True), dl=check_list()))
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True), dl=check_list(),
+                                                                 to_phone=phone.lms_waiting() if phone else []))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
     def item_fragment(request: Request, iid: int):
@@ -406,6 +446,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
     def proposal_ok(pid: int):
         deadlines.approve(pid)
+        phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
 
     @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
@@ -416,6 +457,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/events/{eid}/done", response_class=HTMLResponse)
     def event_done(eid: int, undo: int = Form(0)):
         store.update_event(eid, clock.now(), done_at=None if undo else clock.now())
+        phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
 
     @app.post("/api/lms")
@@ -438,27 +480,92 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    # ---------- 아이폰 달력 ----------
+    def need_phone() -> PhoneCalendar:
+        if not phone:
+            raise HTTPException(404, "이 맥에선 아이폰 달력을 쓸 수 없어요")
+        return phone
+
+    @app.get("/f/phone", response_class=HTMLResponse)
+    def phone_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_phone.html", ctx(request, phone=need_phone().state()))
+
+    @app.post("/api/phone/connect")
+    def phone_connect():
+        """맥 '캘린더 접근' 허용 창 → 사용자가 허용하면 켜고 바로 맞춤(답할 때까지 기다림)."""
+        try:
+            return need_phone().connect()
+        except CalendarError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/phone/sync")
+    def phone_sync():
+        try:
+            need_phone().sync()
+        except CalendarError as e:
+            raise HTTPException(400, str(e))
+        return phone.state()
+
+    @app.post("/api/phone/off")
+    def phone_off():
+        need_phone().disconnect()
+        return phone.state()
+
+    @app.post("/api/phone/push")
+    def phone_push(on: str = Form("")):
+        need_phone().set_push(bool(on))
+        return phone_sync()
+
+    @app.post("/api/phone/cals")
+    def phone_cals(shown: list[str] = Form([])):
+        need_phone().set_shown(shown)
+        return phone_sync()
+
+    @app.post("/api/phone/settings")
+    def phone_settings():
+        """권한을 껐을 때: 시스템 설정 › 개인정보 보호 › 캘린더를 엶."""
+        subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"], check=False, timeout=10)
+        return {"ok": True}
+
+    @app.post("/phone/lms", response_class=HTMLResponse)
+    def phone_lms(ids: str = Form(""), ok: int = Form(0)):
+        """확인 탭: 미리 본 LMS 마감만 아이폰 '스타컴퍼스' 달력에 넣기(또는 이번 것들은 안 넣기)."""
+        n = need_phone().decide_lms([int(x) for x in re.findall(r"\d+", ids)], bool(ok))
+        if n and ok:
+            phone_kick()
+        return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
+
     @app.post("/api/events")
     def add_event(text: str = Form(...), day: str = Form("")):
         try:
-            return cal.quick_add(text, day)
+            r = cal.quick_add(text, day)
         except ValueError as ex:
             raise HTTPException(400, str(ex))
+        phone_kick()
+        return r
 
     @app.post("/events/{eid}", response_class=HTMLResponse)
     def update_event(request: Request, eid: int, title: str = Form(""), day: str = Form(...), start: str = Form(""),
                      end: str = Form(""), all_day: str = Form(""), note: str = Form("")):
+        ev = store.get_event(eid)
+        if ev and ev["provider"] == "icloud":
+            raise HTTPException(400, "아이폰 일정은 아이폰 달력에서 고쳐요")
         try:
             cal.update(eid, title, day, start, end, bool(all_day), note)
         except ValueError:
             raise HTTPException(400, "날짜나 시간이 이상해요")
+        phone_kick()
         r = event_fragment(request, eid)
         r.headers["HX-Trigger"] = "sc-cal"
         return r
 
     @app.post("/events/{eid}/delete", response_class=HTMLResponse)
     def delete_event(eid: int):
+        ev = store.get_event(eid)
+        if ev and ev["provider"] == "icloud":
+            raise HTTPException(400, "아이폰 일정은 아이폰 달력에서 지워요")
         store.delete_event(eid, clock.now())
+        phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-cal": true, "sc-close": true}'})
 
     @app.get("/items/{iid}")
@@ -587,6 +694,32 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if hasattr(ingest.enricher, "add_rule"):
             ingest.enricher.add_rule(made["cat"], made["sub"])
         return made
+
+    @app.post("/api/categories/{cid}/delete")
+    def delete_category(cid: int):
+        """분류 지우기: 자료는 '기타'(소분류면 같은 대분류의 '모음')로 옮기고 분류만 지움."""
+        try:
+            r = store.delete_category(cid, clock.now())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if hasattr(ingest.enricher, "remove_rules"):
+            ingest.enricher.remove_rules(r["pairs"])
+        return r
+
+    @app.get("/f/catlist", response_class=HTMLResponse)
+    def cat_list(request: Request):
+        """+ 팝업 아래 분류 목록: 지우면 자료가 어디로 가는지 함께."""
+        groups = []
+        for c in store.tree():
+            subs = []
+            if len(c["subs"]) > 1:   # 소분류가 '모음' 하나뿐이면 대분류로 지우면 됨
+                for sb in c["subs"]:
+                    others = [x for x in c["subs"] if x["id"] != sb["id"]]
+                    dest = next((x for x in others if x["name"] == "모음"), others[0])
+                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False,
+                                     can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs))
+        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups))
 
     @app.post("/api/seed")
     def seed_examples():

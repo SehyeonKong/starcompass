@@ -341,7 +341,7 @@ class Graph:
         tags = {s.name: list(s.keywords[:3]) for c in DEFAULT_TREE for s in c.subs}
         cats = []
         for ci, c in enumerate(tree):
-            cats.append(dict(id=f"c{c['id']}", name=c["name"],
+            cats.append(dict(id=f"c{c['id']}", name=c["name"], color=c["color"], user=c["user"],
                              subs=[dict(id=s["id"], name=s["name"], tags=tags.get(s["name"], []), items=by_sub.get(s["id"], [])) for s in c["subs"]]))
         return dict(today=time.strftime("%Y-%m-%d", time.localtime(now)), categories=cats, bundles=[], live=True)
 
