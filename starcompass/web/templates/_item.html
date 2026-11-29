@@ -1,72 +1,103 @@
 {% set tc = type_code(it.kind, it.file_name) %}
 {% set ext = (it.file_name.rsplit('.', 1)[-1]|upper) if it.file_name and '.' in it.file_name else '' %}
-<article class="sheet" data-item-id="{{ it.id }}">
-  <p class="crumb">
-    <span class="shape {{ tc }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
-    <span>{{ it.cat_name }}</span>{% if it.sub_name and it.sub_name != '모음' %}<span class="crumb-sep" aria-hidden="true">›</span><span>{{ it.sub_name }}</span>{% endif %}
-    {% if it.private %}<span class="tag">비공개</span>{% endif %}
-  </p>
-
-  <form hx-post="/items/{{ it.id }}/title" hx-target="#drawer-body" hx-trigger="change">
-    <label for="d-title" class="sr">제목</label>
-    <textarea id="d-title" name="title" class="sheet-title" rows="2">{{ it.title }}</textarea>
-  </form>
-  <p class="facts"><span class="num">{{ it.created_at|md }}</span></p>
-
-  {% if it.working %}<p class="live"><i aria-hidden="true"></i>정리 중</p>{% endif %}
-  {% if it.summary %}<p class="lead">{{ it.summary }}</p>{% endif %}
-  {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">{% endif %}
-
-  <div class="acts">
-    {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
-    {% elif it.file_path %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">원본 열기 <span aria-hidden="true">↗</span></a>{% endif %}
-    {% if not it.private and (it.text or it.note) %}<button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">Claude 정리</button>{% endif %}
-    <button class="btn-sub" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>
+{% set host = (it.source_url.split('/')[2] if it.source_url and it.source_url.count('/') >= 2 else '')|replace('www.', '') %}
+{% set can_ask = not it.private and (it.text or it.note) %}
+{% set title_n = (it.title or '').strip() %}
+{% set raw_body = (it.text or '').strip() %}
+{% set parts = raw_body.split('\n', 1) %}
+{% set body_txt = (parts[1] if parts|length > 1 else '').strip() if parts[0].lstrip('#').strip() == title_n else raw_body %}
+{% set show_txt = body_txt if body_txt and body_txt != title_n else (it.summary or '').lstrip('#').strip() %}
+{% set opener = it.kind == 'link' or it.file_path %}
+<article class="sheet it" data-item-id="{{ it.id }}">
+  <div class="it-head">
+    <p class="crumb">
+      <span class="shape {{ tc }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
+      <span>{{ it.cat_name }}</span>{% if it.sub_name and it.sub_name != '모음' %}<span class="crumb-sep" aria-hidden="true">›</span><span>{{ it.sub_name }}</span>{% endif %}
+      {% if it.private %}<span class="tag">비공개</span>{% endif %}
+    </p>
+    <button class="round opts-btn{% if it.needs_review %} dot{% endif %}" type="button" data-opts aria-label="옵션: 분류·메모·삭제" title="옵션 (분류·메모·삭제)">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="2.5" cy="7" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="11.5" cy="7" r="1.2"/></svg>
+    </button>
   </div>
 
-  {% if not it.private and (it.text or it.note) %}
-  <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
-    <label for="d-ask" class="sr">이 자료에 묻기</label>
-    <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
-  </form>
-  {% endif %}
-  <div id="item-ask"></div>
+  <div class="it-main">
+    <form hx-post="/items/{{ it.id }}/title" hx-target="#drawer-body" hx-trigger="change">
+      <label for="d-title" class="sr">제목</label>
+      <textarea id="d-title" name="title" class="sheet-title" rows="2">{{ it.title }}</textarea>
+    </form>
+    <p class="facts">
+      <span class="num">{{ it.created_at|md }}</span>
+      {% if it.extract_method == 'instagram' %}<span>인스타</span>{% elif host %}<span>{{ host }}</span>{% elif ext %}<span>{{ ext }}</span>{% endif %}
+      {% if it.extract_method == 'instagram' and it.extract_note %}<span>{{ it.extract_note }}</span>{% endif %}
+      {% if it.error %}<span>본문 못 가져옴</span>{% endif %}
+      {% if it.working %}<span class="live"><i aria-hidden="true"></i>정리 중</span>{% endif %}
+    </p>
 
-  {% if it.text and it.text.strip() != it.title.strip() %}
-  <details class="body-box" open><summary>본문</summary><div>{{ it.text }}</div></details>
-  {% endif %}
+    {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">
+    {% elif it.file_path and it.kind == 'link' and (it.mime or '').startswith('image/') %}<img class="sheet-photo" src="/items/{{ it.id }}/cover" alt="">{% endif %}
 
-  {% if it.needs_review %}
-  <form class="notice" hx-post="/items/{{ it.id }}/ok" hx-target="#drawer-body">
-    <span>분류 확인</span>
-    <button class="btn-sub small" type="submit">맞아요</button>
-  </form>
-  {% endif %}
+    {% if show_txt %}
+    <div class="read" data-clamp>
+      <div class="read-txt">{{ show_txt|mdtext }}</div>
+      <button type="button" class="read-more" data-more hidden>더 보기</button>
+    </div>
+    {% endif %}
 
-  <div class="props">
-    <form class="prop" hx-post="/items/{{ it.id }}/move" hx-target="#drawer-body" hx-trigger="change">
-      <label for="d-sub" class="sr">분류</label>
+    {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
+
+    {% if can_ask %}
+    <div class="ask-box">
+      <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+        <label for="d-ask" class="sr">이 자료에 묻기</label>
+        <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
+      </form>
+      <div class="ask-chips">
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">요약</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "쉽게 설명해줘"}' hx-target="#item-ask" hx-swap="innerHTML">쉽게 설명</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "여기서 내가 할 일이나 기억할 것만 뽑아줘"}' hx-target="#item-ask" hx-swap="innerHTML">할 일</button>
+      </div>
+    </div>
+    {% endif %}
+    <div id="item-ask"></div>
+
+    {% if opener %}
+    <div class="it-foot">
+      {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
+      {% else %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">열기 <span aria-hidden="true">↗</span></a>
+      <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/reveal" hx-swap="none">파일 위치</button>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="it-opts" hidden>
+    <button type="button" class="opts-back" data-opts><span aria-hidden="true">←</span> 옵션</button>
+
+    {% if it.needs_review %}
+    <form class="notice" hx-post="/items/{{ it.id }}/ok" hx-target="#drawer-body">
+      <span>이 분류가 맞나요?</span>
+      <button class="btn-sub small" type="submit">맞아요</button>
+    </form>
+    {% endif %}
+
+    <form class="opt" hx-post="/items/{{ it.id }}/move" hx-target="#drawer-body" hx-trigger="change">
+      <label for="d-sub" class="opt-k">분류</label>
       <select id="d-sub" name="sub_id">
         {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}
       </select>
     </form>
-    {% if it.tags %}
-    <div class="prop"><div class="chips">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div></div>
-    {% endif %}
-    <form class="prop top" hx-post="/items/{{ it.id }}/note" hx-target="#drawer-body" hx-trigger="change">
-      <label for="d-note" class="sr">메모</label>
-      <textarea id="d-note" name="body" rows="2" placeholder="메모">{{ it.note or '' }}</textarea>
+
+    <form class="opt" hx-post="/items/{{ it.id }}/note" hx-target="#drawer-body" hx-trigger="change">
+      <label for="d-note" class="opt-k">메모</label>
+      <textarea id="d-note" name="body" rows="3" placeholder="내 메모">{{ it.note or '' }}</textarea>
     </form>
+
+    {% if it.tags %}
+    <div class="opt"><span class="opt-k">태그</span><div class="chips">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div></div>
+    {% endif %}
+
+    <div class="opt opt-row">
+      <button class="btn-sub small" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>
+      <form hx-post="/items/{{ it.id }}/delete" hx-swap="none"><button class="btn-sub small danger" type="submit" data-two-step>삭제</button></form>
+    </div>
   </div>
-
-  {% if it.error %}<p class="fine">본문 못 가져옴</p>{% elif it.extract_note and not it.text %}<p class="fine">글 없음</p>{% endif %}
-
-  {% if related %}
-  <section class="rel">
-    <h3>같은 분류</h3>
-    {% for r in related[:3] %}<button type="button" class="rel-item" data-item="{{ r.id }}"><span class="shape {{ type_code(r.kind, r.file_name) }} c{{ cat_idx.get(r.cat_id, 0) }}" aria-hidden="true"></span><span>{{ r.title }}</span></button>{% endfor %}
-  </section>
-  {% endif %}
-
-  <form class="del" hx-post="/items/{{ it.id }}/delete" hx-swap="none"><button class="textbtn danger" type="submit" data-two-step>삭제</button></form>
 </article>

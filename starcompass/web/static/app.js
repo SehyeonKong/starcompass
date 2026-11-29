@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var body = document.body;
   var prefs = JSON.parse(body.dataset.prefs || '{}');
-  var view = { shape: prefs.shape || 'solar', look: prefs.look || 'rich' };
+  var view = { shape: prefs.shape || 'solar', look: 'rich' };   // 화려하게 고정(11/26 사용자)
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
   var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
@@ -14,6 +14,7 @@
   function show(tab, opts) {
     opts = opts || {};
     body.dataset.tab = tab;
+    if (tab !== 'map' && !$('map-list').hidden) setList(false);
     TABS.forEach(function (t) {
       $('t-' + t).setAttribute('aria-selected', String(t === tab));
       $('p-' + t).hidden = t !== tab;
@@ -133,6 +134,7 @@
     if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
   });
   $('find-home').addEventListener('click', resetFind);
+  if ($('inbox-open')) $('inbox-open').addEventListener('click', function () { fetch('/api/inbox/open', { method: 'POST' }); });
   $('scope-chip').addEventListener('click', clearScope);
   $('answer-box').addEventListener('click', function (e) {   // 답 속 [1]·[E2]를 누르면 그 근거를 엶
     var c = e.target.closest('.cite'); if (!c) return;
@@ -157,7 +159,33 @@
 
   /* ---------- 서랍(자료 하나) ---------- */
   var fromSub = null;   // 지도에서 소분류 → 자료로 들어왔으면 {id, name}
+  var optsFor = null;   // 옵션을 열어 둔 자료 — 분류·메모를 바꿔 다시 그려도 옵션 화면 유지
+  function setOpts(sheet, open) {
+    if (!sheet) return;
+    sheet.querySelector('.it-main').hidden = open; sheet.querySelector('.it-opts').hidden = !open;
+    optsFor = open ? sheet.dataset.itemId : null;
+    $('drawer').scrollTop = 0;
+  }
+  function clampRead(root) {   // 내용이 길면 접고 '더 보기'
+    root.querySelectorAll('[data-clamp]').forEach(function (r) {
+      var t = r.querySelector('.read-txt'), b = r.querySelector('[data-more]');
+      var lh = parseFloat(getComputedStyle(t).lineHeight) || 28;
+      if (t.scrollHeight > lh * 8) { r.classList.add('clamped'); b.hidden = false; }
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-more]'); if (!b) return;
+    var r = b.closest('[data-clamp]'), open = r.classList.toggle('clamped');
+    b.textContent = open ? '더 보기' : '접기';
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.detail.target.id !== 'drawer-body') return;
+    clampRead(e.detail.target);
+    var sh = e.detail.target.querySelector('.it');
+    if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
+  });
   function openDrawer(id, sub) {
+    optsFor = null;
     fromSub = sub || null;
     $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
     $('drawer').hidden = false; body.classList.add('drawer-open');
@@ -204,6 +232,8 @@
     if (v) { runSearch('', v.getAttribute('data-view')); return; }
     var m = e.target.closest('[data-show-on-map]');
     if (m) { var ref = Number(m.getAttribute('data-show-on-map')); show('map'); if (ctrl) ctrl.showRef(ref); return; }
+    var op = e.target.closest('[data-opts]');   // 자료 서랍: 옵션(분류·메모·삭제) ↔ 보기
+    if (op) { var sh = op.closest('.it'); setOpts(sh, sh.querySelector('.it-opts').hidden); return; }
     var two = e.target.closest('[data-two-step]');
     if (two && !two.dataset.armed) {
       e.preventDefault(); two.dataset.armed = '1'; two.textContent = '한 번 더 누르면 삭제';
@@ -304,6 +334,42 @@
     }).catch(function (e2) { toast(e2.message); });
   });
 
+  /* ---------- 지도 옆 '목록으로 보기' (많아지면 지도만으로 찾기 어려우니) ---------- */
+  function listOpen() { return !$('map-list').hidden; }
+  function loadList() { htmx.ajax('GET', '/f/maplist', { target: '#list-body', swap: 'innerHTML' }); }
+  function setList(open) {
+    $('map-list').hidden = !open; body.classList.toggle('list-open', open);
+    $('list-btn').setAttribute('aria-expanded', String(open));
+    if (open) { closeCatPop(); loadList(); }
+  }
+  $('list-btn').addEventListener('click', function () { setList(!listOpen()); });
+  $('list-close').addEventListener('click', function () { setList(false); });
+  document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(loadList, 300); });
+  $('list-body').addEventListener('input', function (e) {   // 제목으로 거르기: 맞는 것만 보이고 그 묶음은 펼침
+    if (e.target.id !== 'list-filter') return;
+    var q = e.target.value.trim().toLowerCase(), any = false;
+    $('list-body').querySelectorAll('.ls').forEach(function (ls) {
+      var n = 0;
+      ls.querySelectorAll('.sub-item').forEach(function (b) { var hit = !q || b.dataset.t.indexOf(q) >= 0; b.hidden = !hit; if (hit) n++; });
+      ls.hidden = !n; if (q && n) ls.open = true;
+      if (!ls.dataset.wasOpen) ls.dataset.wasOpen = ls.open ? '1' : '0';
+      if (!q) ls.open = ls.dataset.wasOpen === '1';
+      any = any || n > 0;
+    });
+    $('list-body').querySelectorAll('.lc').forEach(function (lc) { var vis = !!lc.querySelector('.ls:not([hidden])'); lc.hidden = !vis; if (q && vis) lc.open = true; });
+    $('list-none').hidden = any;
+  });
+
+  /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
+  document.addEventListener('wheel', function (e) {
+    if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea')) return;   // 제 스크롤이 있는 곳은 그대로
+    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll');
+    if (!sc || sc.scrollHeight <= sc.clientHeight) return;
+    sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
@@ -312,6 +378,7 @@
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }
+      if (listOpen()) { setList(false); return; }
       if (ctrl && body.dataset.tab === 'map') ctrl.reset();
     }
   });
@@ -340,6 +407,10 @@
   document.body.addEventListener('sc-changed', function () { if (!fromPoll) setTimeout(function () { poll(true); }, 50); });
 
   /* ---------- 3D 지도 (배경 + 지도 탭) ---------- */
+  function devDensity() {   // 미리보기용: ?dens=500·2000 이면 예시 점을 채워 많아졌을 때 모습을 봄
+    var d = new URLSearchParams(location.search).get('dens');
+    return d === '500' || d === '2000' ? d : '예시만';
+  }
   function variant() {
     var rich = view.look === 'rich';
     return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
@@ -353,7 +424,7 @@
     if (!n) return;
     try {
       ctrl = window.StarcompassScene.mount($('sky'), $('stage'), {
-        variant: variant(), data: graphData, density: '예시만', quality: QUALITY[prefs.quality] || '보통',
+        variant: variant(), data: graphData, density: devDensity(), quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
@@ -403,7 +474,6 @@
   }
   function syncShape() {
     document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
-    $('g-rich').checked = view.look === 'rich';
   }
   function setView(patch) {
     var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
@@ -414,7 +484,6 @@
   document.querySelectorAll('[data-shape]').forEach(function (b) {
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
   });
-  $('g-rich').addEventListener('change', function () { setView({ look: $('g-rich').checked ? 'rich' : 'calm' }); });
   $('g-time').addEventListener('change', function () {   // 시간순: 바깥일수록 최근
     if (!ctrl) return; ctrl.setTimeView($('g-time').checked);
     if ($('g-time').checked && body.dataset.tab !== 'map') show('map');

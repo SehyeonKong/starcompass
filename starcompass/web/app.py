@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import re
 import threading
 import time
@@ -20,10 +22,12 @@ from fastapi.templating import Jinja2Templates
 from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
+from ..adapters.instagram import InstagramGalleryDl
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..store import Store
@@ -34,13 +38,17 @@ TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
-def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None) -> FastAPI:
+def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
+               inbox_dir: str | None = None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="정리") if background else None
     ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
     ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
+    gdl = os.path.join(os.path.dirname(sys.executable), "gallery-dl")
+    if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
+        ingest.social = InstagramGalleryDl(gdl)
 
     def safe_process(iid: int) -> None:
         try:
@@ -64,6 +72,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
+    # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
+    in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background else None)
+    inbox = Inbox(in_dir, ingest, clock) if in_dir else None
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -82,13 +93,25 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                         except Exception:
                             log.exception("LMS 가져오기 실패")
             threading.Thread(target=weekly, daemon=True, name="LMS").start()
+
+            if inbox:
+                inbox.ensure()
+
+                def watch():                          # 3초마다 받은 폴더 훑기
+                    while not stop.wait(3):
+                        try:
+                            if inbox.scan():
+                                log.info("받은 폴더에서 %d개 넣음", inbox.last["n"])
+                        except Exception:
+                            log.exception("받은 폴더 훑기 실패")
+                threading.Thread(target=watch, daemon=True, name="받은 폴더").start()
         yield
         stop.set()
         if pool:
             pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
-    app.state.store, app.state.ingest = store, ingest
+    app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     static_dir = os.path.join(HERE, "static")
@@ -143,10 +166,26 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def prefs():
         return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 
+    def inbox_status() -> dict | None:
+        if not inbox:
+            return None
+        home = os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs")
+        shown = inbox.folder.replace(home, "iCloud Drive").replace(os.path.expanduser("~"), "~").replace(os.sep, " › ")
+        return dict(path=shown.strip(" ›"), **inbox.last)
+
+    @app.post("/api/inbox/open")
+    def inbox_open():
+        """받은 폴더를 Finder로 엶(맥에서 도는 프로토타입 전용)."""
+        if not inbox:
+            raise HTTPException(404, "받은 폴더가 없어요")
+        inbox.ensure()
+        subprocess.run(["open", inbox.folder], check=False, timeout=10)
+        return {"ok": True}
+
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
         st = lms.status()
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st))
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status()))
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):
@@ -239,14 +278,24 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         it = store.get(iid)
         if not it:
             return HTMLResponse('<p class="muted pad">지워진 자료예요.</p>')
-        related = [r for r in store.list(limit=6, sub_id=it["sub_id"]) if r["id"] != iid][:4]
-        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, related=related))
+        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it))
 
     @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
     def sub_fragment(request: Request, sub_id: int):
         cat, sub = store.sub_path(sub_id)
         items = store.list(limit=300, sub_id=sub_id)
         return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+
+    @app.get("/f/maplist", response_class=HTMLResponse)
+    def maplist_fragment(request: Request):
+        """지도 옆 '목록으로 보기': 대분류 › 소분류 › 자료(새것 먼저). 많아져도 지도 대신 훑을 수 있게."""
+        items = store.list(limit=100_000)
+        by_sub: dict[int, list] = {}
+        for it in items:
+            by_sub.setdefault(it["sub_id"], []).append(it)
+        groups = [dict(name=c["name"], count=c["count"], subs=[dict(id=sb["id"], name=sb["name"], docs=by_sub.get(sb["id"], [])) for sb in c["subs"]])
+                  for c in store.tree()]
+        return tpl.TemplateResponse(request, "_maplist.html", ctx(request, groups=groups, total=len(items)))
 
     @app.get("/f/cal", response_class=HTMLResponse)
     def cal_fragment(request: Request, ym: str = "", d: str = ""):
@@ -343,6 +392,26 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(404, "원본 파일이 없어요")
         return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
                             content_disposition_type="attachment" if download else "inline")
+
+    @app.post("/items/{iid}/reveal")
+    def reveal(iid: int):
+        """파일 위치: Finder에서 그 파일을 골라 보여 줌(맥에서 도는 프로토타입 전용). 스타컴퍼스 파일 폴더 안만."""
+        it = store.get(iid)
+        files_root = os.path.realpath(ingest.files_dir) + os.sep
+        if not it or not it["file_path"] or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
+            raise HTTPException(404, "원본 파일이 없어요")
+        subprocess.run(["open", "-R", it["file_path"]], check=False, timeout=10)
+        return {"ok": True}
+
+    @app.get("/items/{iid}/cover")
+    def cover(iid: int):
+        """링크 자료(인스타)의 표지 사진. 스타컴퍼스 파일 폴더 안의 사진만."""
+        it = store.get(iid)
+        files_root = os.path.realpath(ingest.files_dir) + os.sep
+        if not it or not it["file_path"] or not (it["mime"] or "").startswith("image/") \
+                or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
+            raise HTTPException(404)
+        return FileResponse(it["file_path"], media_type=it["mime"])
 
     # ---------- 동작 ----------
     @app.post("/api/text")

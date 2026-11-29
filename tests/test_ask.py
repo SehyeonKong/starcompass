@@ -136,7 +136,10 @@ def item_env(tmp_path):
 
 def test_item_summary_shows_then_saves_only_on_click(item_env):
     c, fake, iid = item_env
-    assert "Claude 정리" in c.get(f"/f/item/{iid}").text and "이 자료에 묻기" in c.get(f"/f/item/{iid}").text
+    page = c.get(f"/f/item/{iid}").text
+    assert 'class="ask-chips"' in page and "이 자료에 묻기" in page
+    main, opts = page.split('class="it-opts"')
+    assert 'id="d-sub"' in opts and 'id="d-note"' in opts and "삭제" in opts and 'id="d-sub"' not in main   # 분류·메모·삭제는 옵션 안
     html = c.post(f"/items/{iid}/ask", data={"q": ""}).text
     assert "<h4>핵심</h4>" in html and "메모에 넣기" in html
     assert "부스 패널 다시 그리기" in fake.calls[-1][1] and "## 할 일" in fake.calls[-1][1]   # 본문 + 정리 틀을 보냄
@@ -164,7 +167,7 @@ def test_item_question_and_guards(item_env, tmp_path):
     c.post(f"/items/{iid}/ask", data={"q": "액션 아이템 기한이 언제야?"})
     assert "요청: 액션 아이템 기한이 언제야?" in fake.calls[-1][1]
     pid = c.post("/api/text", data={"text": "비밀 메모 내용", "as_note": "1", "private": "1"}).json()["id"]
-    assert "Claude 정리" not in c.get(f"/f/item/{pid}").text
+    assert "ask-chips" not in c.get(f"/f/item/{pid}").text
     assert "보내지 않아요" in c.post(f"/items/{pid}/ask", data={"q": ""}).text
     n = len(fake.calls)
     assert n == 1                                                         # 비공개는 Claude를 부르지 않음
