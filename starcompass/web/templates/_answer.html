@@ -1,10 +1,10 @@
 {% set run = job.status == 'run' %}
-<div class="answer{% if run %} run{% endif %}{% if job.mode == 'item' %} in-item{% endif %}" data-job="{{ job.id }}"
+<div class="answer{% if run %} run{% endif %}{% if job.mode == 'item' %} in-item{% endif %}{% if job.mode == 'chat' %} in-chat{% endif %}" data-job="{{ job.id }}"
      {% if run %}hx-get="/f/answer/{{ job.id }}" hx-trigger="load delay:500ms" hx-swap="outerHTML"{% endif %}>
-  <div class="ans-head">
-    <span class="ans-mark" aria-hidden="true"></span><span>{% if job.mode == 'item' and job.q %}{{ job.q }}{% else %}Claude{% if job.mode == 'item' %} 정리{% endif %}{% endif %}</span>
+  {% if job.mode != 'chat' or run %}<div class="ans-head">
+    <span class="ans-mark" aria-hidden="true"></span><span>{% if job.mode == 'chat' %}비서{% elif job.mode == 'item' and job.q %}{{ job.q }}{% else %}Claude{% if job.mode == 'item' %} 정리{% endif %}{% endif %}</span>
     {% if run %}<span class="live"><i aria-hidden="true"></i>{{ '자료 보는 중' if not job.text else '쓰는 중' }}</span>{% endif %}
-  </div>
+  </div>{% endif %}
   {% if job.error %}<p class="ans-err">{{ job.error }}</p>{% endif %}
   {% if job.text %}<div class="ans-body">{{ job.text|mdtext }}</div>{% endif %}
   {% if job.mode == 'item' and job.status == 'done' and job.text %}

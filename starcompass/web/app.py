@@ -10,6 +10,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime as _dt
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
@@ -23,10 +24,12 @@ from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
 from ..adapters.instagram import InstagramGalleryDl
+from ..adapters.mac_notify import MacNotifier
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
+from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep
 from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
@@ -39,7 +42,7 @@ GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
-               inbox_dir: str | None = None) -> FastAPI:
+               inbox_dir: str | None = None, notifier=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -72,6 +75,30 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
+    # 비서: 마감 알림(맥 알림 센터) · 아침 브리핑 · 주간 회고 · 마감 준비 · 비서 창
+    bg = (lambda fn, *a: ask_pool.submit(fn, *a)) if ask_pool else (lambda fn, *a: fn(*a))
+    notifier = notifier or (MacNotifier() if background else None)
+    alerts = DeadlineAlerts(store, clock, notifier) if notifier else None
+    brief = Briefing(store, clock, ask.answerer, notifier)
+    prep = Prep(store, clock, ask)
+    chat = Chat(store, clock, ask)
+
+    def assistant_tick() -> None:
+        """1분마다: 마감 알림, 8시 아침 브리핑, 일요일 20시 주간 회고, D-3 마감은 준비 계획(하루 3개까지)."""
+        now = _dt.fromtimestamp(clock.now())
+        if alerts:
+            for e in alerts.tick():
+                auto_key = f"prep_auto:{now.date().isoformat()}"
+                n = int(store.get_setting(auto_key, "0"))
+                if e["stage"] == "d3" and n < AUTO_PREP_PER_DAY and not prep.get(e["id"]):
+                    prep.start(e["id"], bg)
+                    store.set_setting(auto_key, str(n + 1))
+        if now.hour >= BRIEF_HOUR and not brief.get("morning"):
+            brief.start("morning", bg, notify=now.hour < 12)
+        if now.weekday() == WEEKLY_AT[0] and now.hour >= WEEKLY_AT[1] and not brief.get("weekly"):
+            brief.start("weekly", bg, notify=True)
+    app_tick = assistant_tick
+
     # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
     in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background else None)
     inbox = Inbox(in_dir, ingest, clock) if in_dir else None
@@ -94,6 +121,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                             log.exception("LMS 가져오기 실패")
             threading.Thread(target=weekly, daemon=True, name="LMS").start()
 
+            def assistant_loop():                     # 비서: 켠 뒤 10초, 그다음 1분마다
+                if stop.wait(10):
+                    return
+                while True:
+                    try:
+                        assistant_tick()
+                    except Exception:
+                        log.exception("비서 작업 실패")
+                    if stop.wait(60):
+                        return
+            threading.Thread(target=assistant_loop, daemon=True, name="비서").start()
+
             if inbox:
                 inbox.ensure()
 
@@ -112,6 +151,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
+    app.state.tick = app_tick
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     static_dir = os.path.join(HERE, "static")
@@ -162,7 +202,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat_idx = {c["id"]: i for i, c in enumerate(tree)}   # 지도와 같은 카테고리 색
         return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
 
-    # ---------- 화면: 한 페이지 + 탭(넣기·찾기·지도·확인) ----------
+    # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------
     def prefs():
         return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 
@@ -285,6 +325,60 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat, sub = store.sub_path(sub_id)
         items = store.list(limit=300, sub_id=sub_id)
         return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+
+    # ---------- 비서 ----------
+    @app.get("/f/brief", response_class=HTMLResponse)
+    def brief_fragment(request: Request):
+        """넣기 탭 맨 위: 아침 브리핑(5시부터), 주간 회고(일요일 18시 ~ 월요일). 없으면 지금 만듦."""
+        cards = []
+        for kind in ("weekly", "morning"):
+            if brief.visible(kind):
+                cards.append({**(brief.get(kind) or brief.start(kind, bg)), "kind": kind})
+        return tpl.TemplateResponse(request, "_brief.html", ctx(request, cards=cards, run=any(c["status"] == "run" for c in cards)))
+
+    @app.post("/api/brief/{kind}", response_class=HTMLResponse)
+    def brief_again(request: Request, kind: str):
+        if kind not in ("morning", "weekly"):
+            raise HTTPException(404)
+        brief.start(kind, bg, force=True)
+        return brief_fragment(request)
+
+    @app.get("/f/prep/{eid}", response_class=HTMLResponse)
+    def prep_fragment(request: Request, eid: int):
+        e = store.get_event(eid)
+        if not e:
+            raise HTTPException(404)
+        p = prep.get(eid)
+        return tpl.TemplateResponse(request, "_prep.html", ctx(request, e=e, p=p, todos=prep.todos(eid) if p else []))
+
+    @app.post("/api/prep/{eid}", response_class=HTMLResponse)
+    def prep_start(request: Request, eid: int):
+        if not prep.start(eid, bg, force=True):
+            raise HTTPException(404)
+        return prep_fragment(request, eid)
+
+    @app.post("/api/prep/{eid}/todos", response_class=HTMLResponse)
+    def prep_todos(eid: int):
+        n = prep.propose(eid)
+        msg = f"확인 탭에 {n}개 올렸어요" if n else "올릴 새 할 일이 없어요"
+        return HTMLResponse(f'<span class="fine">{msg}</span>', headers={"HX-Trigger": "sc-changed"})
+
+    @app.get("/f/chat", response_class=HTMLResponse)
+    def chat_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_chat.html", ctx(request, history=chat.history()))
+
+    @app.post("/f/chat", response_class=HTMLResponse)
+    def chat_send(request: Request, q: str = Form(...)):
+        q = q.strip()[:500]
+        if not q:
+            raise HTTPException(400, "빈 질문")
+        jid = chat.start(q, ask_submit)
+        return tpl.TemplateResponse(request, "_chat_turn.html", ctx(request, q=q, job=ask.jobs[jid]))
+
+    @app.post("/api/chat/clear", response_class=HTMLResponse)
+    def chat_clear(request: Request):
+        chat.clear()
+        return chat_fragment(request)
 
     @app.get("/f/maplist", response_class=HTMLResponse)
     def maplist_fragment(request: Request):

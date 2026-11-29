@@ -1,0 +1,8 @@
+{% for m in history %}
+{% if m.role == 'user' %}<div class="msg me">{{ m.text }}</div>
+{% else %}<div class="msg bot">{{ m.text|mdtext }}</div>{% endif %}
+{% else %}
+<div class="chat-empty">
+  <p>무엇이든 물어보세요. 내 자료와 일정, LMS 마감을 보고 답해요.</p>
+</div>
+{% endfor %}

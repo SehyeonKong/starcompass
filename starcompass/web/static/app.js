@@ -1,4 +1,4 @@
-/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·찾기·지도·확인) */
+/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·검색·지도·달력·확인) */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
@@ -83,7 +83,7 @@
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
   window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
 
-  /* ---------- 찾기 ---------- */
+  /* ---------- 검색 ---------- */
   var find = $('find-input'), findT;
   var scope = null;   // 대분류·소분류를 열어 둔 채 찾으면 그 안에서만: {view, name}
   function setScope(view, name) {
@@ -91,7 +91,7 @@
     scope = view ? { view: view, name: name || (scope && scope.view === view ? scope.name : '') } : null;
     $('scope-chip').hidden = !scope;
     $('scope-name').textContent = scope ? scope.name : '';
-    find.placeholder = scope ? scope.name + '에서 찾기' : '무엇을 찾을까요?';
+    find.placeholder = scope ? scope.name + '에서 검색' : '무엇을 찾을까요?';
     if (was !== (scope ? scope.view : '')) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 범위가 바뀌면 지난 답은 치움
   }
   function clearScope() { setScope(null); runSearch(find.value.trim(), ''); find.focus(); }
@@ -107,7 +107,7 @@
   function homeBtn() {   // 검색어나 Claude 답이 있으면 '처음으로'를 보임(대분류 보기는 자기 ←가 있음)
     $('find-home').hidden = !(find.value.trim() || lastQ || $('answer-box').children.length);
   }
-  function resetFind() {   // 처음 찾기 화면(대분류)으로
+  function resetFind() {   // 처음 검색 화면(대분류)으로
     clearTimeout(findT); find.value = ''; askedQ = '';
     $('answer-box').innerHTML = '';
     runSearch('');
@@ -360,10 +360,29 @@
     $('list-none').hidden = any;
   });
 
+  /* ---------- 비서 창 (⌘J) ---------- */
+  function assistOpen() { return !$('assist').hidden; }
+  function setAssist(open) {
+    $('assist').hidden = !open; $('assist-btn').setAttribute('aria-expanded', String(open));
+    if (open) {
+      htmx.ajax('GET', '/f/chat', { target: '#chat-log', swap: 'innerHTML' }).then(chatBottom);
+      setTimeout(function () { $('chat-input').focus(); }, 30);
+    }
+  }
+  function chatBottom() { var l = $('chat-log'); l.scrollTop = l.scrollHeight; }
+  $('assist-btn').addEventListener('click', function () { setAssist(!assistOpen()); });
+  $('assist-close').addEventListener('click', function () { setAssist(false); });
+  $('assist').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-say]'); if (!c) return;
+    $('chat-input').value = c.dataset.say; htmx.trigger($('chat-form'), 'submit');
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) { if ($('chat-log').contains(e.detail.target)) chatBottom(); });
+  document.body.addEventListener('htmx:afterSettle', function (e) { if ($('chat-log').contains(e.detail.elt)) chatBottom(); });
+
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
-    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea')) return;   // 제 스크롤이 있는 곳은 그대로
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist')) return;   // 제 스크롤이 있는 곳은 그대로
     var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll');
     if (!sc || sc.scrollHeight <= sc.clientHeight) return;
     sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
@@ -372,9 +391,11 @@
 
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAssist(!assistOpen()); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
     if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
+      if (assistOpen()) { setAssist(false); return; }
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }

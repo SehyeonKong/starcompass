@@ -14,8 +14,9 @@ def client(tmp_path):
 
 def test_shell_has_tabs_and_background(client):
     r = client.get("/").text
-    for t in ("넣기", "찾기", "지도", "확인", 'id="sky"', "링크, 메모, 무엇이든"):
+    for t in ("넣기", "검색", "지도", "확인", 'id="sky"', "링크, 메모, 무엇이든"):
         assert t in r
+    assert 'aria-controls="p-find">검색<' in r
 
 
 def test_save_then_recent_search_drawer(client):
