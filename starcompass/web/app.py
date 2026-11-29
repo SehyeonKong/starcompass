@@ -4,24 +4,28 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
+from markupsafe import escape
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, PENDING, type_code
-from ..services import Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter
+from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
+from .mdtext import render_md
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -30,7 +34,7 @@ TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
 
 
-def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True) -> FastAPI:
+def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -57,6 +61,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     deadlines = Deadlines(store, clock)
     lms = LmsSync(store, ingest.fetcher, clock)
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
+    ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
+    ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
+    ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -88,6 +95,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl.env.globals["asset_v"] = str(int(max(os.path.getmtime(os.path.join(r, f))   # 고치면 주소가 바뀌어 브라우저가 새로 받음
                                              for r, _, fs in os.walk(static_dir) for f in fs)))
     tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
+    tpl.env.filters["mdtext"] = render_md
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
     tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
     tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
@@ -144,16 +152,83 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def recent(request: Request):
         return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6)))
 
+    def scope_title(view: str) -> str:
+        sc = parse_view(view)
+        if not sc:
+            return ""
+        if sc[0] == "sub_id":
+            return " › ".join(store.sub_path(sc[1]))
+        return next((c["name"] for c in store.tree() if c["id"] == sc[1]), "")
+
     @app.get("/f/search", response_class=HTMLResponse)
     def search_fragment(request: Request, q: str = "", view: str = ""):
-        if q.strip():
-            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q), q=q))
-        if view.startswith("sub:") or view.startswith("cat:"):
-            key, _, num = view.partition(":")
-            f = {"sub_id" if key == "sub" else "cat_id": int(num)}
-            title = " › ".join(store.sub_path(int(num))) if key == "sub" else next((c["name"] for c in store.tree() if c["id"] == int(num)), "")
-            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **f), title=title))
+        title = scope_title(view)
+        if q.strip():   # 대분류·소분류를 열어 둔 채 찾으면 그 안에서만
+            ds = date_scope(q, clock.now())   # '이번 주 과제' → 그 기간 일정을 맨 위에(Claude 없이 바로)
+            when = dict(ds, events=cal.in_scope(ds)) if ds else None
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title, when=when))
+        if title:
+            key, num = parse_view(view)
+            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **{key: num}), title=title, view=view))
         return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
+
+    @app.post("/api/ask")
+    def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
+        """찾기 칸의 부탁 → 구독 Claude가 내 자료를 근거로 답함(읽기만, 아무것도 바꾸지 않음). view가 있으면 그 분류 자료만."""
+        q = q.strip()[:500]
+        if not q or (not force and not looks_like_request(q)):
+            return {"id": None}
+        return {"id": ask.start(q, ask_submit, view=view if scope_title(view) else "")}
+
+    def todo_section(text: str) -> str:
+        m = re.search(r"^#+\s*할\s*일.*?$(.*?)(?=^#+\s|\Z)", text or "", re.M | re.S)
+        return m.group(1) if m else ""
+
+    @app.get("/f/answer/{jid}", response_class=HTMLResponse)
+    def ask_fragment(request: Request, jid: str):
+        job = ask.jobs.get(jid)
+        if not job:
+            return HTMLResponse("")
+        if job["mode"] == "item" and job["status"] == "done" and "todos_done" not in job:
+            it = store.get(job["iid"])
+            job["todos"] = deadlines.candidates(it, todo_section(job["text"])) if it else []
+            job["todos_done"] = True
+        return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=job))
+
+    @app.post("/items/{iid}/ask", response_class=HTMLResponse)
+    def ask_item(request: Request, iid: int, q: str = Form("")):
+        """자료 하나: 질문이 없으면 Claude 정리. 보여 주기만 하고, 저장은 [메모에 넣기]를 눌러야."""
+        it = store.get(iid)
+        if not it:
+            raise HTTPException(404)
+        try:
+            jid = ask.start_item(it, q.strip()[:500], ask_submit)
+        except ValueError as e:
+            return HTMLResponse(f'<p class="ans-err">{escape(str(e))}</p>')
+        return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=ask.jobs[jid]))
+
+    @app.post("/items/{iid}/note/append", response_class=HTMLResponse)
+    def note_append(request: Request, iid: int, jid: str = Form(...)):
+        job = ask.jobs.get(jid)
+        it = store.get(iid)
+        if not job or not it or job.get("iid") != iid or job["status"] != "done":
+            raise HTTPException(400, "넣을 정리가 없어요")
+        head = f"— Claude {'정리' if not job['q'] else '답: ' + job['q']} ({time.strftime('%m.%d', time.localtime(clock.now()))})"
+        body = ((it["note"] or "").rstrip() + "\n\n" if it["note"] else "") + head + "\n" + job["text"].strip()
+        ingest.set_note(iid, body[:20000])
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/items/{iid}/todos", response_class=HTMLResponse)
+    def todos_propose(iid: int, jid: str = Form(...)):
+        job = ask.jobs.get(jid)
+        if not job or job.get("iid") != iid:
+            raise HTTPException(400)
+        n = deadlines.propose(iid, job.get("todos") or [])
+        job["todos"] = []
+        msg = f"확인 탭에 {n}개 올렸어요" if n else "이미 올라가 있어요"
+        return HTMLResponse(f'<span class="fine">{msg}</span>', headers={"HX-Trigger": "sc-changed"})
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):

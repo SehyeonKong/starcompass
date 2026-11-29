@@ -84,14 +84,63 @@
 
   /* ---------- 찾기 ---------- */
   var find = $('find-input'), findT;
+  var scope = null;   // 대분류·소분류를 열어 둔 채 찾으면 그 안에서만: {view, name}
+  function setScope(view, name) {
+    var was = scope ? scope.view : '';
+    scope = view ? { view: view, name: name || (scope && scope.view === view ? scope.name : '') } : null;
+    $('scope-chip').hidden = !scope;
+    $('scope-name').textContent = scope ? scope.name : '';
+    find.placeholder = scope ? scope.name + '에서 찾기' : '무엇을 찾을까요?';
+    if (was !== (scope ? scope.view : '')) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 범위가 바뀌면 지난 답은 치움
+  }
+  function clearScope() { setScope(null); runSearch(find.value.trim(), ''); find.focus(); }
   function runSearch(q, viewKey) {
+    if (viewKey === undefined) viewKey = scope ? scope.view : '';
+    else if (!viewKey) setScope(null);
     lastQ = q; browseView = viewKey || '';
     var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '');
     $('results').dataset.loaded = '1';
     htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
+    homeBtn();
   }
-  find.addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220); });
-  find.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); } });
+  function homeBtn() {   // 검색어나 Claude 답이 있으면 '처음으로'를 보임(대분류 보기는 자기 ←가 있음)
+    $('find-home').hidden = !(find.value.trim() || lastQ || $('answer-box').children.length);
+  }
+  function resetFind() {   // 처음 찾기 화면(대분류)으로
+    clearTimeout(findT); find.value = ''; askedQ = '';
+    $('answer-box').innerHTML = '';
+    runSearch('');
+    $('find-scroll').scrollTop = 0;
+    find.focus();
+  }
+  var askedQ = '';
+  function askClaude(q, force) {   // 부탁이면(또는 ✦) 구독 Claude가 내 자료를 근거로 답함
+    if (!q || (q === askedQ && !force)) return;
+    var fd = new FormData(); fd.append('q', q); fd.append('force', force ? '1' : '0'); fd.append('view', scope ? scope.view : '');
+    fetch('/api/ask', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.id) return;
+      askedQ = q;
+      htmx.ajax('GET', '/f/answer/' + d.id, { target: '#answer-box', swap: 'innerHTML' }).then(homeBtn);
+    });
+  }
+  find.addEventListener('input', function () {
+    clearTimeout(findT); findT = setTimeout(function () { runSearch(find.value.trim()); }, 220);
+    if (find.value.trim() !== askedQ) { $('answer-box').innerHTML = ''; askedQ = ''; }   // 말이 바뀌면 지난 답은 치움
+    homeBtn();
+  });
+  find.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); }
+    if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
+  });
+  $('find-home').addEventListener('click', resetFind);
+  $('scope-chip').addEventListener('click', clearScope);
+  $('answer-box').addEventListener('click', function (e) {   // 답 속 [1]·[E2]를 누르면 그 근거를 엶
+    var c = e.target.closest('.cite'); if (!c) return;
+    var srcs = Array.prototype.slice.call($('answer-box').querySelectorAll('.src'));
+    var hit = srcs.filter(function (b) { return b.querySelector('.src-n').textContent.trim() === c.dataset.cite; })[0];
+    if (hit) hit.click();
+  });
+  $('ask-btn').addEventListener('click', function () { var q = find.value.trim(); if (!q) { find.focus(); return; } runSearch(q); askClaude(q, true); });
   function highlightResults() {
     if (!ctrl) return;
     var w = document.querySelector('#results .result-wrap');
@@ -99,7 +148,11 @@
     ctrl.highlightRefs(ids);
   }
   document.body.addEventListener('htmx:afterSwap', function (e) {
-    if (e.detail.target.id === 'results' && body.dataset.tab === 'find') highlightResults();
+    if (e.detail.target.id === 'results') {
+      var sw = e.detail.target.querySelector('.result-wrap');
+      if (sw && sw.dataset.scopeName) setScope(sw.dataset.scope, sw.dataset.scopeName);
+      if (body.dataset.tab === 'find') highlightResults();
+    }
   });
 
   /* ---------- 서랍(자료 하나) ---------- */
@@ -146,6 +199,7 @@
       openDrawer(id, sub);
       return;
     }
+    if (e.target.closest('[data-scope-clear]')) { clearScope(); return; }
     var v = e.target.closest('[data-view]');
     if (v) { runSearch('', v.getAttribute('data-view')); return; }
     var m = e.target.closest('[data-show-on-map]');

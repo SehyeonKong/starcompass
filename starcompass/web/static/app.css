@@ -147,10 +147,10 @@ select { width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; border
 .prop textarea:focus { border-color: var(--line2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { padding: 4px 10px; border-radius: 10px; background: var(--raise); font-size: 13px; color: var(--t2); }
-.body-box { margin-top: 18px; }
+.body-box { margin-top: 22px; }
 .body-box summary { cursor: pointer; font-size: 14px; color: var(--t2); list-style: none; }
 .body-box summary::before { content: "▸ "; color: var(--t3); } .body-box[open] summary::before { content: "▾ "; }
-.body-box div { margin-top: 10px; max-height: 320px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font-size: 15px; color: var(--t2); line-height: 1.75; }
+.body-box div { margin-top: 10px; max-height: 52vh; overflow-y: auto; padding: 16px 18px; border-radius: 16px; background: var(--raise); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; font-size: 16px; color: var(--t1); line-height: 1.85; scrollbar-width: thin; }
 .fine { margin: 10px 0 0; font-size: 13px; color: var(--t3); }
 .rel { margin-top: 26px; }
 .rel h3 { margin: 0 0 8px; font-size: 13px; font-weight: var(--w-strong); color: var(--t3); }
@@ -280,3 +280,57 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .lms .pill { height: 30px; padding: 0 12px; font-size: 12px; }
 
 .cal-day .dots i.k-due { background: #F4A259; }
+
+/* ---------- 묻기(구독 Claude) ---------- */
+.ask-btn.find-home { margin-right: 6px; }
+.find-home[hidden] { display: none; }
+.scope-chip { margin-left: 14px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px; max-width: 40%; padding: 6px 10px 6px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--raise); color: var(--t1); font: inherit; font-size: 13px; cursor: pointer; }
+.scope-chip[hidden] { display: none; }
+.scope-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-chip svg { color: var(--t3); flex-shrink: 0; }
+.scope-chip:hover svg { color: var(--t1); }
+.scope-chip:not([hidden]) + input { padding-left: 12px; }
+.textbtn.link { font-size: inherit; color: var(--accent); }
+.when { margin-bottom: 14px; padding: 12px 18px 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); }
+.when-h { margin: 0 0 4px; font-size: 13px; color: var(--t2); }
+.when-h .num { margin-left: 6px; color: var(--t3); font-size: 12px; }
+.when .ev { margin: 0 -8px; padding: 9px 8px; align-items: center; }
+.when-day { width: 64px; flex-shrink: 0; font-size: 13px; color: var(--t3); }
+.when .dd, .when .ev-time { flex: 0 0 52px; width: 52px; text-align: right; font-size: 13px; }
+.when .ev.done .ev-time { color: var(--t3); }
+.when-none { margin: 6px 0 4px; font-size: 14px; color: var(--t3); }
+.find-scroll { margin-top: 18px; max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.ask-btn { width: 40px; height: 40px; margin-right: 10px; flex-shrink: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--t2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.ask-btn:hover { background: var(--raise); color: var(--accent); }
+.answer { margin-bottom: 14px; padding: 18px 22px 16px; border-radius: 20px; background: var(--surface); border: 1px solid rgba(242,196,109,0.28); }
+.ans-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); }
+.ans-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.ans-head .live { margin-left: auto; }
+.ans-err { margin: 10px 0 0; font-size: 14px; color: var(--warn); }
+.ans-body { margin-top: 10px; font-size: 15px; line-height: 1.75; color: var(--t1); word-break: keep-all; overflow-wrap: anywhere; }
+.ans-body p { margin: 0 0 10px; }
+.ans-body h4 { margin: 16px 0 6px; font-size: 15px; font-weight: 500; color: var(--accent); }
+.ans-body h4:first-child { margin-top: 2px; }
+.ans-body ul, .ans-body ol { margin: 0 0 10px; padding-left: 20px; }
+.ans-body li { margin: 3px 0; }
+.ans-body strong { font-weight: 500; color: #fff; }
+.ans-body code { padding: 1px 6px; border-radius: 6px; background: var(--raise); font-size: 13px; }
+.ans-body pre { margin: 0 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--raise); overflow-x: auto; }
+.ans-body pre code { padding: 0; background: none; }
+.cite { margin-left: 2px; font-size: 10px; color: var(--t3); cursor: pointer; }
+.cite:hover { color: var(--accent); }
+.ans-src { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.src { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 11px 5px 6px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--t2); font-size: 13px; cursor: pointer; }
+.src:hover { background: var(--raise); color: var(--t1); }
+.src-n { min-width: 20px; padding: 0 4px; border-radius: 6px; background: var(--raise); font-size: 11px; text-align: center; color: var(--t3); }
+.src-t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 340px; }
+.src-d { font-size: 11px; color: var(--t3); }
+
+/* 서랍: 자료 하나 정리·묻기 */
+.ask-item { margin-top: 14px; }
+.ask-item input { width: 100%; height: 44px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: 15px; outline: none; }
+.ask-item input:focus { border-color: var(--line2); }
+.ask-item input::placeholder { color: var(--t3); }
+.answer.in-item { margin: 14px 0 0; padding: 16px 18px 14px; background: transparent; }
+.ans-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ans-acts .textbtn { margin-left: auto; }

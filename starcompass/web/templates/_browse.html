@@ -1,4 +1,4 @@
-<div class="result-wrap" data-hits="">
+<div class="result-wrap" data-hits=""{% if title %} data-scope="{{ view }}" data-scope-name="{{ title }}"{% endif %}>
 {% if title %}
 <p class="list-h"><button type="button" class="textbtn" data-view="">←</button> {{ title }}</p>
 {% for it in items %}{% include "_row.html" %}{% endfor %}

@@ -27,3 +27,12 @@ class Clock(Protocol):
 class ContentExtractor(Protocol):
     def extract_file(self, path: str, file_name: str) -> Extracted: ...
     def extract_html(self, html: str, url: str) -> Extracted: ...
+
+
+class Answerer(Protocol):
+    """요청에 답하기. 실제는 구독 claude -p(ClaudeCliAnswerer), 시험은 가짜. on_text로 글을 조금씩 넘긴다."""
+    def answer(self, system: str, prompt: str, on_text) -> str: ...
+
+
+class AnswerError(Exception):
+    pass
