@@ -182,3 +182,42 @@ def test_after_hook_failure_keeps_item_done(tmp_path):
     iid = ing.add_text("과제 마감 12/3")
     it = store.get(iid)
     assert it["index_state"] == "done" and not it["error"]
+
+
+class MemSecrets:
+    def __init__(self, fail=False):
+        self.d, self.fail = {}, fail
+
+    def get(self, name):
+        return self.d.get(name)
+
+    def set(self, name, value):
+        if self.fail:
+            raise OSError("키체인 잠김")
+        self.d[name] = value
+
+    def delete(self, name):
+        self.d.pop(name, None)
+
+
+def test_lms_url_lives_in_secrets_not_db(tmp_path):
+    """LMS 주소(토큰 포함)는 키체인에. 예전 DB에 있던 건 켤 때 옮기고 DB에서 지움. 키체인에 못 넣으면 DB 것을 남김."""
+    from starcompass.services import LmsSync
+    from starcompass.store import Store
+    store, sec = Store(str(tmp_path / "t.db")), MemSecrets()
+    url = "https://learn.hoseo.ac.kr/calendar/export_execute.php?userid=1&authtoken=SECRET"
+    store.set_setting("lms_ical_url", url)                       # 예전 판이 넣어 둔 것
+    lms = LmsSync(store, FakeFetcher(), FakeClock(), sec)
+    assert lms.migrate_from_db() and sec.get("lms_ical_url") == url
+    assert store.get_setting("lms_ical_url") is None and lms.url() == url
+    with open(tmp_path / "t.db", "rb") as f:
+        assert b"SECRET" not in f.read()                          # 지운 자리도 덮어씀
+    lms.set_url("")
+    assert lms.url() == "" and not lms.status()["url"]
+    lms.set_url(url)
+    assert sec.get("lms_ical_url") == url and store.get_setting("lms_ical_url") is None
+
+    store2 = Store(str(tmp_path / "u.db"))
+    store2.set_setting("lms_ical_url", url)
+    assert not LmsSync(store2, FakeFetcher(), FakeClock(), MemSecrets(fail=True)).migrate_from_db()
+    assert store2.get_setting("lms_ical_url") == url             # 못 옮겼으면 지우지 않음

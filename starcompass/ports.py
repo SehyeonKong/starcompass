@@ -56,3 +56,10 @@ class DeviceCalendar(Protocol):
 
 class CalendarError(Exception):
     pass
+
+
+class SecretStore(Protocol):
+    """비밀값 보관. 실제는 맥 키체인(adapters/keychain.KeychainSecrets), 시험은 DB(SettingsSecrets)."""
+    def get(self, name: str) -> str | None: ...
+    def set(self, name: str, value: str) -> None: ...
+    def delete(self, name: str) -> None: ...

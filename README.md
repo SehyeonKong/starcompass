@@ -6,20 +6,32 @@
 - 기획: [docs/PRD.md](docs/PRD.md)
 - 요구사항: [docs/SRS.md](docs/SRS.md)
 
-상태: 기획 단계 (코드 없음) — PRD v0.7.4 · SRS v0.8.4 (2026-11-24 3D 구조 화면 결정: 별·태양계 골라 쓰기, 시안은 `prototypes/3d/`)
+상태: **동작 프로토타입이 `main`에 있음** (2026-11-30). v0.1 계획 문서 전. 3D 화면 시안은 `prototypes/3d/`.
 
-## 프로토타입 실행 (브랜치 `proto/core-loop`)
-
-핵심 한 바퀴(넣기 → 분류 → 찾기 → 3D)를 맥에서 바로 돌려 보는 시험판. 분류·요약은 **낱말 규칙 흉내**(Claude 안 씀, 사용량 0).
+## 실행
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install fastapi uvicorn jinja2 python-multipart pypdf pytest httpx
-.venv/bin/python -m starcompass --seed     # http://127.0.0.1:8765 , 예시 자료 73개
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # Python 3.14에서 확인
+.venv/bin/python -m starcompass --seed     # http://127.0.0.1:8765 , 비어 있으면 예시 자료
 .venv/bin/python -m pytest -q              # 시험
 ```
 
-- 입력칸: **Enter** = 링크·200자 이상은 저장, 짧으면 검색 / **⌘Enter** = 메모로 저장 / 파일은 화면에 끌어다 놓기(⌥ = 비공개)
 - 데이터는 저장소 안 `.proto-data/`(지워도 됨). 다른 곳: `--data 폴더` 또는 `STARCOMPASS_DATA_DIR`
-- 들어 있는 것: 링크(웹페이지 받아 제목·본문, 내부 주소는 안 감)·메모·파일(txt·md·csv·html·pdf 글 꺼내기, 그 밖은 원본만), 낱말 분류·확인 필요·옮기기, FTS5 검색(3글자 미만은 LIKE)·비슷한 분류 함께, 자료 상세(원본 열기·메모·제목 고치기·삭제), 3D(별/태양계·화려하게, 설정 기억, 점 누르면 자료로)
-- 탭: 넣기 · 찾기 · 지도(별/태양계) · 달력 · 확인(D-day 기한·제안·분류). 스크린샷은 맥 내장 글자 인식으로 읽고 기한을 찾아 제안, 호서대 LMS 달력 주소는 ⚙에서 1주일마다 가져옴
-- 빠진 것(실제 서비스에서): Claude 분류·요약·말로 찾기, 도커·맥 도우미, 한글·워드·PPT·엑셀, 되돌리기, 백업, 늘 켜 두기, 음악·비서, iCloud 달력
+- 서버 끄기: `pkill -f "\-m starcompass"`. CSS·JS를 고친 뒤엔 서버를 다시 켜야 브라우저가 새 파일을 받음
+- `127.0.0.1`·`localhost` 이름으로만 열림. 다른 이름(폰에서 tailscale 등)은 `STARCOMPASS_ALLOWED_HOSTS=이름1,이름2`
+
+## 들어 있는 것
+
+| 탭·기능 | 내용 | 진짜 / 흉내 |
+|---|---|---|
+| 넣기 | 링크(웹페이지 받기, 내부 주소는 안 감)·메모·파일(txt·md·csv·html·pdf 글 꺼내기, 사진은 맥 글자 인식), ⌥ 드롭 = 비공개 | 진짜 |
+| 분류·요약 | 낱말 규칙으로 대분류›소분류, 확신 낮으면 확인 탭 | **흉내**(나중에 Claude로, `Enricher` 포트) |
+| 검색 | FTS5 trigram(2글자 이하는 LIKE), 분류 안에서만 찾기, '이번 주 과제' 같은 날짜 말 | 진짜 |
+| 묻기 | 부탁 말 → 구독 Claude가 내 자료·일정을 근거로 답(도구 없음, 비공개 제외), 자료 하나 정리·묻기 | 진짜 |
+| 지도 | three.js 별/태양계, 목록으로 보기 | 진짜 |
+| 달력·확인 | 자료·스크린샷에서 기한 찾기 → 승인하면 달력, D-day, 호서대 LMS 주 1회(주소는 키체인), 아이폰 달력 읽기·'스타컴퍼스' 달력에 쓰기(Swift 도우미 앱) | 진짜 |
+| 비서 | 마감 알림(맥 알림 센터), 아침 브리핑·주간 회고, D-3 준비 계획, ⌘J 비서 창 | 진짜 |
+| 받은 폴더 | iCloud Drive/스타컴퍼스/받은 폴더 → 자동으로 넣음, 안의 `비공개/`는 비공개로 | 진짜 |
+| 인스타 | gallery-dl + 크롬 로그인 쿠키로 설명글·사진 | 진짜(실제 링크 시험 남음) |
+
+빠진 것: Claude 분류·요약(지금은 흉내), 한글·워드·PPT·엑셀 글 꺼내기, 되돌리기, 백업, 늘 켜 두기(launchd), 음악·곡 카드, 폰 접속.

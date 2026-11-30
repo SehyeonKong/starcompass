@@ -19,6 +19,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
@@ -30,7 +31,7 @@ from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
-from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep
+from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep, reset_interrupted, running
 from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
@@ -42,10 +43,29 @@ log = logging.getLogger("starcompass")
 HERE = os.path.dirname(os.path.abspath(__file__))
 TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "사진", "song": "곡 카드"}
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
+# 이 이름으로 들어온 요청만 받음(DNS 리바인딩 막기). 폰에서 tailscale serve 등으로 열면 STARCOMPASS_ALLOWED_HOSTS에 그 이름을 더함
+DEFAULT_HOSTS = ("127.0.0.1", "localhost")
+# 브라우저가 스크립트를 돌릴 수 있는 종류: 원본을 보여 줄 때 sandbox로 가둠(스타컴퍼스 권한으로 못 돌게)
+ACTIVE_TYPES = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/javascript",
+                "application/javascript")
+
+
+def allowed_hosts() -> list[str]:
+    extra = [h.strip() for h in os.environ.get("STARCOMPASS_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    return [*DEFAULT_HOSTS, *extra]
+
+
+def file_headers(mime: str | None) -> dict:
+    """원본·표지 응답 헤더. 모든 파일: 종류 추측 금지. 스크립트가 돌 수 있는 종류: sandbox(스크립트·같은 출처 권한 없음)."""
+    h = {"X-Content-Type-Options": "nosniff"}
+    m = (mime or "").split(";")[0].strip().lower()
+    if m in ACTIVE_TYPES or m.endswith("+xml") or "javascript" in m:
+        h["Content-Security-Policy"] = "sandbox"
+    return h
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
-               inbox_dir: str | None = None, notifier=None, device_calendar=None) -> FastAPI:
+               inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -75,7 +95,15 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     graph = Graph(store, clock)
     cal = Calendar(store, clock)
     deadlines = Deadlines(store, clock)
-    lms = LmsSync(store, ingest.fetcher, clock)
+    if secrets is None and background and sys.platform == "darwin":   # 비밀값은 맥 키체인에(시험에선 DB)
+        try:
+            from ..adapters.keychain import KeychainSecrets
+            secrets = KeychainSecrets()
+        except Exception:
+            log.warning("키체인을 쓸 수 없어 비밀값을 DB에 둠", exc_info=True)
+    lms = LmsSync(store, ingest.fetcher, clock, secrets)
+    if lms.migrate_from_db():
+        log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
     ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
@@ -95,12 +123,12 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             for e in alerts.tick():
                 auto_key = f"prep_auto:{now.date().isoformat()}"
                 n = int(store.get_setting(auto_key, "0"))
-                if e["stage"] == "d3" and n < AUTO_PREP_PER_DAY and not prep.get(e["id"]):
+                if e["stage"] == "d3" and n < AUTO_PREP_PER_DAY and not prep.get(e["id"]):   # 끊긴 건 켤 때 지워짐
                     prep.start(e["id"], bg)
                     store.set_setting(auto_key, str(n + 1))
-        if now.hour >= BRIEF_HOUR and not brief.get("morning"):
+        if now.hour >= BRIEF_HOUR and brief.needs("morning"):
             brief.start("morning", bg, notify=now.hour < 12)
-        if now.weekday() == WEEKLY_AT[0] and now.hour >= WEEKLY_AT[1] and not brief.get("weekly"):
+        if now.weekday() == WEEKLY_AT[0] and now.hour >= WEEKLY_AT[1] and brief.needs("weekly"):
             brief.start("weekly", bg, notify=True)
     app_tick = assistant_tick
 
@@ -123,6 +151,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         n = ingest.resume()   # 켤 때 덜 끝난 자료 이어서 정리
         if n:
             log.info("덜 끝난 자료 %d개 이어서 정리", n)
+        n = reset_interrupted(store)   # 지난번 꺼질 때 만들다 끊긴 브리핑·준비 계획은 다시 만들게
+        if n:
+            log.info("만들다 끊긴 브리핑·준비 계획 %d개를 다시 만들게 함", n)
         stop = threading.Event()
         if pool:
             pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
@@ -210,6 +241,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 return JSONResponse({"error": "다른 곳에서 온 요청은 받지 않아요"}, status_code=403)
         return await call_next(request)
 
+    # 맨 바깥(가장 먼저 검사): 정해 둔 이름(127.0.0.1·localhost)으로 들어온 요청만. 나쁜 사이트가 제 도메인을
+    # 127.0.0.1로 바꿔 치는 DNS 리바인딩이면 Host가 그 도메인이라 여기서 막힘(위 Origin 검사만으로는 통과됨)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
+
     def check_list():
         """확인 탭 위쪽: 기한 있는 것(제안 + 달력의 마감), 가까운 순. D-day와 색 단계."""
         now = clock.now()
@@ -268,7 +303,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):
-        return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6)))
+        return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6, light=True)))
 
     def scope_title(view: str) -> str:
         sc = parse_view(view)
@@ -287,8 +322,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title, when=when))
         if title:
             key, num = parse_view(view)
-            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, **{key: num}), title=title, view=view))
-        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8), title=None))
+            return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, light=True, **{key: num}), title=title, view=view))
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None))
 
     @app.post("/api/ask")
     def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
@@ -350,7 +385,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):
-        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True), dl=check_list(),
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True, light=True), dl=check_list(),
                                                                  to_phone=phone.lms_waiting() if phone else []))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
@@ -363,7 +398,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
     def sub_fragment(request: Request, sub_id: int):
         cat, sub = store.sub_path(sub_id)
-        items = store.list(limit=300, sub_id=sub_id)
+        items = store.list(limit=300, sub_id=sub_id, light=True)
         return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
 
     # ---------- 비서 ----------
@@ -373,7 +408,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cards = []
         for kind in ("weekly", "morning"):
             if brief.visible(kind):
-                cards.append({**(brief.get(kind) or brief.start(kind, bg)), "kind": kind})
+                cards.append({**brief.start(kind, bg), "kind": kind})   # 있으면 그대로, 없거나 멈췄으면 새로
         return tpl.TemplateResponse(request, "_brief.html", ctx(request, cards=cards, run=any(c["status"] == "run" for c in cards)))
 
     @app.post("/api/brief/{kind}", response_class=HTMLResponse)
@@ -389,6 +424,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if not e:
             raise HTTPException(404)
         p = prep.get(eid)
+        if p and p.get("status") == "run" and not running(p, clock.now()):
+            p = None          # 멈춘 '만드는 중' → 다시 받기 버튼
         return tpl.TemplateResponse(request, "_prep.html", ctx(request, e=e, p=p, todos=prep.todos(eid) if p else []))
 
     @app.post("/api/prep/{eid}", response_class=HTMLResponse)
@@ -423,7 +460,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/f/maplist", response_class=HTMLResponse)
     def maplist_fragment(request: Request):
         """지도 옆 '목록으로 보기': 대분류 › 소분류 › 자료(새것 먼저). 많아져도 지도 대신 훑을 수 있게."""
-        items = store.list(limit=100_000)
+        items = store.list(limit=100_000, light=True)
         by_sub: dict[int, list] = {}
         for it in items:
             by_sub.setdefault(it["sub_id"], []).append(it)
@@ -591,7 +628,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return RedirectResponse(it["source_url"])
         if not it["file_path"] or not os.path.exists(it["file_path"]):
             raise HTTPException(404, "원본 파일이 없어요")
-        return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"],
+        return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"], headers=file_headers(it["mime"]),
                             content_disposition_type="attachment" if download else "inline")
 
     @app.post("/items/{iid}/reveal")
@@ -612,7 +649,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if not it or not it["file_path"] or not (it["mime"] or "").startswith("image/") \
                 or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
             raise HTTPException(404)
-        return FileResponse(it["file_path"], media_type=it["mime"])
+        return FileResponse(it["file_path"], media_type=it["mime"], headers=file_headers(it["mime"]))
 
     # ---------- 동작 ----------
     @app.post("/api/text")

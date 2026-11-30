@@ -160,3 +160,31 @@ def test_map_list_groups_everything(tmp_path):
         assert "전체 목록" in html and ">2</span>개" in html
         assert html.index("음악") < html.index("합주 셋리스트 정리") and "fastapi 서버 배포 체크리스트" in html
         assert 'id="list-btn"' in c.get("/").text
+
+
+def test_other_host_names_are_refused(client):
+    """DNS 리바인딩: 나쁜 사이트가 제 도메인을 127.0.0.1로 바꿔 쳐도 Host가 그 도메인이라 막힘."""
+    evil = {"host": "evil.example:8765", "origin": "http://evil.example:8765"}
+    assert client.post("/api/text", data={"text": "몰래 넣기"}, headers=evil).status_code == 400
+    assert client.get("/api/graph", headers={"host": "evil.example:8765"}).status_code == 400
+    assert client.app.state.store.counts()["total"] == 0
+    assert client.get("/api/counts", headers={"host": "localhost:8765"}).status_code == 200
+    assert client.get("/api/counts").status_code == 200            # 127.0.0.1:8765
+
+
+def test_extra_allowed_host_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("STARCOMPASS_ALLOWED_HOSTS", "mac.tail1234.ts.net")
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    with TestClient(app, base_url="https://mac.tail1234.ts.net") as c:
+        assert c.get("/api/counts").status_code == 200
+
+
+def test_active_originals_are_sandboxed(client):
+    """HTML·SVG 원본은 스크립트가 스타컴퍼스 권한으로 못 돌게 sandbox. 다른 파일은 종류 추측만 막음."""
+    up = lambda name, body, t: client.post("/api/files", files=[("files", (name, body, t))]).json()["ids"][0]  # noqa: E731
+    for name, t in (("page.html", "text/html"), ("pic.svg", "image/svg+xml"), ("feed.xml", "application/xml")):
+        o = client.get(f"/items/{up(name, b'<script>fetch(1)</script>', t)}/original")
+        assert o.headers["content-security-policy"] == "sandbox", name
+        assert o.headers["x-content-type-options"] == "nosniff"
+    o = client.get(f"/items/{up('메모.md', '그냥 메모'.encode(), 'text/markdown')}/original")
+    assert "content-security-policy" not in o.headers and o.headers["x-content-type-options"] == "nosniff"

@@ -180,3 +180,42 @@ def test_done_events_are_marked_for_claude(env):
     chat = Chat(store, clock, Ask(store, Search(store), fake, clock))
     chat.start("오늘 뭐부터 하면 돼?", lambda fn, jid: fn(jid))
     assert '상태="끝냄"' in fake.calls[-1][1] and "이미 끝낸 것" in fake.calls[-1][0]
+
+
+def test_interrupted_brief_is_made_again(tmp_path):
+    """만드는 도중 서버가 꺼져 'run'이 남으면: 켤 때 지우고 다시 만듦. 켠 채 멈춘 것도 15분 지나면 다시."""
+    import json as _json
+    from starcompass.assistant import reset_interrupted
+    clock, ans = FakeClock(ts(2026, 11, 30, 9, 0)), FakeAnswerer()
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=clock, background=False, answerer=ans, notifier=FakeNotifier())
+    store = app.state.store
+    key = "brief:morning:2026-11-30"
+    store.set_setting(key, _json.dumps(dict(status="run", text="", at=clock.now() - 3600, kind="morning")))
+    store.set_setting("prep:7", _json.dumps(dict(status="run", text="", at=clock.now() - 60)))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:     # 켜기(lifespan) → 끊긴 것 지움
+        assert store.get_setting("prep:7") is None
+        assert "정리하는 중" not in c.get("/f/brief").text
+    assert _json.loads(store.get_setting(key))["status"] == "done" and ans.calls
+
+    # 켠 채로 멈춘 'run': 15분 안이면 기다리고, 넘으면 1분 작업이 다시 만듦
+    b = Briefing(store, clock, ans, FakeNotifier())
+    store.set_setting(key, _json.dumps(dict(status="run", text="", at=clock.now() - 60, kind="morning")))
+    assert not b.needs("morning") and b.start("morning", lambda fn, *a: fn(*a))["status"] == "run"
+    clock.t += 20 * 60
+    assert b.needs("morning")
+    n = len(ans.calls)
+    app.state.tick()
+    assert _json.loads(store.get_setting(key))["status"] == "done" and len(ans.calls) == n + 1
+    assert reset_interrupted(store) == 0
+
+
+def test_stalled_prep_shows_start_button(tmp_path):
+    import json as _json
+    clock = FakeClock(ts(2026, 11, 26, 10, 0))
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=clock, background=False, answerer=FakeAnswerer(), notifier=FakeNotifier())
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        eid = deadline(app.state.store, "과제 마감", ts(2026, 11, 29, 23, 59))
+        app.state.store.set_setting(f"prep:{eid}", _json.dumps(dict(status="run", text="", at=clock.now() - 60)))
+        assert "보는 중" in c.get(f"/f/prep/{eid}").text            # 방금 시작한 것: 기다림
+        clock.t += 20 * 60
+        assert "Claude에게 계획 받기" in c.get(f"/f/prep/{eid}").text   # 멈춘 것: 다시 받기 버튼

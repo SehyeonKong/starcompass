@@ -43,6 +43,9 @@ CREATE INDEX IF NOT EXISTS events_start ON events(start_at);
 CREATE TABLE IF NOT EXISTS proposals(
   id INTEGER PRIMARY KEY, action TEXT NOT NULL, payload_json TEXT NOT NULL, item_id INTEGER REFERENCES items(id) ON DELETE CASCADE,
   dedupe_key TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL, resolved_at REAL);
+-- 색인: item_view가 자료마다 최신 정리 결과를 찾으므로 enrichments(item_id)가 없으면 자료 수의 제곱으로 느려짐
+CREATE INDEX IF NOT EXISTS enrichments_item ON enrichments(item_id, version);
+CREATE INDEX IF NOT EXISTS captures_item ON captures(item_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
 CREATE VIEW IF NOT EXISTS item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
@@ -64,6 +67,13 @@ ITEM_SELECT = """
 SELECT v.*, s.name AS sub_name, s.id AS sub_id2, p.name AS cat_name, p.id AS cat_id
 FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories p ON p.id = s.parent_id
 """
+# 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
+LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
+              "v.updated_at, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
+              "v.summary, v.tags_json, v.confidence, v.model, v.sub_id, v.note, v.needs_review")
+ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
+# 본문 앞부분만(검색 점수용)
+ITEM_SELECT_HEAD = ITEM_SELECT.replace("v.*", LIGHT_COLS.replace("NULL AS text", "substr(v.text, 1, ?) AS text"), 1)
 
 
 class Store:
@@ -78,6 +88,7 @@ class Store:
                              ("push_id", "TEXT"), ("push_hash", "TEXT"), ("push_state", "TEXT")):   # 아이폰 '스타컴퍼스' 달력에 넣은 사본
                 if col not in cols:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
+            db.execute("CREATE INDEX IF NOT EXISTS events_external ON events(provider, external_id)")   # LMS·아이폰 맞추기
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for ci, cat in enumerate(DEFAULT_TREE):
                     cid = db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(NULL, ?, ?)", (cat.name, ci)).lastrowid
@@ -93,6 +104,14 @@ class Store:
                     col = i if i not in used else next(k for k in range(64) if k not in used)
                     used.add(col)
                     db.execute("UPDATE categories SET color = ? WHERE id = ?", (col, r["id"]))
+            # 예전 색인(rowid ≠ 자료 id)은 한 번 다시 만듦(표시를 남겨 다음부터는 안 함)
+            redo = []
+            if not db.execute("SELECT 1 FROM settings WHERE key = 'fts_layout' AND value = 'rowid'").fetchone():
+                db.execute("DELETE FROM items_fts")
+                redo = [r[0] for r in db.execute("SELECT id FROM items")]
+                db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('fts_layout', 'rowid')")
+        for iid in redo:
+            self.reindex(iid)
 
     @contextmanager
     def conn(self):
@@ -262,7 +281,7 @@ class Store:
     def delete(self, iid: int) -> str | None:
         with self.conn() as db:
             r = db.execute("SELECT file_path FROM contents WHERE item_id = ?", (iid,)).fetchone()
-            db.execute("DELETE FROM items_fts WHERE item_id = ?", (iid,))
+            db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
             db.execute("DELETE FROM items WHERE id = ?", (iid,))
             return r["file_path"] if r else None
 
@@ -272,7 +291,8 @@ class Store:
             return _row(r) if r else None
 
     def list(self, limit: int = 60, sub_id: int | None = None, cat_id: int | None = None, review: bool = False,
-             ids: Iterable[int] | None = None) -> list[dict]:
+             ids: Iterable[int] | None = None, light: bool = False, body_chars: int | None = None) -> list[dict]:
+        """light=True면 본문(text)은 None으로, body_chars를 주면 본문 앞 그만큼만(제목·요약·메모 등은 그대로)."""
         where, args = [], []
         if sub_id is not None:
             where.append("v.sub_id = ?"); args.append(sub_id)
@@ -285,9 +305,14 @@ class Store:
             if not ids:
                 return []
             where.append(f"v.id IN ({','.join('?' * len(ids))})"); args.extend(ids)
-        sql = ITEM_SELECT + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
+        head = []
+        if body_chars and not light:
+            base, head = ITEM_SELECT_HEAD, [body_chars]
+        else:
+            base = ITEM_SELECT_LIGHT if light else ITEM_SELECT
+        sql = base + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
         with self.conn() as db:
-            return [_row(r) for r in db.execute(sql, (*args, limit))]
+            return [_row(r) for r in db.execute(sql, (*head, *args, limit))]
 
     def counts(self) -> dict:
         with self.conn() as db:
@@ -389,9 +414,10 @@ class Store:
         if not it:
             return
         with self.conn() as db:
-            db.execute("DELETE FROM items_fts WHERE item_id = ?", (iid,))
-            db.execute("INSERT INTO items_fts(title, body, summary, tags, note, path, item_id) VALUES(?,?,?,?,?,?,?)",
-                       (it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"]), it["note"] or "",
+            # rowid = 자료 id: 지우기·바꾸기가 색인 한 줄만 건드림(item_id 칸으로 찾으면 색인 전체를 훑어 자료가 많을수록 느려짐)
+            db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
+            db.execute("INSERT INTO items_fts(rowid, title, body, summary, tags, note, path, item_id) VALUES(?,?,?,?,?,?,?,?)",
+                       (iid, it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"]), it["note"] or "",
                         f'{it["cat_name"] or ""} {it["sub_name"] or ""}', iid))
 
     def fts_ids(self, term: str) -> set[int]:

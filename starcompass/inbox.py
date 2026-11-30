@@ -5,6 +5,8 @@
 - 다 쓴 파일은 '처리됨/'으로, 못 넣은 파일은 '못 넣음/'으로 옮김(지우지 않음)
 - 아직 안 내려받은 iCloud 자리표시(.이름.icloud)는 내려받기만 부탁하고 다음 번에 넣음
 - 크기가 두 번 연속 같을 때만 넣음(쓰는 중인 파일 건드리지 않기)
+- 받은 폴더 안 '비공개/'에 넣은 것은 비공개 자료로(Claude에 안 보냄, SRS FR-C19)
+- 넣었는데 옮기지 못한 파일은 다시 넣지 않음(같은 자료가 3초마다 또 생기지 않게)
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from typing import Callable
 
 log = logging.getLogger("starcompass.inbox")
 
-DONE_DIR, FAIL_DIR = "처리됨", "못 넣음"
+DONE_DIR, FAIL_DIR, PRIVATE_DIR = "처리됨", "못 넣음", "비공개"
 TEXT_EXT = {".txt", ".md", ".text", ".url", ".webloc"}
 MAX_TEXT = 1_000_000
 MAX_FILE = 200 * 1024 * 1024
@@ -73,10 +75,11 @@ class Inbox:
     clock: object
     downloader: Callable[[str], None] = icloud_download
     seen: dict = field(default_factory=dict)   # 이름 → 지난번 크기
+    stuck: dict = field(default_factory=dict)  # 넣었지만 옮기지 못한 파일 이름 → 크기(다시 넣지 않음)
     last: dict = field(default_factory=lambda: dict(at=None, n=0, failed=0))
 
     def ensure(self) -> None:
-        os.makedirs(self.folder, exist_ok=True)
+        os.makedirs(os.path.join(self.folder, PRIVATE_DIR), exist_ok=True)
 
     def scan(self) -> int:
         """한 번 훑어 넣을 수 있는 것을 넣고, 넣은 개수를 돌려줌."""
@@ -84,27 +87,33 @@ class Inbox:
             return 0
         n = 0
         now_seen = {}
-        for name in sorted(os.listdir(self.folder)):
-            path = os.path.join(self.folder, name)
-            if os.path.islink(path) or not os.path.isfile(path):
+        for sub, private in (("", False), (PRIVATE_DIR, True)):
+            folder = os.path.join(self.folder, sub) if sub else self.folder
+            if not os.path.isdir(folder) or os.path.islink(folder):
                 continue
-            if name.startswith("."):
-                if name.endswith(".icloud"):
-                    self.downloader(path)
-                continue
-            size = os.path.getsize(path)
-            now_seen[name] = size
-            if self.seen.get(name) != size:
-                continue                  # 처음 봤거나 아직 쓰는 중 → 다음 번에
-            ok = self._take(name, path, size)
-            n += ok
-            now_seen.pop(name, None)
+            for name in sorted(os.listdir(folder)):
+                path = os.path.join(folder, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                if name.startswith("."):
+                    if name.endswith(".icloud"):
+                        self.downloader(path)
+                    continue
+                key = os.path.join(sub, name)
+                size = os.path.getsize(path)
+                if self.stuck.get(key) == size:
+                    continue              # 이미 넣었는데 옮기지 못한 파일
+                now_seen[key] = size
+                if self.seen.get(key) != size:
+                    continue              # 처음 봤거나 아직 쓰는 중 → 다음 번에
+                n += self._take(name, path, size, private, key)
+                now_seen.pop(key, None)
         self.seen = now_seen
         if n:
             self.last.update(at=self.clock.now(), n=n)
         return n
 
-    def _take(self, name: str, path: str, size: int) -> int:
+    def _take(self, name: str, path: str, size: int, private: bool = False, key: str | None = None) -> int:
         try:
             if size > MAX_FILE:
                 raise ValueError("파일이 너무 커요(200MB까지)")
@@ -115,20 +124,27 @@ class Inbox:
                 text = read_link_file(name, data)
                 url, rest = split_link(text)
                 if url:
-                    iid = self.ingest.add_text(url, channel="inbox")
+                    iid = self.ingest.add_text(url, channel="inbox", private=private)
                     if rest:
                         self.ingest.set_note(iid, rest[:20000])
                 else:
-                    self.ingest.add_text(text, channel="inbox")
+                    self.ingest.add_text(text, channel="inbox", private=private)
             else:
-                self.ingest.add_file(name, data, channel="inbox")
-            self._move(path, name, DONE_DIR)
-            return 1
+                self.ingest.add_file(name, data, channel="inbox", private=private)
         except Exception as e:
             log.warning("받은 폴더 %s 못 넣음: %s", name, e)
             self.last["failed"] = self.last.get("failed", 0) + 1
-            self._move(path, name, FAIL_DIR)
+            self._move_or_remember(path, name, FAIL_DIR, key or name, size)
             return 0
+        self._move_or_remember(path, name, DONE_DIR, key or name, size)
+        return 1
+
+    def _move_or_remember(self, path: str, name: str, sub: str, key: str, size: int) -> None:
+        try:
+            self._move(path, name, sub)
+        except Exception as e:   # 옮기지 못해도 다음 훑기에서 같은 파일을 또 넣지 않게 기억
+            log.warning("받은 폴더 %s를 '%s'로 옮기지 못함(다시 넣지는 않음): %s", name, sub, e)
+            self.stuck[key] = size
 
     def _move(self, path: str, name: str, sub: str) -> None:
         dest_dir = os.path.join(self.folder, sub)

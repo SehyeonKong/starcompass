@@ -26,6 +26,27 @@ ALERT_HOUR = 9           # 3일 전·하루 전 알림 시각
 BRIEF_HOUR = 8           # 아침 브리핑 알림 시각
 WEEKLY_AT = (6, 20)      # 일요일 20시 주간 회고
 AUTO_PREP_PER_DAY = 3    # 마감 준비 계획을 저절로 만드는 하루 최대 개수(사용량 아끼기)
+STALE_RUN = 15 * 60      # '만드는 중'이 이보다 오래되면 멈춘 것으로 봄(Claude는 240초면 끊김)
+
+
+def running(cur: dict | None, now: float) -> bool:
+    """아직 만드는 중인지. 서버가 도중에 꺼졌거나 멈춘 'run'은 아님 → 다시 만들 수 있게."""
+    return bool(cur) and cur.get("status") == "run" and now - float(cur.get("at") or 0) < STALE_RUN
+
+
+def reset_interrupted(store: Store) -> int:
+    """켤 때: 지난번에 만들다 끊긴 브리핑·준비 계획('run')을 지워 다시 만들게. 이 프로세스에선 아직 아무것도 안 돎."""
+    n = 0
+    with store.conn() as db:
+        for r in db.execute("SELECT key, value FROM settings WHERE key LIKE 'brief:%' OR key LIKE 'prep:%'").fetchall():
+            try:
+                st = json.loads(r["value"]).get("status")
+            except (ValueError, AttributeError):
+                continue
+            if st == "run":
+                db.execute("DELETE FROM settings WHERE key = ?", (r["key"],))
+                n += 1
+    return n
 CHAT_KEEP = 40
 
 
@@ -137,14 +158,19 @@ class Briefing:
         raw = self.store.get_setting(self.key(kind))
         return json.loads(raw) if raw else None
 
+    def needs(self, kind: str) -> bool:
+        """저절로 만들 차례인지: 아직 없거나, 만들다 멈춘 것."""
+        cur = self.get(kind)
+        return not cur or (cur.get("status") == "run" and not running(cur, self.clock.now()))
+
     def start(self, kind: str, submit, force: bool = False, notify: bool = False) -> dict:
         cur = self.get(kind)
-        if cur and not force and cur.get("status") in ("run", "done"):
+        if cur and not force and (cur.get("status") == "done" or running(cur, self.clock.now())):
             return cur
         cur = dict(status="run", text="", at=self.clock.now(), kind=kind)
         self.store.set_setting(self.key(kind), json.dumps(cur, ensure_ascii=False))
         submit(self._run, kind, self.key(kind), notify)
-        return cur
+        return self.get(kind) or cur      # 바로 끝났으면(시험·빠른 대체 글) 끝난 모습으로
 
     def _run(self, kind: str, key: str, notify: bool) -> None:
         f = self.facts(kind)
@@ -171,7 +197,7 @@ class Briefing:
         if kind == "weekly":
             mon = today - _td(days=7 if today.weekday() == 0 else today.weekday())
             a, b = _day0(mon), _day0(mon + _td(days=7))
-            items = [it for it in self.store.list(limit=500) if a <= it["created_at"] < b]
+            items = [it for it in self.store.list(limit=500, light=True) if a <= it["created_at"] < b]
             done = [e for e in self.store.deadlines(a, b, include_done=True) if e.get("done_at")]
             missed = [e for e in self.store.deadlines(a, min(b, now)) if not e.get("done_at")]
             nxt = self.store.deadlines(max(b, now), b + 7 * 86400)
@@ -188,7 +214,7 @@ class Briefing:
         overdue = self.store.deadlines(now - 2 * 86400, now)
         todays = [e for e in self.store.events_between(_day0(today), _day0(today + _td(days=1))) if e.get("kind") != "deadline"]
         since = _day0(today - _td(days=1))
-        new = [it for it in self.store.list(limit=60) if it["created_at"] >= since]
+        new = [it for it in self.store.list(limit=60, light=True) if it["created_at"] >= since]
         today_n = sum(1 for e in due if _dt.fromtimestamp(e["start_at"]).date() == today)
         counts = dict(due_today=today_n, due3=len(due), overdue=len(overdue), events=len(todays), new=len(new), review=review)
         return dict(kind=kind, due=due, overdue=overdue, todays=todays, new=[it for it in new if not it["private"]][:8],
@@ -282,7 +308,7 @@ class Prep:
         if not e:
             return None
         cur = self.get(eid)
-        if cur and not force and cur.get("status") in ("run", "done"):
+        if cur and not force and (cur.get("status") == "done" or running(cur, self.clock.now())):
             return cur
         cur = dict(status="run", text="", at=self.clock.now())
         self.store.set_setting(self.key(eid), json.dumps(cur, ensure_ascii=False))
