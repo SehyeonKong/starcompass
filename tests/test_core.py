@@ -5,6 +5,7 @@ import pytest
 from starcompass.adapters.fetcher import assert_public, is_public_ip
 from starcompass.adapters.rule_enricher import RuleEnricher, summarize
 from starcompass.ports import FetchError
+from starcompass.domain import Extracted
 from starcompass.services import decide_enter, safe_name, terms_of
 
 
@@ -269,3 +270,43 @@ def test_search_inside_category_only(env):
     sub = {r["item"]["id"] for r in env["search"].run("체크리스트", view=f"sub:{ib['sub_id']}")["results"]}
     assert sub == {b}
     assert {r["item"]["id"] for r in env["search"].run("체크리스트", view="nonsense")["results"]} == every   # 이상한 값이면 전체
+
+
+def test_item_view_uses_enrichment_index(env):
+    """자료마다 최신 정리 결과를 색인으로 찾음(없으면 자료 2000개에 분류 목록 147ms → 있으면 5ms)."""
+    with env["store"].conn() as db:
+        plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN SELECT * FROM item_view"))
+        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert "enrichments_item" in plan
+    assert {"enrichments_item", "captures_item", "events_external"} <= names
+
+
+def test_fts_row_is_item_id_and_old_index_rebuilt(tmp_path):
+    """색인 한 줄 = 자료 하나(rowid = 자료 id). 예전 모양의 색인이 있는 DB는 켤 때 한 번 다시 만듦."""
+    from starcompass.store import Store
+    path = str(tmp_path / "old.db")
+    s = Store(path)
+    iid = s.create_item("note", 1.0, "input", raw="x")
+    s.save_content(iid, Extracted("합주 셋리스트", "리허설은 7시", "note"), 1.0)
+    s.reindex(iid)
+    s.reindex(iid)                                     # 두 번 해도 한 줄
+    with s.conn() as db:
+        assert [tuple(r) for r in db.execute("SELECT rowid, item_id FROM items_fts")] == [(iid, iid)]
+        db.execute("DELETE FROM items_fts")            # 예전 모양으로: rowid가 자료 id와 다름
+        db.execute("INSERT INTO items_fts(rowid, title, body, summary, tags, note, path, item_id) VALUES(999,'합주 셋리스트','','','','','',?)", (iid,))
+        db.execute("DELETE FROM settings WHERE key = 'fts_layout'")
+    s2 = Store(path)
+    with s2.conn() as db:
+        assert [tuple(r) for r in db.execute("SELECT rowid, item_id FROM items_fts")] == [(iid, iid)]
+    assert s2.fts_ids("리허설") == {iid}
+    s2.delete(iid)
+    with s2.conn() as db:
+        assert db.execute("SELECT COUNT(*) FROM items_fts").fetchone()[0] == 0
+
+
+def test_search_finds_word_deep_in_long_body(env):
+    """본문 앞 2만 자 밖에만 있는 낱말도 찾음(점수는 본문 앞만 세지만 색인이 찾은 건 한 번 맞은 걸로)."""
+    ing, store = env["ingest"], env["store"]
+    iid = ing.add_text("긴 보고서\n" + "가나다라 " * 6000 + "\n끝부분에 스트라토캐스터 이야기")
+    res = env["search"].run("스트라토캐스터")
+    assert [r["item"]["id"] for r in res["results"]] == [iid]

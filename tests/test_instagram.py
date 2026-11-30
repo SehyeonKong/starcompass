@@ -64,3 +64,27 @@ def test_ingest_keeps_link_when_instagram_fails(env):
     it = env["store"].get(iid)
     assert it["source_url"] == "https://www.instagram.com/p/ABC/" and it["extract_note"].startswith("내용 못 가져옴")
     assert not it["error"]
+
+
+def test_delete_removes_instagram_photos(env, tmp_path):
+    """자료를 지우면 표지뿐 아니라 그 게시물 사진 폴더(files/insta/<id>)도 지움. 다른 자료 사진은 그대로."""
+    import os
+    ing = env["ingest"]
+
+    class Saver(FakeSocial):
+        def fetch(self, url, out_dir):
+            os.makedirs(out_dir, exist_ok=True)
+            imgs = []
+            for n in ("1.jpg", "2.jpg"):
+                p = os.path.join(out_dir, n)
+                open(p, "wb").write(b"jpg")
+                imgs.append(p)
+            return dict(author="a", fullname="", caption="사진 두 장", images=imgs, video=False)
+
+    ing.social = Saver()
+    a = ing.add_text("https://www.instagram.com/p/AAA/")
+    b = ing.add_text("https://www.instagram.com/p/BBB/")
+    folder_a, folder_b = (os.path.join(ing.files_dir, "insta", str(i)) for i in (a, b))
+    assert len(os.listdir(folder_a)) == 2 and env["store"].get(a)["file_path"].startswith(folder_a)
+    ing.delete(a)
+    assert not os.path.exists(folder_a) and len(os.listdir(folder_b)) == 2

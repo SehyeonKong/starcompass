@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -196,15 +197,21 @@ class Ingest:
         self.store.reindex(iid)
 
     def delete(self, iid: int) -> None:
+        """자료 지우기: 스타컴퍼스 파일 폴더 안의 원본과 인스타 사진 폴더(files/insta/<id>)까지. 폴더 밖 파일은 건드리지 않음."""
         path = self.store.delete(iid)
-        if path and os.path.abspath(path).startswith(os.path.abspath(self.files_dir)) and os.path.exists(path):
+        root = os.path.realpath(self.files_dir) + os.sep
+        if path and os.path.realpath(path).startswith(root) and os.path.isfile(path):
             os.remove(path)
+        insta = os.path.join(self.files_dir, "insta", str(iid))
+        if os.path.isdir(insta) and not os.path.islink(insta) and os.path.realpath(insta).startswith(root):
+            shutil.rmtree(insta)
 
 
 # ---------------- 찾기 ----------------
 STOP = {"잘한", "좋은", "괜찮은", "유명한", "어떤", "찾아줘", "찾아", "알려줘", "보여줘", "예시", "관련", "자료", "좀", "뭐", "있어", "있나", "거", "것", "내가", "저장한", "저장했던", "했던"}
 PARTICLES = ("에서는", "에서", "으로", "에게", "까지", "부터", "처럼", "이랑", "랑", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만")
 W_TITLE, W_TAGS, W_SUMMARY, W_BODY, W_NOTE, W_PATH, W_RELATED_SUB = 6, 4, 3, 1, 3, 3, 4
+BODY_SCAN = 20_000   # 점수·조각은 본문 앞 2만 자만 봄(긴 문서 수백 개를 통째로 다루면 검색이 1초 가까이 걸림). 뒤쪽 일치는 색인이 찾아 줌
 
 
 REQ_WORD = re.compile(r"(해줘|해줄래|해주세요|해주라|줘|줄래|주세요|할래|할까|인지|일까|뭐야|뭐지|어때)$")
@@ -251,26 +258,26 @@ class Search:
                 keys = [normalize(sub.name)] + [normalize(k) for k in sub.keywords]
                 if any(t in k or (len(k) >= 2 and k in t) for t in terms for k in keys):
                     related.append(self.store.sub_id(cat.name, sub.name))
-        cand: dict[int, float] = {}
-        for t in terms:
-            for iid in self.store.fts_ids(t):
-                cand[iid] = cand.get(iid, 0)
-        items = self.store.list(limit=500, ids=list(cand))
+        hits = {t: self.store.fts_ids(t) for t in terms}
+        cand = set().union(*hits.values())
+        items = self.store.list(limit=500, ids=list(cand), body_chars=BODY_SCAN)
         if related:
             seen = {it["id"] for it in items}
             for sid in related:
-                items += [it for it in self.store.list(limit=200, sub_id=sid) if it["id"] not in seen]
+                items += [it for it in self.store.list(limit=200, sub_id=sid, body_chars=BODY_SCAN) if it["id"] not in seen]
                 seen = {it["id"] for it in items}
         if scope:
             items = [it for it in items if it[scope[0]] == scope[1]]
         scored = []
         for it in items:
             fields = [(normalize(it["title"]), W_TITLE), (normalize(" ".join(it["tags"])), W_TAGS), (normalize(it["summary"] or ""), W_SUMMARY),
-                      (normalize(it["text"] or ""), W_BODY), (normalize(it["note"] or ""), W_NOTE),
+                      (normalize((it["text"] or "")[:BODY_SCAN]), W_BODY), (normalize(it["note"] or ""), W_NOTE),
                       (normalize(f'{it["cat_name"]} {it["sub_name"]}'), W_PATH)]
             score, hit_terms = 0.0, 0
             for t in terms:
                 s = sum(min(text.count(t), 3) * w for text, w in fields)
+                if not s and it["id"] in hits[t]:
+                    s = W_BODY          # 본문 앞 2만 자 밖에서만 맞음 → 한 번 맞은 걸로
                 if s:
                     hit_terms += 1
                 score += s
@@ -297,7 +304,7 @@ class Search:
 
 def snippet(it: dict, terms: list[str], width: int = 70) -> list[tuple[str, bool]]:
     """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>."""
-    src = " ".join((it["summary"] or it["text"] or it["note"] or "").split())
+    src = " ".join((it["summary"] or (it["text"] or "")[:BODY_SCAN] or it["note"] or "").split())
     if not src:
         return []
     low = normalize(src)
@@ -333,7 +340,7 @@ class Graph:
         """3D 엔진(sc-engine.js)이 받는 모양: 대분류 > 소분류 > [제목, 모양, 며칠 전, 자료 id]."""
         now = self.clock.now()
         tree = self.store.tree()
-        items = self.store.list(limit=100_000)
+        items = self.store.list(limit=100_000, light=True)
         by_sub: dict[int, list] = {}
         for it in items:
             days = max(0, int((now - it["created_at"]) // 86400))
@@ -540,7 +547,7 @@ class Deadlines:
         """이미 넣어 둔 자료도 한 번 훑기(버전이 바뀌면 다시)."""
         if self.store.get_setting("deadline_scan") == "v1":
             return 0
-        n = sum(self.scan(it["id"]) for it in self.store.list(limit=100_000))
+        n = sum(self.scan(it["id"]) for it in self.store.list(limit=100_000, light=True))
         self.store.set_setting("deadline_scan", "v1")
         return n
 
@@ -578,22 +585,57 @@ from .ical import parse_ics
 WEEK_SECONDS = 7 * 86400
 
 
+LMS_SECRET = "lms_ical_url"     # 주소 안에 로그인 토큰(authtoken)이 있어 비밀값으로 다룸
+
+
 @dataclass
 class LmsSync:
     """호서대 LMS(무들 코스모스) 달력 내보내기 주소를 1주일마다 가져와 달력에 반영.
-    외부 원본을 그대로 맞추는 '동기화' 등급이라 승인 없이 반영(PRD §8). 과제·마감은 기한(D-day)으로."""
+    외부 원본을 그대로 맞추는 '동기화' 등급이라 승인 없이 반영(PRD §8). 과제·마감은 기한(D-day)으로.
+    주소(토큰 포함)는 secrets(맥 키체인)에. 없으면 예전처럼 DB settings."""
     store: Store
     fetcher: PageFetcher
     clock: Clock
+    secrets: object | None = None
+
+    def __post_init__(self):
+        if self.secrets is None:
+            from .adapters.keychain import SettingsSecrets
+            self.secrets = SettingsSecrets(self.store)
 
     def url(self) -> str:
-        return self.store.get_setting("lms_ical_url", "") or ""
+        return self.secrets.get(LMS_SECRET) or ""
 
     def set_url(self, url: str) -> None:
         url = url.strip()
         if url and not re.match(r"^https://", url, re.I):
             raise ValueError("https 주소만 받아요")
-        self.store.set_setting("lms_ical_url", url)
+        if url:
+            self.secrets.set(LMS_SECRET, url)
+        else:
+            self.secrets.delete(LMS_SECRET)
+
+    def migrate_from_db(self) -> bool:
+        """예전에 DB settings에 넣어 둔 주소를 secrets(키체인)로 옮기고 DB에서는 지움(지운 자리도 0으로 덮음)."""
+        from .adapters.keychain import SettingsSecrets
+        if isinstance(self.secrets, SettingsSecrets):
+            return False
+        old = self.store.get_setting(LMS_SECRET)
+        if not old:
+            return False
+        try:                 # DB에 있는 게 가장 최근 것(예: main 판으로 돌아가 다시 넣은 주소)
+            self.secrets.set(LMS_SECRET, old)
+            ok = self.secrets.get(LMS_SECRET) == old
+        except Exception:
+            ok = False
+        if not ok:
+            return False     # 키체인에 못 넣었으면 DB 것을 지우지 않음
+        with self.store.conn() as db:
+            db.execute("PRAGMA secure_delete = ON")
+            db.execute("DELETE FROM settings WHERE key = ?", (LMS_SECRET,))
+        with self.store.conn() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return True
 
     def status(self) -> dict:
         last = float(self.store.get_setting("lms_last_sync", "0") or 0)
@@ -764,7 +806,8 @@ class Ask:
     def _new(self, q: str, submit, **kw) -> str:
         jid = secrets.token_hex(6)
         self.jobs[jid] = dict(id=jid, q=q, status="run", text="", error=None, started=self.clock.now(), todos=[], **kw)
-        for old in sorted(self.jobs, key=lambda k: self.jobs[k]["started"])[:-20]:   # 최근 20개만 기억
+        snap = list(self.jobs.items())     # 다른 스레드가 지우는 중이어도 안 터지게 사본으로
+        for old, _ in sorted(snap, key=lambda kv: kv[1]["started"])[:-20]:   # 최근 20개만 기억
             self.jobs.pop(old, None)
         submit(self._run, jid)
         return jid

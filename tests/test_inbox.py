@@ -67,3 +67,38 @@ def test_inbox_shows_in_settings(tmp_path):
     app2 = create_app(str(tmp_path / "e"), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
     with TestClient(app2, base_url="http://127.0.0.1:8765") as c:
         assert 'id="inbox-open"' not in c.get("/").text              # 시험·폴더 없음 → 안 보임
+
+
+def test_inbox_private_folder(env):
+    """받은 폴더 안 '비공개/'에 넣은 것은 비공개 자료로(Claude에 안 보냄)."""
+    folder = env["tmp"] / "inbox"
+    box = Inbox(str(folder), env["ingest"], env["clock"], downloader=lambda p: None)
+    box.ensure()
+    assert (folder / "비공개").is_dir()
+    put(folder / "비공개", "진료 기록.txt", "혈압 120/80")
+    put(folder / "비공개", "보험.pdf", b"%PDF-1.4 fake")
+    put(folder, "공개 메모.txt", "합주 7시")
+    box.scan()
+    assert box.scan() == 3
+    by_title = {i["title"]: i for i in env["store"].list(limit=10)}
+    assert by_title["혈압 120/80"]["private"] and by_title["보험"]["private"]
+    assert not by_title["합주 7시"]["private"]
+    assert not os.listdir(folder / "비공개")                    # 다 '처리됨'으로
+
+
+def test_inbox_does_not_take_same_file_twice_when_move_fails(env, monkeypatch):
+    folder = env["tmp"] / "inbox"
+    box = Inbox(str(folder), env["ingest"], env["clock"], downloader=lambda p: None)
+    box.ensure()
+    put(folder, "메모.txt", "옮기기 실패 시험")
+
+    def broken_move(*a):
+        raise PermissionError("iCloud가 잠금")
+    monkeypatch.setattr(box, "_move", broken_move)
+    box.scan()
+    assert box.scan() == 1
+    assert box.scan() == 0 and box.scan() == 0                 # 옮기지 못해도 다시 넣지 않음
+    assert env["store"].counts()["total"] == 1
+    put(folder, "메모.txt", "내용이 바뀐 새 메모")              # 크기가 바뀌면 새 파일로 봄
+    box.scan()
+    assert box.scan() == 1 and env["store"].counts()["total"] == 2
