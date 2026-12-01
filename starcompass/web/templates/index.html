@@ -164,6 +164,9 @@
     <p class="fine">안의 ‘비공개’ 폴더에 넣으면 비공개 자료로 들어가요(Claude에 안 보냄)</p>
   </div>
   {% endif %}
+  <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">뒤에서 하는 일</p>
+  <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
 </div>
 
 <button class="round add-cat" id="add-cat" type="button" aria-label="분류 추가·지우기" title="분류 추가·지우기" aria-expanded="false">

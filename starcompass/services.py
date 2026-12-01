@@ -567,9 +567,10 @@ class Deadlines:
             s = _dt(q_day.year, q_day.month, q_day.day, hh, mm); e = s + _td(hours=1); all_day = False
         else:
             s = _dt(q_day.year, q_day.month, q_day.day); e = s + _td(days=1); all_day = True
-        eid = self.store.add_event(pl["title"], s.timestamp(), e.timestamp(), all_day, self.clock.now(),
-                                   kind=pl.get("kind", "event"), provider="local", item_id=p["item_id"])
-        self.store.resolve_proposal(pid, "approved", self.clock.now())
+        with self.store.op("user", "proposal_approve", f"승인: {pl['title'][:40]}", now=self.clock.now(), proposal_id=pid):
+            eid = self.store.add_event(pl["title"], s.timestamp(), e.timestamp(), all_day, self.clock.now(),
+                                       kind=pl.get("kind", "event"), provider="local", item_id=p["item_id"])
+            self.store.resolve_proposal(pid, "approved", self.clock.now())
         return eid
 
     def dismiss(self, pid: int) -> None:
@@ -648,6 +649,10 @@ class LmsSync:
                     due=bool(self.url()) and self.clock.now() - last > WEEK_SECONDS)
 
     def import_ics(self, text: str, provider: str) -> dict:
+        with self.store.op("sync", f"{provider}_import", f"{provider.upper()} 달력 가져오기", now=self.clock.now()):
+            return self._import_ics(text, provider)
+
+    def _import_ics(self, text: str, provider: str) -> dict:
         events = parse_ics(text)
         now = self.clock.now()
         added = updated = 0
@@ -667,9 +672,10 @@ class LmsSync:
         removed = 0
         if provider == "lms":   # LMS에서 사라진 앞으로의 일정은 지움
             with self.store.conn() as db:
-                for r in db.execute("SELECT id, external_id FROM events WHERE provider='lms' AND deleted_at IS NULL AND start_at > ?", (now,)).fetchall():
-                    if r["external_id"] not in seen:
-                        db.execute("UPDATE events SET deleted_at = ? WHERE id = ?", (now, r["id"])); removed += 1
+                rows = db.execute("SELECT id, external_id FROM events WHERE provider='lms' AND deleted_at IS NULL AND start_at > ?", (now,)).fetchall()
+            for r in rows:
+                if r["external_id"] not in seen:
+                    self.store.delete_event(r["id"], now); removed += 1
         return dict(total=len(events), added=added, updated=updated, removed=removed,
                     deadlines=sum(1 for e in events if e["kind"] == "deadline"))
 

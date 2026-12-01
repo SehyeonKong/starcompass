@@ -519,3 +519,10 @@ body.list-open .map-cats { opacity: 0.35; }
 .mcat-edit { margin-top: 10px; padding: 6px 16px; border: 0; background: transparent; color: var(--t3); font: inherit; font-size: calc(15px * var(--fs)); text-align: left; cursor: pointer; }
 .mcat-edit:hover { color: var(--t1); }
 #cat-pop.left { right: auto; top: 84px; max-height: calc(100vh - 108px); }
+
+/* ⚙ '뒤에서 하는 일': 예약 작업마다 마지막 실행 */
+.jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.job { display: flex; align-items: baseline; gap: 10px; font-size: calc(12px * var(--fs)); color: var(--t2); }
+.job-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-when { color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job.bad .job-when { color: var(--warn); }

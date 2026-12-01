@@ -1,0 +1,8 @@
+<ul class="jobs">
+  {% for j in jobs %}
+  <li class="job{% if j.state == 'failed' %} bad{% endif %}" title="{{ j.note }}">
+    <span class="job-name">{{ j.label }}{% if j.plan %} <span class="dim">· {{ j.plan }}</span>{% endif %}</span>
+    <span class="job-when">{{ j.when }}{% if j.state == 'skipped' %} · 건너뜀{% elif j.state == 'failed' %} · 실패{% endif %}</span>
+  </li>
+  {% endfor %}
+</ul>

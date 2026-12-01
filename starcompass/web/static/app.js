@@ -380,7 +380,7 @@
     fetch('/api/categories/' + b.dataset.catDel + '/delete', { method: 'POST' }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '지우지 못했어요'); return d; });
     }).then(function (d) {
-      toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''), d.undo ? { label: '되돌리기', run: undoCatDelete } : null);
+      toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''), d.op_id ? { label: '되돌리기', run: function () { undoCatDelete(d.op_id); } } : null);
       if (d.top) { var o = $('cat-parent').querySelector('option[value="' + b.dataset.catDel + '"]'); if (o) o.remove(); }
       var id = Number(b.dataset.catDel);
       var what = d.top ? { cat: 'c' + id } : { sub: id }, dest = { cat: 'c' + d.target_cat, sub: d.target_sub };
@@ -390,8 +390,8 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
-  function undoCatDelete() {   // 방금 지운 분류 되살리기: 행성이 다시 자라나고 자료도 제자리로
-    fetch('/api/categories/undo', { method: 'POST' }).then(function (r) {
+  function undoCatDelete(opId) {   // 방금 지운 분류 되살리기: 행성이 다시 자라나고 자료도 제자리로(이력 op 하나를 통째로)
+    fetch('/api/ops/' + opId + '/revert', { method: 'POST' }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '되돌리지 못했어요'); return d; });
     }).then(function (d) {
       toast(d.name + ' 되돌림' + (d.items.length ? ' · 자료 ' + d.items.length + '개도 제자리로' : ''));

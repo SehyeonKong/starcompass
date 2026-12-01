@@ -122,11 +122,11 @@ def test_delete_category_api(client):
     assert all(c["name"] != "드르렁이야" for c in client.get("/api/graph").json()["categories"])
     assert client.app.state.store.get(iid)["cat_name"] == "기타"
     assert client.post(f"/api/categories/{etc['id']}/delete").status_code == 400
-    u = client.post("/api/categories/undo").json()                                    # 되돌리기
+    u = client.post(f"/api/ops/{r['op_id']}/revert").json()                          # 되돌리기(이력 op 하나)
     assert u["name"] == "드르렁이야" and u["top"] and u["items"] == [iid]
     assert client.app.state.store.get(iid)["cat_name"] == "드르렁이야"
     assert client.app.state.store.get(client.post("/api/text", data={"text": "드르렁이야 또"}).json()["id"])["cat_name"] == "드르렁이야"
-    assert client.post("/api/categories/undo").status_code == 400                       # 한 번만
+    assert "이미 되돌렸어요" in client.post(f"/api/ops/{r['op_id']}/revert").json()["detail"]
 
 
 def test_sub_drawer_lists_items(client):

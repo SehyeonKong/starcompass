@@ -56,6 +56,16 @@ class RuleEnricher:
             else:
                 self.add_rule(*pair)
 
+    def sync_rules(self, pairs, user_pairs=()) -> None:
+        """지금 있는 분류에 맞춰 규칙을 다시 만듦: 기본 분류는 원래 낱말 규칙, 사용자가 만든 분류는 이름 규칙."""
+        have, mine = {tuple(p) for p in pairs}, {tuple(p) for p in user_pairs}
+        seeds = {(c.name, s.name): s for c in DEFAULT_TREE for s in c.subs}
+        self.rules = [(c, s, [(kw, _matcher(kw)) for kw in seeds[(c, s)].keywords]) for c, s in seeds if (c, s) in have and (c, s) not in mine]
+        self.user = set()
+        for p in pairs:
+            if tuple(p) in mine:
+                self.add_rule(*p)
+
     def keep_only(self, pairs) -> None:
         """켤 때: 지금 있는 분류의 규칙만 남김(기본 분류를 지웠으면 그 규칙도 빠짐)."""
         have = set(pairs)
