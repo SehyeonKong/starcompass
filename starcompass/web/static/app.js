@@ -90,6 +90,21 @@
   window.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
   window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
+  // ⌘V 사진 붙여넣기(FR-C7): 넣기 칸에서 클립보드에 사진(스크린샷 등)이 있으면 파일로 저장. 글이면 평소대로
+  $('add-input').addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [], imgs = [];
+    Array.prototype.forEach.call(items, function (it) {
+      if (it.kind === 'file' && /^image\//.test(it.type)) { var f = it.getAsFile(); if (f) imgs.push(f); }
+    });
+    if (!imgs.length) return;
+    e.preventDefault();
+    var d = new Date(), pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + pad(d.getMinutes());
+    upload(imgs.map(function (f, i) {
+      var ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      return new File([f], '붙여넣은 사진 ' + stamp + (imgs.length > 1 ? ' ' + (i + 1) : '') + '.' + ext, { type: f.type });
+    }), false);
+  });
 
   /* ---------- 검색 ---------- */
   var find = $('find-input'), findT;
