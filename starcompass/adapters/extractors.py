@@ -43,9 +43,52 @@ def html_to_text(html: str) -> str:
     return "\n".join(l for l in lines if l)[:MAX_TEXT]
 
 
+OCR_MIN_CHARS = 20      # 쪽 글이 이보다 적으면 스캔된 쪽으로 보고 글자 인식(SRS §6.16)
+OCR_MAX_PAGES = 30      # 글자 인식은 앞에서부터 이 쪽 수까지(인텔 맥에서 쪽당 1초 안팎, SP-19)
+
+
 class BasicExtractor:
-    def __init__(self, ocr=None):
+    def __init__(self, ocr=None, ocr_max_pages: int = OCR_MAX_PAGES):
         self.ocr = ocr   # 사진 글자 읽기(없으면 원본만 저장)
+        self.ocr_max_pages = ocr_max_pages
+
+    def extract_pdf(self, path: str, stem: str) -> Extracted:
+        """쪽마다 글(pypdf). 글이 거의 없는 쪽(스캔)은 맥 PDFKit로 그려 글자 인식. 쪽 사이는 \\f(나중에 '3쪽' 위치용)."""
+        from pypdf import PdfReader
+        reader = PdfReader(path)
+        if reader.is_encrypted:
+            try:
+                reader.decrypt("")
+            except Exception:
+                return Extracted(stem, "", "failed", "암호가 걸린 PDF라 글을 못 꺼냈어요(원본은 저장됨)")
+        pages = []
+        for page in reader.pages[:500]:
+            try:
+                pages.append((page.extract_text() or "").strip())
+            except Exception:
+                pages.append("")
+        meta_title = ""
+        try:
+            meta_title = ((reader.metadata.title if reader.metadata else None) or "").strip()
+        except Exception:
+            pass
+        empty = [i + 1 for i, t in enumerate(pages) if len(t) < OCR_MIN_CHARS]
+        note, method = "", "pdf"
+        if empty and self.ocr and hasattr(self.ocr, "read_pdf"):
+            todo = empty[:self.ocr_max_pages]
+            got = self.ocr.read_pdf(path, pages=todo)
+            hit = 0
+            for pno, txt in zip(todo, got):
+                if len(txt) > len(pages[pno - 1]):
+                    pages[pno - 1] = txt
+                    hit += 1
+            if hit:
+                method = "pdf+ocr" if len(empty) < len(pages) else "ocr_pdf"
+                note = f"글자 인식 {hit}쪽" + (f" · 앞 {self.ocr_max_pages}쪽까지만" if len(empty) > self.ocr_max_pages else "")
+        text = "\f".join(pages)[:MAX_TEXT]          # 쪽 번호가 밀리지 않게 앞뒤 빈 쪽도 그대로
+        if not text.replace("\f", "").strip():
+            note = note or ("글자가 없는 PDF(스캔본)" + ("" if self.ocr else " · 글자 인식이 꺼져 있음"))
+        return Extracted(meta_title or stem, text, method, note)
 
     def extract_html(self, html: str, url: str) -> Extracted:
         title = _meta(html, "og:title", "twitter:title")
@@ -83,15 +126,7 @@ class BasicExtractor:
                 title = first if first and len(first) <= 60 and ext != ".webarchive" else stem
                 return Extracted(title, text, "textutil", "" if text.strip() else "글이 없는 문서")
             if ext == ".pdf":
-                from pypdf import PdfReader
-                reader = PdfReader(path)
-                parts = []
-                for page in reader.pages[:200]:
-                    parts.append(page.extract_text() or "")
-                text = "\n".join(parts).strip()[:MAX_TEXT]
-                meta_title = (reader.metadata.title if reader.metadata else None) or ""
-                note = "" if text else "글자가 없는 PDF(스캔본일 수 있음, 글자 인식은 실제 서비스에서)"
-                return Extracted(meta_title.strip() or stem, text, "pdf", note)
+                return self.extract_pdf(path, stem)
         except Exception as e:  # 깨진 파일도 저장은 됨
             return Extracted(stem, "", "failed", f"글을 꺼내지 못함: {type(e).__name__}")
         return Extracted(stem, "", "none", "이 형식은 아직 글을 꺼내지 않아요(원본은 저장됨, 이름·메모로 찾을 수 있어요)")

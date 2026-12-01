@@ -33,3 +33,48 @@ def test_broken_doc_and_unknown_format_are_kept(tmp_path):
     odd.write_bytes(b"\x00\x01")
     ex = BasicExtractor().extract_file(str(odd), "디자인.sketch")
     assert ex.method == "none" and ex.title == "디자인" and "이름" in ex.note
+
+
+class FakeOCR:
+    def __init__(self):
+        self.asked = []
+
+    def read_pdf(self, path, pages=None, max_pages=30, per_page=15):
+        self.asked.append(list(pages or []))
+        return [f"{p}쪽 스캔 글: 임대차 계약 보증금" for p in pages]
+
+    def read(self, path):
+        return ""
+
+
+def blank_pdf(path, n):
+    from pypdf import PdfWriter
+    w = PdfWriter()
+    for _ in range(n):
+        w.add_blank_page(width=595, height=842)
+    with open(path, "wb") as f:
+        w.write(f)
+
+
+def test_scanned_pdf_pages_go_to_ocr_with_page_breaks(tmp_path):
+    p = tmp_path / "scan.pdf"
+    blank_pdf(p, 3)
+    ocr = FakeOCR()
+    ex = BasicExtractor(ocr).extract_file(str(p), "계약서 스캔.pdf")
+    assert ocr.asked == [[1, 2, 3]] and ex.method == "ocr_pdf" and ex.note == "글자 인식 3쪽"
+    assert ex.text.split("\f")[1].startswith("2쪽 스캔 글") and ex.title == "계약서 스캔"
+
+
+def test_ocr_page_cap(tmp_path):
+    p = tmp_path / "big.pdf"
+    blank_pdf(p, 5)
+    ocr = FakeOCR()
+    ex = BasicExtractor(ocr, ocr_max_pages=2).extract_file(str(p), "큰 스캔.pdf")
+    assert ocr.asked == [[1, 2]] and "앞 2쪽까지만" in ex.note and ex.text.count("\f") == 4
+
+
+def test_pdf_without_ocr_says_so(tmp_path):
+    p = tmp_path / "s.pdf"
+    blank_pdf(p, 1)
+    ex = BasicExtractor(None).extract_file(str(p), "s.pdf")
+    assert ex.text == "" and "스캔본" in ex.note

@@ -28,7 +28,7 @@ def render_md(text: str) -> Markup:
             out.append(f"</{lst}>")
             lst = None
 
-    for raw in (text or "").split("\n"):
+    for raw in (text or "").replace("\f", "\n\n").split("\n"):   # PDF 쪽 나눔(\\f)은 문단 나눔으로
         line = raw.rstrip()
         if line.lstrip().startswith("```"):
             if code is None:

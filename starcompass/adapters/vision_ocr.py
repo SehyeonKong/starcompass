@@ -32,6 +32,20 @@ class VisionOCR:
                 return False
             return True
 
+    def read_pdf(self, path: str, pages: list[int] | None = None, max_pages: int = 30, per_page: float = 15) -> list[str]:
+        """스캔 PDF: 쪽마다 그려 읽음(1부터 센 쪽 번호). 돌려주는 목록은 pages 순서. 못 하면 []."""
+        if not self._ensure():
+            return []
+        arg = "p" + ",".join(str(p) for p in pages) if pages else str(max_pages)
+        n = len(pages) if pages else max_pages
+        try:
+            r = subprocess.run([self.bin, path, arg], capture_output=True, text=True, timeout=30 + per_page * n)
+        except subprocess.TimeoutExpired:
+            return []
+        if r.returncode != 0:
+            return []
+        return [t.strip() for t in r.stdout.rstrip("\n").split("\f")]
+
     def read(self, path: str) -> str:
         if not self._ensure():
             return ""
