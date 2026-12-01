@@ -29,12 +29,25 @@
       <span class="num">{{ it.created_at|md }}</span>
       {% if it.extract_method == 'instagram' %}<span>인스타</span>{% elif host %}<span>{{ host }}</span>{% elif ext %}<span>{{ ext }}</span>{% endif %}
       {% if it.extract_method == 'instagram' and it.extract_note %}<span>{{ it.extract_note }}</span>{% endif %}
-      {% if it.error %}<span>본문 못 가져옴</span>{% endif %}
+      {% if it.item_type %}<span>{{ it.item_type }}</span>{% endif %}
+      {% if it.error and it.extract_state == 'failed' %}<span>본문 못 가져옴</span>{% elif it.error and it.ai_state == 'failed' %}<span>Claude 정리 못 함</span>{% endif %}
+      {% if it.has_secret %}<span title="Claude에는 키·비밀번호 같은 부분을 가리고 보냈어요(원문은 그대로)">비밀값 가림</span>{% endif %}
       {% if it.working %}<span class="live"><i aria-hidden="true"></i>정리 중</span>{% endif %}
     </p>
 
     {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">
     {% elif it.file_path and it.kind == 'link' and (it.mime or '').startswith('image/') %}<img class="sheet-photo" src="/items/{{ it.id }}/cover" alt="">{% endif %}
+
+    {% if it.stale %}
+    <form class="notice stale" hx-post="/items/{{ it.id }}/fresh" hx-target="#drawer-body">
+      <span>오래된 정보일 수 있어요 · {{ it.stale }}</span>
+      <button class="btn-sub small" type="submit">아직 유효</button>
+    </form>
+    {% endif %}
+
+    {% if it.summary_long %}
+    <div class="ai-sum" aria-label="요약">{% for ln in it.summary_long.split('\n') if ln.strip() %}<p>{{ ln.strip().lstrip('-• ').strip() }}</p>{% endfor %}</div>
+    {% endif %}
 
     {% if show_txt %}
     <div class="read" data-clamp>
@@ -91,9 +104,25 @@
       <textarea id="d-note" name="body" rows="3" placeholder="내 메모">{{ it.note or '' }}</textarea>
     </form>
 
-    {% if it.tags %}
-    <div class="opt"><span class="opt-k">태그</span><div class="chips">{% for t in it.tags %}<span>#{{ t }}</span>{% endfor %}</div></div>
+    <form class="opt" hx-post="/items/{{ it.id }}/tags" hx-target="#drawer-body" hx-trigger="change">
+      <label for="d-tags" class="opt-k">태그</label>
+      <input id="d-tags" name="tags" value="{{ it.tags|join(', ') }}" placeholder="쉼표로 나눠 쓰기" autocomplete="off">
+    </form>
+
+    {% if it.summary %}
+    <form class="opt" hx-post="/items/{{ it.id }}/summary" hx-target="#drawer-body" hx-trigger="change">
+      <label for="d-sum" class="opt-k">한 줄 요약</label>
+      <textarea id="d-sum" name="body" rows="2">{{ it.summary }}</textarea>
+    </form>
     {% endif %}
+
+    {% if it.phrases %}
+    <details class="opt phrases">
+      <summary class="opt-k">찾을 말 <span class="dim">{{ it.phrases|length }}</span></summary>
+      <div class="chips">{% for p in it.phrases %}<span>{{ p }}</span>{% endfor %}</div>
+    </details>
+    {% endif %}
+    {% if it.model %}<p class="fine by">{{ '낱말 규칙으로 임시 정리' if it.model.startswith('rule') else 'Claude가 정리' if it.model.startswith('claude') else '' }}</p>{% endif %}
 
     <div class="opt opt-row">
       <button class="btn-sub small" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>

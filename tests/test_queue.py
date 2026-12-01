@@ -106,3 +106,13 @@ def test_queue_api(tmp_path):
         assert c.get("/api/queue").json()["paused"] is False
         assert c.post("/api/queue/pause", data={"on": 1}).json()["paused"] is True
         assert c.post("/api/queue/pause", data={"on": 0}).json()["paused"] is False
+
+
+def test_redo_rule_items_low_priority(env):
+    st, clock = env["store"], env["clock"]
+    ids = [env["ingest"].add_text(f"합주 메모 {i}") for i in range(3)]
+    priv = env["ingest"].add_text("비공개 메모", private=True)
+    rec = Rec(st)
+    q = WorkQueue(st, clock, rec)
+    assert q.redo_rule_items() == 3 and priv not in q._best and all(q._best[i] == P_REDO for i in ids)
+    assert st.get(ids[0])["ai_state"] == "pending"

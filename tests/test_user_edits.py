@@ -16,3 +16,28 @@ def test_user_summary_and_tags_survive_reenrich(env):
     op = next(o for o in st.ops(item_id=iid) if o["kind"] == "item_tags")
     st.revert(op["id"], 5)
     assert st.get(iid)["tags"] == ["Fast API", "백그라운드 작업", "파이썬"]
+
+
+def test_drawer_shows_claude_result_and_edits(tmp_path):
+    from fastapi.testclient import TestClient
+    from starcompass.adapters.claude_enricher import ClaudeEnricher
+    from starcompass.enrich_spec import Spec
+    from starcompass.web.app import create_app
+    from tests.conftest import FakeClock, FakeFetcher
+    hold = {}
+    stale = dict(GOLDEN, stale="2024년 가격 기준")
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False,
+                     enricher=ClaudeEnricher(FakeRunner(stale), lambda: Spec(hold["st"].pairs(), [])))
+    hold["st"] = st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        iid = c.post("/api/text", data={"text": "FastAPI 백그라운드 작업 메모"}).json()["id"]
+        d = c.get(f"/f/item/{iid}").text
+        assert "튜토리얼" in d and "요청 처리 뒤에" in d and "찾을 말" in d and "BackgroundTasks" in d and "Claude가 정리" in d
+        assert "오래된 정보일 수 있어요 · 2024년 가격 기준" in d
+        d = c.post(f"/items/{iid}/fresh").text
+        assert "오래된 정보일 수 있어요" not in d
+        d = c.post(f"/items/{iid}/tags", data={"tags": "#합주, 메모,  "}).text
+        assert st.get(iid)["tags"] == ["합주", "메모"] and 'value="합주, 메모"' in d
+        c.post(f"/items/{iid}/summary", data={"body": "내 요약"})
+        assert st.get(iid)["summary"] == "내 요약"
+        assert {o["kind"] for o in st.ops(item_id=iid)} >= {"item_fresh", "item_tags", "item_summary"}

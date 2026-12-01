@@ -214,6 +214,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ]
     if background:
         jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
+        if claude_on:   # 흉내로만 정리된 예전 자료를 천천히 Claude로(D13)
+            jobs.append(Job("redo_rule", "예전 자료 다시 정리", lambda: (f"{n}개 넣음" if (n := queue.redo_rule_items()) else None),
+                            every=3600, show=False))
         jobs.append(Job("claude_recheck", "Claude 확인 다시", lambda: job_claude() if vcheck.problem() else None, every=3600, show=False))
     sched = Scheduler(store, clock, jobs)
     app_tick = sched.tick
@@ -844,6 +847,23 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/items/{iid}/note", response_class=HTMLResponse)
     def note(request: Request, iid: int, body: str = Form("")):
         ingest.set_note(iid, body)
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/summary", response_class=HTMLResponse)
+    def summary_edit(request: Request, iid: int, body: str = Form("")):
+        if body.strip():
+            ingest.set_summary(iid, body)
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/tags", response_class=HTMLResponse)
+    def tags_edit(request: Request, iid: int, tags: str = Form("")):
+        ingest.set_tags(iid, [t.strip().lstrip("#") for t in re.split(r"[,，\n]", tags)])
+        return drawer(request, iid)
+
+    @app.post("/items/{iid}/fresh", response_class=HTMLResponse)
+    def fresh(request: Request, iid: int):
+        """오래된 정보 경고 끄기('아직 유효', FR-U6). 이력에 남아 되돌릴 수 있음."""
+        store.set_override(iid, "stale_ok", "1", clock.now())
         return drawer(request, iid)
 
     @app.post("/items/{iid}/title", response_class=HTMLResponse)

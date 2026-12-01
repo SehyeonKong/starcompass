@@ -137,6 +137,17 @@ class WorkQueue:
                 n += 1
         return n
 
+    def redo_rule_items(self, limit: int = 500) -> int:
+        """낱말 규칙(흉내)으로만 정리된 자료를 Claude로 다시 정리(낮은 우선순위, 예산 안). 비공개는 안 함."""
+        with self.store.conn() as db:
+            ids = [r[0] for r in db.execute("""SELECT id FROM item_view WHERE private = 0 AND ai_state = 'done'
+                                               AND (model IS NULL OR model LIKE 'rule%') ORDER BY created_at DESC LIMIT ?""", (limit,))]
+        now = self.clock.now()
+        for iid in ids:
+            self.store.set_state(iid, now, ai_state="pending")
+            self.put(iid, P_REDO)
+        return len(ids)
+
     def status(self) -> dict:
         with self._cv:
             queued = len(self._best)
