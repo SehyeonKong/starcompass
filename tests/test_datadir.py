@@ -130,3 +130,19 @@ def test_insta_cover_path_saved_relative(tmp_path):
     iid = st.create_item("link", 1.0, "input", source_url="https://www.instagram.com/p/x/")
     st.save_content(iid, Extracted("t", "", "instagram"), 1.0, str(p), "표지.jpg", "image/jpeg", 1)
     assert raw_path(tmp_path, iid) == "files/insta/1/a.jpg"
+
+
+def test_migrate_skips_old_server_log_and_cleans_up_on_failure(tmp_path, monkeypatch):
+    import starcompass.datadir as dd
+    monkeypatch.setenv("HOME", str(tmp_path))
+    old, new = tmp_path / "old", tmp_path / "new"
+    fill(old)
+    (old / "server.log").write_text("옛 로그")
+    real = dd._check
+    monkeypatch.setattr(dd, "_check", lambda *a: (_ for _ in ()).throw(DataDirError("검사 실패")))
+    with pytest.raises(DataDirError, match="검사 실패"):
+        migrate(str(old), str(new))
+    assert not new.exists() and not (old / "MOVED.txt").exists()            # 실패: 새 폴더 지움, 옛 폴더 그대로
+    monkeypatch.setattr(dd, "_check", real)
+    r = migrate(str(old), str(new))                                          # server.log가 있어도 됨
+    assert r["counts"]["items"] == 2 and not (new / "server.log").exists()

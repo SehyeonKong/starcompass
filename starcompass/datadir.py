@@ -15,7 +15,7 @@ from .config import LEGACY_DIR
 DB_NAME = "starcompass.db"
 LOCK_NAME = ".lock"
 MOVED_NAME = "MOVED.txt"
-SKIP = {DB_NAME, DB_NAME + "-wal", DB_NAME + "-shm", LOCK_NAME, MOVED_NAME}
+SKIP = {DB_NAME, DB_NAME + "-wal", DB_NAME + "-shm", LOCK_NAME, MOVED_NAME, "server.log"}   # server.log = 프로토타입 때 nohup 로그
 # iCloud와 동기화되는 곳: SQLite가 동기화 중에 깨질 수 있음(이 맥은 바탕화면·문서도 iCloud 동기화 중)
 SYNCED = (("Library/Mobile Documents", "iCloud Drive"), ("Desktop", "바탕화면"), ("Documents", "문서"))
 
@@ -96,12 +96,13 @@ def migrate(src: str, dst: str) -> dict:
     if os.path.realpath(dst).startswith(os.path.realpath(src) + os.sep):
         raise DataDirError("새 폴더가 옛 폴더 안에 있어요")
     lock_src = Lock(src)                     # 켜져 있는 서버가 있으면 여기서 멈춤
+    made = not os.path.exists(dst)
     try:
         lock_dst = Lock(dst)
         try:
             os.chmod(dst, 0o700)
             for name in os.listdir(src):     # DB 말고 나머지(files·bin·ask …)
-                if name in SKIP or name == "server.log":
+                if name in SKIP:
                     continue
                 a, b = os.path.join(src, name), os.path.join(dst, name)
                 if os.path.isdir(a) and not os.path.islink(a):
@@ -115,6 +116,10 @@ def migrate(src: str, dst: str) -> dict:
             report = _check(src, dst, st)
         finally:
             lock_dst.release()
+    except BaseException:
+        if made and os.path.isdir(dst):      # 실패하면 새로 만든 폴더는 지움(다시 옮길 수 있게). 옛 폴더는 그대로
+            shutil.rmtree(dst)
+        raise
     finally:
         lock_src.release()
     with open(os.path.join(src, MOVED_NAME), "w") as f:
