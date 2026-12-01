@@ -1,7 +1,10 @@
 """실행: .venv/bin/python -m starcompass [--seed] [--port 8765] [--data 폴더]
-옮기기: .venv/bin/python -m starcompass migrate-data [--from 옛 폴더] [--to 새 폴더]"""
+옮기기: .venv/bin/python -m starcompass migrate-data [--from 옛 폴더] [--to 새 폴더]
+늘 켜 두기: .venv/bin/python -m starcompass service install | uninstall | status | probe
+점검: .venv/bin/python -m starcompass doctor"""
 import argparse
 import logging
+import os
 import sys
 
 from .config import LEGACY_DIR, data_dir, default_dir
@@ -18,9 +21,14 @@ def serve(a) -> int:
         print(e, file=sys.stderr)
         return 2
     import uvicorn
+    from .service import checks
     from .web.app import create_app
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app = create_app(a.data)
+    log = logging.getLogger("starcompass")
+    for ok, msg in checks():
+        (log.info if ok else log.warning)("시작 검사: %s", msg)
+    # STARCOMPASS_BACKGROUND=0: 받은 폴더·LMS·달력·비서·글자 인식을 끈 시험용 서버(데이터 복사본으로 화면만 볼 때)
+    app = create_app(a.data, background=os.environ.get("STARCOMPASS_BACKGROUND", "1") != "0")
     if a.seed and not app.state.store.counts()["total"]:
         from .seed import seed
         import time
@@ -51,18 +59,72 @@ def migrate_cmd(a) -> int:
     return 0
 
 
+def service_cmd(a) -> int:
+    from . import service
+    if a.action == "install":
+        if problem := start_problem(a.data, default_dir()):
+            print(problem, file=sys.stderr)
+            return 2
+        path = service.install(a.data, a.port)
+        print(f"launchd에 올림: {path}\n  로그인하면 켜지고, 멈추면 다시 켜져요. 로그: {a.data}/logs/")
+        return 0
+    if a.action == "uninstall":
+        print("내림" if service.uninstall() else "설치돼 있지 않아요")
+        return 0
+    if a.action == "status":
+        st = service.status()
+        print(("돌고 있음 pid " + str(st["pid"])) if st["running"] else "꺼져 있음", "· 설치됨" if st["installed"] else "· 설치 안 됨",
+              f"· 마지막 끝남 {st['last_exit']}" if st["last_exit"] else "")
+        return 0
+    if a.action == "probe":   # SP-16
+        import json
+        print(json.dumps(service.probe(a.data, ask_claude=a.claude), ensure_ascii=False, indent=1))
+        return 0
+    return 1
+
+
+def doctor(a) -> int:
+    from . import service
+    for ok, msg in service.checks():
+        print("✓" if ok else "✗", msg)
+    print("✓" if not (p := start_problem(a.data, default_dir())) else "✗", "데이터 폴더", a.data, "" if not p else "— " + p.splitlines()[0])
+    print("· Claude Code 버전:", service.claude_version() or "모름")
+    st = service.status()
+    print("· launchd:", "돌고 있음 pid " + str(st["pid"]) if st["running"] else "꺼져 있음", "(설치됨)" if st["installed"] else "(설치 안 됨)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="starcompass", description="스타컴퍼스")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--data", default=data_dir(), help="데이터 폴더 (기본: STARCOMPASS_DATA_DIR 또는 ~/StarcompassData)")
     ap.add_argument("--seed", action="store_true", help="비어 있으면 예시 자료 넣기")
     sub = ap.add_subparsers(dest="cmd")
+    common = argparse.ArgumentParser(add_help=False)   # 명령 뒤에 써도 되게(service install --data …)
+    common.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    common.add_argument("--data", default=argparse.SUPPRESS)
     m = sub.add_parser("migrate-data", help="옛 데이터 폴더(.proto-data)를 새 곳으로 복사·검사")
     m.add_argument("--from", dest="src", default=LEGACY_DIR)
     m.add_argument("--to", dest="dst", default=default_dir())
+    sv = sub.add_parser("service", help="launchd로 늘 켜 두기", parents=[common])
+    sv.add_argument("action", choices=["install", "uninstall", "status", "probe"])
+    sv.add_argument("--claude", action="store_true", help="probe: 구독 Claude 짧은 호출도 시험")
+    pr = sub.add_parser("probe-run", help=argparse.SUPPRESS, parents=[common])
+    pr.add_argument("--out", required=True)
+    pr.add_argument("--claude", action="store_true")
+    sub.add_parser("doctor", help="켤 수 있는지 점검", parents=[common])
     a = ap.parse_args(argv)
+    a.data = os.path.abspath(os.path.expanduser(a.data))
     if a.cmd == "migrate-data":
         return migrate_cmd(a)
+    if a.cmd == "service":
+        return service_cmd(a)
+    if a.cmd == "probe-run":
+        from .service import probe_run
+        probe_run(a.data, a.out, a.claude)
+        return 0
+    if a.cmd == "doctor":
+        return doctor(a)
     return serve(a)
 
 

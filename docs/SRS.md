@@ -925,6 +925,11 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - Anthropic 문서: 다른 사람에게 claude.ai 로그인을 제공하는 제품은 승인 없이는 불가. 스타컴퍼스는 1인용이므로 해당 없음. 공유하려면 API 키로 전환.
 - Claude만으로 뜻 검색: 측정 결과는 §6.4. 찾을 말 없이는 16개 중 1개, Claude 고르기는 16개 중 11~13개를 찾았고 엉뚱한 자료는 고르지 않았다.
 
+### 확인됨 (2026-12-01, M0 D03 — SP-16 일부)
+- `starcompass service probe`(잠깐 launchd 일을 올려 확인): launchd로 켠 `.venv` 파이썬이 **허용 창 없이** ① iCloud Drive 받은 폴더 목록 읽기(처음 한 번 7초, 그다음 0.01초) ② 키체인 쓰기·읽기·지우기 ③ 달력 도우미 상태 `full`(도우미 앱이 제 권한으로 `open -a`로 뜸) ④ `sc-ocr` 글자 인식(한국어 39자, 0.7초) ⑤ `claude --version`·구독 `claude -p` 짧은 호출(haiku, 2.6초)이 모두 됐다. PATH는 plist에 `~/.local/bin`(claude)을 넣어 줌.
+- KeepAlive: launchd 서버를 `kill -9` 하면 약 2초 뒤 새 pid로 다시 켜짐. 같은 데이터 폴더로 서버를 하나 더 켜면 `.lock` 때문에 "이미 켜져 있어요(pid)"로 멈춤(exit 2).
+- 남은 SP-16: 바탕화면·문서 접근(v0.2 음악 폴더 때), `hdiutil` 암호화 이미지(M4 D35), 파이썬 경로가 바뀔 때 권한, 잠자기·깨어나기 뒤 감시(D04), 로그인할 때 켜짐(실서버 설치 뒤 확인).
+
 ### 확인됨 (2026-11-23~24, 전체 검토 때)
 - 이 맥은 바탕화면·문서가 iCloud와 동기화 중이다(`~/Library/Mobile Documents/com~apple~CloudDocs/Desktop` 있음). `디어도트 작업물`의 음원은 대부분 `compressed,dataless`(iCloud에만 있음)다. 파이썬 `os.stat().st_flags & stat.SF_DATALESS`(0x40000000)로 내려받지 않고 알아낼 수 있다. 이 상태에선 Spotlight 길이(`kMDItemDurationSeconds`)가 없다.
 - 음악 파일 집계(바탕화면 + `디어도트 작업물`, 3단계): wav 46, mp3 22, m4a 19, aif 2, mp4 1, 로직 프로젝트 8(바탕화면 바로 위 3개, 곡 폴더 안 5개). `재/재.logicx` 옆에 `재/Audio Files/`가 있는 프로젝트 폴더형도 있다.
