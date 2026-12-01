@@ -128,6 +128,11 @@ class Ingest:
         한도(RateLimited)면 자리를 잡은 뒤 그대로 올려 보내 큐가 쉬게 함(ai_state는 pending으로 남아 나중에 다시)."""
         iid, now = it["id"], self.clock.now
         meta = f"파일: {it['file_name']}" if it.get("file_name") else f"링크: {it['source_url']}" if it.get("source_url") else "종류: 메모"
+        from .enrich_spec import MAX_INPUT
+        from .outbound import mask
+        secret = mask(f"{it['title']}\n{(it['text'] or '')[:MAX_INPUT]}")[1] > 0   # 보낼 범위에 비밀값 모양이 있었는지(카드에 표시)
+        if secret != bool(it.get("has_secret")):
+            self.store.set_has_secret(iid, secret)
         try:
             en = self.enricher.enrich(it["title"], it["text"] or "", meta)
         except LLMError as e:

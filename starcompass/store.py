@@ -71,7 +71,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, ta
 
 VIEW = """
 CREATE VIEW item_view AS
-SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
+SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at, i.has_secret,
   c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note,
   COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title,
   e.summary_short AS summary, e.tags_json, e.category_confidence AS confidence, e.model,
@@ -96,7 +96,7 @@ FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories 
 """
 # 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
 LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
-              "v.updated_at, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
+              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
               "v.summary, v.tags_json, v.confidence, v.model, v.summary_long, v.phrases_json, v.item_type, v.lang, v.stale, v.has_code, "
               "v.alts_json, v.new_sub, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
@@ -184,6 +184,8 @@ class Store:
             db.execute("DELETE FROM settings WHERE key = 'cat_undo'")   # 예전 분류 되돌리기 사본(이제 ops 이력으로)
             if "ai_tries" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
+            if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
             have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
             for col, ddl in ENRICH_COLS:
                 if col not in have:
@@ -554,6 +556,10 @@ class Store:
             db.execute(f"UPDATE items SET {cols}{', ' if cols else ''}error = COALESCE(?, error), updated_at = ? WHERE id = ?",
                        (*states.values(), error, now, iid))
 
+    def set_has_secret(self, iid: int, on: bool) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE items SET has_secret = ? WHERE id = ?", (int(on), iid))
+
     def clear_error(self, iid: int) -> None:
         with self.conn() as db:
             db.execute("UPDATE items SET error = NULL, ai_tries = 0 WHERE id = ?", (iid,))
@@ -920,6 +926,7 @@ def _row(r: sqlite3.Row) -> dict:
     d["phrases"] = json.loads(d.pop("phrases_json", None) or "[]")          # 찾을 말
     d["alternatives"] = [tuple(a) for a in json.loads(d.pop("alts_json", None) or "[]")]
     d["has_code"] = bool(d.get("has_code"))
+    d["has_secret"] = bool(d.get("has_secret"))
     d["working"] = "pending" in (d["extract_state"], d["ai_state"], d["index_state"])
     d["needs_review"] = bool(d["needs_review"])
     d["private"] = bool(d["private"])

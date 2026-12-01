@@ -39,6 +39,7 @@ from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search,
 from .mdtext import render_md
 from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
+from ..outbound import GuardedAnswerer, Outbound
 from ..subproposals import SubProposals
 from ..workqueue import P_NEW, P_RETRY, WorkQueue
 from ..store import Store
@@ -74,6 +75,7 @@ def make_enricher(store: Store, clock, data_dir: str):
     from ..adapters.claude_cli import ClaudeJsonRunner
     from ..adapters.claude_enricher import ClaudeEnricher
     from ..enrich_spec import Spec
+    from ..outbound import GuardedRunner, Outbound
     from ..service import find_claude
     if store.get_setting("ai_enrich", "claude") == "rule" or not find_claude():
         return RuleEnricher()
@@ -81,7 +83,8 @@ def make_enricher(store: Store, clock, data_dir: str):
     def on_call(c: dict) -> None:
         store.record_ai_call(clock.now(), c["task"], c.get("model"), "bg", c.get("sec"), c.get("usage"), c.get("cost"))
     today = lambda: _dt.fromtimestamp(clock.now()).strftime("%Y-%m-%d (%a)")   # noqa: E731
-    return ClaudeEnricher(ClaudeJsonRunner(os.path.join(data_dir, "ai")), lambda: Spec(store.pairs(), store.top_tags()),
+    runner = GuardedRunner(ClaudeJsonRunner(os.path.join(data_dir, "ai")), Outbound(store))   # 비밀값 가리기·비공개 검사
+    return ClaudeEnricher(runner, lambda: Spec(store.pairs(), store.top_tags()),
                           model=store.get_setting("ai_model_enrich", "haiku"), today=today, on_call=on_call)
 
 
@@ -138,7 +141,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     if lms.migrate_from_db():
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
-    ask = Ask(store, search, answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), clock)
+    # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
+    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store)), clock)
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
     # 비서: 마감 알림(맥 알림 센터) · 아침 브리핑 · 주간 회고 · 마감 준비 · 비서 창
