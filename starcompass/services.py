@@ -46,6 +46,7 @@ class Ingest:
     files_dir: str
     social: object | None = None             # 인스타 게시물 읽기(handles(url)·fetch(url, dir)); 없으면 보통 링크로
     fallback: Enricher | None = None         # Claude 정리가 실패했을 때 우선 자리 잡아 둘 낱말 규칙(다시 정리하면 바뀜)
+    on_enriched: Callable | None = None      # (iid, Enrichment) 정리가 끝난 뒤(새 소분류 제안 모으기)
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
     after: Callable | None = None           # 정리가 끝난 뒤(예: 기한 찾기)
 
@@ -143,6 +144,8 @@ class Ingest:
             en.review = "low_confidence"          # 낱말 규칙(흉내)의 확신 낮음
         self.store.save_enrichment(iid, en, now())
         self.store.set_state(iid, now(), ai_state=DONE)
+        if self.on_enriched:
+            self.on_enriched(iid, en)
         if (it.get("error") or "").startswith("Claude"):     # Claude 실패 문구만 지움(링크 받기 실패 같은 건 남김)
             self.store.clear_error(iid)
 

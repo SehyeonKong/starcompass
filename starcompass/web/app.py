@@ -39,6 +39,7 @@ from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search,
 from .mdtext import render_md
 from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
+from ..subproposals import SubProposals
 from ..workqueue import P_NEW, P_RETRY, WorkQueue
 from ..store import Store
 
@@ -114,6 +115,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             log.exception("정리 실패 %s", iid)
             mark_failed(iid, e)
 
+    subs = SubProposals(store, clock)        # 새 소분류 제안(FR-K4)
+    ingest.on_enriched = subs.note
     # 정리 작업 큐(FR-P6): 방금 저장한 것 먼저, 한도면 쉬고, 멈춤·재개. 시험(background=False)에선 바로 처리
     queue = WorkQueue(store, clock, ingest.process, on_fail=mark_failed)
 
@@ -338,7 +341,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def check_count(rows=None) -> int:
         rows = check_list() if rows is None else rows
         waiting = 1 if phone and phone.lms_waiting() else 0      # 'LMS 마감을 아이폰에 넣을까요' 카드
-        return store.counts()["review"] + waiting + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+        return store.counts()["review"] + waiting + len(subs.pending()) + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
 
     def ctx(request: Request, **kw):
         tree = store.tree()
@@ -491,8 +494,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):
-        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=store.list(limit=100, review=True, light=True), dl=check_list(),
-                                                                 to_phone=phone.lms_waiting() if phone else []))
+        items = store.list(limit=100, review=True, light=True)
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=items, dl=check_list(), info=store.review_info([i["id"] for i in items]),
+                                                                 subs=subs.pending(), to_phone=phone.lms_waiting() if phone else []))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
     def item_fragment(request: Request, iid: int):
@@ -588,13 +592,22 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
     def proposal_ok(pid: int):
+        p = store.get_proposal(pid)
+        if p and p["action"] == "create_subcategory":     # 새 소분류: 만들고 자료를 옮김(한 op)
+            try:
+                subs.approve(pid)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            sync_rules()
+            return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
         deadlines.approve(pid)
         phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
 
     @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
     def proposal_no(pid: int):
-        deadlines.dismiss(pid)
+        p = store.get_proposal(pid)
+        (subs.dismiss if p and p["action"] == "create_subcategory" else deadlines.dismiss)(pid)
         return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
 
     @app.post("/events/{eid}/done", response_class=HTMLResponse)
@@ -719,7 +732,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def api_counts():
         c = store.counts()
         with store.conn() as db:
-            c["version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM items").fetchone()[0]
+            c["version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM items").fetchone()[0] + ":" + str(
+                db.execute("""SELECT COALESCE(MAX(id), 0) FROM ops WHERE kind LIKE 'item_%' OR kind LIKE 'category_%'
+                              OR kind IN ('proposal_approve', 'revert')""").fetchone()[0])   # 분류 옮김·만들기도 지도에
             c["cal_version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM events").fetchone()[0] + \
                 ":" + str(db.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0])
         c["check"] = check_count()
@@ -820,7 +835,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-close": true}'})
 
     @app.post("/review/{iid}", response_class=HTMLResponse)
-    def review_answer(request: Request, iid: int, sub_id: int = Form(...)):
+    def review_answer(request: Request, iid: int, sub_id: int = Form(...), pick: int | None = Form(None)):
+        sub_id = pick or sub_id                     # 후보 버튼을 누르면 그 분류(FR-K5), 아니면 고른 칸
         it = store.get(iid)
         if it and it["sub_id"] != sub_id:
             ingest.move(iid, sub_id)

@@ -32,13 +32,30 @@
 {% endfor %}
 </div>
 {% endif %}
+{% for p in subs %}
+<div class="sub-ask">
+  <p class="sub-ask-h">새 소분류 <b>{{ p.payload.cat }} › {{ p.payload.name }}</b> 만들까요?</p>
+  <p class="fine">Claude가 자료 <span class="num">{{ p.payload['items']|length }}</span>개를 여기 넣고 싶어 해요. 만들면 그 자료들을 옮겨요.</p>
+  <div class="phone-ask-row">
+    <span class="fine"></span>
+    <button class="pill" type="button" hx-post="/proposals/{{ p.id }}/no" hx-swap="none">안 만들기</button>
+    <button class="pill accent" type="button" hx-post="/proposals/{{ p.id }}/ok" hx-swap="none">만들기</button>
+  </div>
+</div>
+{% endfor %}
 {% if items %}
 {% for it in items %}
+{% set inf = info.get(it.id, {}) %}
 <form class="check" hx-post="/review/{{ it.id }}" hx-swap="none">
   <button type="button" class="check-title" data-item="{{ it.id }}">
     <span class="shape {{ type_code(it.kind, it.file_name) }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span><span>{{ it.title or '제목 없음' }}</span>
     {% if it.private %}<span class="tag">비공개</span>{% endif %}
   </button>
+  {% if inf.cands and inf.cands|length > 1 %}
+  <div class="cands" role="group" aria-label="이 중 하나로">
+    {% for c in inf.cands %}<button type="submit" name="pick" value="{{ c[2] }}" class="cand{% if loop.first %} first{% endif %}">{{ c[0] }} › {{ c[1] }}</button>{% endfor %}
+  </div>
+  {% endif %}
   <label class="sr" for="r{{ it.id }}">분류</label>
   <select id="r{{ it.id }}" name="sub_id">
     {% for c in tree %}<optgroup label="{{ c.name }}">{% for s in c.subs %}<option value="{{ s.id }}" {% if s.id == it.sub_id %}selected{% endif %}>{{ c.name }} › {{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}

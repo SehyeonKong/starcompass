@@ -526,3 +526,12 @@ body.list-open .map-cats { opacity: 0.35; }
 .job-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-when { color: var(--t3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .job.bad .job-when { color: var(--warn); }
+
+/* 확인 탭: 후보 분류 한 번에 고르기(FR-K5) · 새 소분류 제안(FR-K4) */
+.cands { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 2px 28px; }
+.cand { height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--t2); font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
+.cand.first { border-color: var(--accent); color: var(--t1); }
+.cand:hover { background: var(--surface2, rgba(255,255,255,.06)); color: var(--t1); }
+.sub-ask { padding: 14px 16px; border-radius: 14px; background: var(--surface); margin-bottom: 10px; }
+.sub-ask-h { margin: 0; font-size: calc(14px * var(--fs)); color: var(--t1); } .sub-ask-h b { font-weight: var(--w-strong); }
+.sub-ask .fine { margin: 6px 0 10px; }

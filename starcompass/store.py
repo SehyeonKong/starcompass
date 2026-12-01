@@ -470,12 +470,16 @@ class Store:
                 raise ValueError("이미 되돌렸어요")
             rows = db.execute("SELECT * FROM history WHERE op_id = ? ORDER BY id DESC", (op_id,)).fetchall()
             clash = [r for r in rows if not _same(self._get(db, r["entity"], r["entity_id"], r["field"]), _dec(r["after"]))]
+            moving = {r["entity_id"] for r in rows if r["entity"] == "override" and r["field"] == "category_id"}   # 이 op가 같이 되돌리는 자료
+            enr = {r["entity_id"] for r in rows if r["entity"] == "enrichments"}
             for r in rows:
                 if r["entity"] != "categories" or r["field"] != "*":
                     continue
                 before = _dec(r["before"])
-                if before is ABSENT:   # 만든 분류를 지우는 되돌리기: 그 사이 자료가 들어갔으면 못 지움
-                    if db.execute("SELECT 1 FROM item_view WHERE sub_id = ? LIMIT 1", (r["entity_id"],)).fetchone():
+                if before is ABSENT:   # 만든 분류를 지우는 되돌리기: 그 사이 (이 op 밖의) 자료가 들어갔으면 못 지움
+                    inside = {x[0] for x in db.execute("SELECT id FROM item_view WHERE sub_id = ?", (r["entity_id"],))} - moving
+                    refs = {x[0] for x in db.execute("SELECT id FROM enrichments WHERE category_id = ?", (r["entity_id"],))} - enr
+                    if inside or refs:
                         clash.append(r)
                 elif db.execute("SELECT 1 FROM categories WHERE id != ? AND parent_id IS ? AND name = ?",   # 지운 분류를 되살림: 같은 이름이 또 생겼으면
                                 (r["entity_id"], before["parent_id"], before["name"])).fetchone():
@@ -588,6 +592,33 @@ class Store:
             elif not db.execute("SELECT 1 FROM field_overrides WHERE item_id = ? AND field = 'category_id'", (iid,)).fetchone():
                 db.execute("DELETE FROM review_queue WHERE item_id = ? AND resolved_at IS NULL", (iid,))   # 다시 정리해 확실해짐
         return sid
+
+    def review_info(self, ids: list[int]) -> dict[int, dict]:
+        """확인 탭: 자료마다 확인 이유와 후보 분류(고른 것 + 다음 후보, 지금 있는 분류만) [(대, 소, 소분류 id)]."""
+        if not ids:
+            return {}
+        q = ",".join("?" * len(ids))
+        with self.conn() as db:
+            have = {(r["c"], r["s"]): r["id"] for r in db.execute(
+                "SELECT s.id, p.name c, s.name s FROM categories s JOIN categories p ON p.id = s.parent_id")}
+            out = {}
+            for r in db.execute(f"SELECT item_id, reason, candidates_json FROM review_queue WHERE item_id IN ({q}) AND resolved_at IS NULL", ids):
+                raw = json.loads(r["candidates_json"] or "[]")
+                pairs = [raw] if raw and isinstance(raw[0], str) else raw          # 예전 모양: [대, 소] 하나
+                cands = []
+                for p in pairs:
+                    sid = have.get(tuple(p)) if isinstance(p, list) and len(p) == 2 else None
+                    if sid and sid not in [c[2] for c in cands]:
+                        cands.append((p[0], p[1], sid))
+                out[r["item_id"]] = dict(reason=r["reason"], cands=cands[:3])
+            return out
+
+    def items_with_new_sub(self, cat: str, key: str) -> list[int]:
+        """같은 대분류에서 Claude가 같은(비슷한) 새 소분류를 제안한 자료(최신 정리 기준)."""
+        with self.conn() as db:
+            rows = db.execute("""SELECT v.id, v.new_sub FROM item_view v JOIN categories s ON s.id = v.sub_id JOIN categories p ON p.id = s.parent_id
+                                 WHERE v.new_sub IS NOT NULL AND p.name = ?""", (cat,)).fetchall()
+        return [r["id"] for r in rows if sub_key(r["new_sub"]) == key]
 
     def pairs(self) -> list[tuple[str, str]]:
         """(대분류, 소분류) 전부, 화면 순서대로 — Claude에 주는 분류 목록."""
@@ -856,6 +887,12 @@ class Store:
                 rows = db.execute("""SELECT item_id FROM items_fts WHERE title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\'
                                      OR summary LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\' OR note LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'""", (like,))
             return {r[0] for r in rows}
+
+
+def sub_key(name: str) -> str:
+    """새 소분류 이름 비교용: 띄어쓰기·기호·대소문자 무시."""
+    import re
+    return re.sub(r"[\s\-_·./]", "", unicodedata.normalize("NFC", name or "").lower())
 
 
 def _norm(s: str) -> str:
