@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import unicodedata
@@ -78,6 +79,7 @@ ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 class Store:
     def __init__(self, path: str):
         self.path = path
+        self.root = os.path.dirname(os.path.abspath(path))   # 데이터 폴더: 원본 파일 경로는 여기 기준 상대 경로로 둠
         self._lock = threading.RLock()
         with self.conn() as db:
             db.executescript(SCHEMA)
@@ -118,8 +120,37 @@ class Store:
             if self.bigram:
                 db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS items_bi USING fts5(meta, body, content='', contentless_delete=1, "
                            "detail='column', tokenize='unicode61')")
+            self._fix_paths(db)
         for iid in redo:
             self.reindex(iid)
+
+    def _fix_paths(self, db) -> None:
+        """예전 DB의 절대 경로 → 데이터 폴더 기준 상대 경로. 폴더를 옮겨(저장소 이사·데이터 폴더 이사) 옛 경로가 틀려도
+        '…/files/…' 뒷부분이 이 폴더에 있으면 그걸로 이음. 이 폴더 밖 파일(나중에 연결 파일)은 그대로 둠."""
+        root = os.path.realpath(self.root) + os.sep
+        for iid, p in db.execute("SELECT item_id, file_path FROM contents WHERE file_path LIKE '/%'").fetchall():
+            rel = None
+            if os.path.realpath(p).startswith(root):
+                rel = os.path.relpath(os.path.realpath(p), root)
+            elif "/files/" in p and os.path.exists(os.path.join(self.root, p[p.rindex("/files/") + 1:])):
+                rel = p[p.rindex("/files/") + 1:]
+            if rel:
+                db.execute("UPDATE contents SET file_path = ? WHERE item_id = ?", (rel, iid))
+
+    def _rel(self, path: str | None) -> str | None:
+        if not path or not os.path.isabs(path):
+            return path
+        root = os.path.realpath(self.root) + os.sep
+        real = os.path.realpath(path)
+        return os.path.relpath(real, root) if real.startswith(root) else path
+
+    def _abs(self, path: str | None) -> str | None:
+        return os.path.join(self.root, path) if path and not os.path.isabs(path) else path
+
+    def _item(self, r: sqlite3.Row) -> dict:
+        d = _row(r)
+        d["file_path"] = self._abs(d["file_path"])
+        return d
 
     @contextmanager
     def conn(self):
@@ -314,7 +345,7 @@ class Store:
                           extract_method=excluded.extract_method, extract_note=excluded.extract_note, extracted_at=excluded.extracted_at,
                           file_path=COALESCE(excluded.file_path, file_path), file_name=COALESCE(excluded.file_name, file_name),
                           mime=COALESCE(excluded.mime, mime), size=COALESCE(excluded.size, size)""",
-                       (iid, ex.title, ex.text, file_path, file_name, mime, size, ex.method, ex.note, now))
+                       (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now))
 
     def save_enrichment(self, iid: int, en: Enrichment, now: float, review_reason: str | None = None) -> int:
         sid = self.sub_id(en.category, en.sub)
@@ -348,12 +379,12 @@ class Store:
             if self.bigram:
                 db.execute("DELETE FROM items_bi WHERE rowid = ?", (iid,))
             db.execute("DELETE FROM items WHERE id = ?", (iid,))
-            return r["file_path"] if r else None
+            return self._abs(r["file_path"]) if r else None
 
     def get(self, iid: int) -> dict | None:
         with self.conn() as db:
             r = db.execute(ITEM_SELECT + " WHERE v.id = ?", (iid,)).fetchone()
-            return _row(r) if r else None
+            return self._item(r) if r else None
 
     def list(self, limit: int = 60, sub_id: int | None = None, cat_id: int | None = None, review: bool = False,
              ids: Iterable[int] | None = None, light: bool = False, body_chars: int | None = None) -> list[dict]:
@@ -373,7 +404,7 @@ class Store:
         base = ITEM_SELECT_LIGHT if light or body_chars else ITEM_SELECT
         sql = base + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
         with self.conn() as db:
-            rows = [_row(r) for r in db.execute(sql, (*args, limit))]
+            rows = [self._item(r) for r in db.execute(sql, (*args, limit))]
             if body_chars and not light and rows:
                 # 본문 앞부분은 고른 자료만 따로 읽음: 정렬·LIMIT 전에 후보 전체의 본문을 읽으면(2,000개 × 5만 자) 0.7초
                 ids_ = [r["id"] for r in rows]
