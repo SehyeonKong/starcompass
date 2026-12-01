@@ -45,7 +45,8 @@ def service_env() -> dict:
     if c := find_claude():
         dirs.append(os.path.dirname(c))
     dirs += [d for d in BASE_PATH if d not in dirs]
-    return {"PATH": ":".join(dirs), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "LANG": "ko_KR.UTF-8"}
+    return {"PATH": ":".join(dirs), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "LANG": "ko_KR.UTF-8",
+            "STARCOMPASS_SERVICE": "1"}
 
 
 def make_plist(data: str, port: int, python: str | None = None, root: str = ROOT, label: str = LABEL, args: list[str] | None = None,
@@ -114,6 +115,54 @@ def status(label: str = LABEL) -> dict:
         elif line.startswith("last exit code = "):
             out["last_exit"] = line.split("=", 1)[1].strip()
     return out
+
+
+# ---------- 로그 ----------
+LOG_BYTES = 2 * 1024 * 1024      # 파일 하나 2MB
+LOG_KEEP = 4                     # 지난 파일 4개(최대 약 10MB)
+
+
+def setup_logging(data: str, service: bool = False) -> str:
+    """로그는 데이터 폴더 logs/starcompass.log에 돌려 씀(크기 제한). launchd로 켜면 화면(stderr)엔 안 씀:
+    launchd.log는 돌려 쓰지 못해서, 죽을 때 남는 글만 가게. 검색어·자료 내용은 로그에 남기지 않음(NFR-28)."""
+    from logging.handlers import RotatingFileHandler
+    import logging
+    logs = os.path.join(data, "logs")
+    os.makedirs(logs, mode=0o700, exist_ok=True)
+    trim(os.path.join(logs, "launchd.log"))
+    path = os.path.join(logs, "starcompass.log")
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    root = logging.getLogger()
+    for h in list(root.handlers):
+        if getattr(h, "_starcompass", False):
+            root.removeHandler(h)
+            h.close()
+    fh = RotatingFileHandler(path, maxBytes=LOG_BYTES, backupCount=LOG_KEEP, encoding="utf-8")
+    fh.setFormatter(fmt)
+    fh._starcompass = True
+    root.addHandler(fh)
+    if not service:
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        sh._starcompass = True
+        root.addHandler(sh)
+    root.setLevel(logging.INFO)
+    return path
+
+
+def trim(path: str, limit: int = LOG_BYTES, keep: int = 256 * 1024) -> bool:
+    """돌려 쓰지 못하는 파일(launchd.log)은 켤 때 너무 크면 뒤쪽만 남김."""
+    try:
+        if os.path.getsize(path) <= limit:
+            return False
+        with open(path, "rb") as f:
+            f.seek(-keep, os.SEEK_END)
+            tail = f.read()
+        with open(path, "wb") as f:
+            f.write("... (앞부분 잘라 냄)\n".encode() + tail[tail.find(b"\n") + 1:])
+        return True
+    except OSError:
+        return False
 
 
 # ---------- 켤 때 검사 ----------

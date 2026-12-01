@@ -68,3 +68,22 @@ def test_cli_install_refuses_synced_folder(tmp_path, fake, capsys):
 def test_start_checks_cover_sqlite_python_claude():
     names = " ".join(m for _, m in service.checks())
     assert "SQLite" in names and "Python" in names and "Claude" in names
+
+
+def test_logs_rotate_and_launchd_log_trimmed(tmp_path):
+    import logging
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    big = logs / "launchd.log"
+    big.write_bytes(b"x" * 10 + b"\n" + b"y" * (service.LOG_BYTES + 10) + b"\nlast line\n")
+    path = service.setup_logging(str(tmp_path), service=True)
+    assert big.stat().st_size < 300 * 1024 and big.read_bytes().endswith(b"last line\n")      # 뒤쪽만 남김
+    h = next(h for h in logging.getLogger().handlers if getattr(h, "_starcompass", False))
+    assert h.maxBytes == service.LOG_BYTES and h.backupCount == service.LOG_KEEP and h.baseFilename == path
+    assert not any(isinstance(x, logging.StreamHandler) and not hasattr(x, "baseFilename")
+                   for x in logging.getLogger().handlers if getattr(x, "_starcompass", False))   # launchd면 stderr엔 안 씀
+    logging.getLogger("starcompass").info("시험 줄")
+    h.flush()
+    assert "시험 줄" in open(path, encoding="utf-8").read()
+    for x in [x for x in logging.getLogger().handlers if getattr(x, "_starcompass", False)]:
+        logging.getLogger().removeHandler(x); x.close()

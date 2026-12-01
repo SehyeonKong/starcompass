@@ -21,9 +21,9 @@ def serve(a) -> int:
         print(e, file=sys.stderr)
         return 2
     import uvicorn
-    from .service import checks
+    from .service import checks, setup_logging
     from .web.app import create_app
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup_logging(a.data, service=os.environ.get("STARCOMPASS_SERVICE") == "1")
     log = logging.getLogger("starcompass")
     for ok, msg in checks():
         (log.info if ok else log.warning)("시작 검사: %s", msg)
