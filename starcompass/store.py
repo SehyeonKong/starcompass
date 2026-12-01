@@ -74,7 +74,7 @@ CREATE VIEW item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at, i.has_secret,
   c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note,
   COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title,
-  e.summary_short AS summary, e.tags_json, e.category_confidence AS confidence, e.model,
+  COALESCE(fs.value, e.summary_short) AS summary, COALESCE(fg.value, e.tags_json) AS tags_json, e.category_confidence AS confidence, e.model,
   e.summary_long, e.phrases_json, e.item_type, e.lang, e.stale, e.has_code, e.alts_json, e.new_sub,
   CAST(COALESCE(fc.value, e.category_id) AS INTEGER) AS sub_id,
   n.body_md AS note,
@@ -84,6 +84,8 @@ LEFT JOIN contents c ON c.item_id = i.id
 LEFT JOIN enrichments e ON e.id = (SELECT id FROM enrichments WHERE item_id = i.id ORDER BY version DESC LIMIT 1)
 LEFT JOIN field_overrides ft ON ft.item_id = i.id AND ft.field = 'title'
 LEFT JOIN field_overrides fc ON fc.item_id = i.id AND fc.field = 'category_id'
+LEFT JOIN field_overrides fs ON fs.item_id = i.id AND fs.field = 'summary'
+LEFT JOIN field_overrides fg ON fg.item_id = i.id AND fg.field = 'tags'
 LEFT JOIN notes n ON n.item_id = i.id;
 """
 # Claude 정리(M1)로 늘어난 칸: 예전 DB에 붙임
@@ -643,7 +645,8 @@ class Store:
         return [t for t, _ in sorted(n.items(), key=lambda x: (-x[1], x[0]))][:limit]
 
     def set_override(self, iid: int, field: str, value: str, now: float) -> None:
-        kind, summary = {"title": ("item_title", f"제목: {value[:40]}"), "category_id": ("item_move", "분류 옮김")}.get(field, (f"item_{field}", field))
+        kind, summary = {"title": ("item_title", f"제목: {value[:40]}"), "category_id": ("item_move", "분류 옮김"),
+                         "summary": ("item_summary", "요약 고침"), "tags": ("item_tags", "태그 고침")}.get(field, (f"item_{field}", field))
         with self.op("user", kind, summary, now=now), self.conn() as db:
             self._change(db, "override", iid, field, value)
             if field == "category_id":   # 분류를 직접 고르면 '확인 필요'도 끝

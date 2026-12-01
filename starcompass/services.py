@@ -226,6 +226,19 @@ class Ingest:
         self.store.set_note(iid, body, self.clock.now())
         self.store.reindex(iid)
 
+    def set_summary(self, iid: int, text: str) -> None:
+        """직접 고친 요약: 다시 정리해도 Claude가 덮어쓰지 않음(FR-P2)."""
+        self.store.set_override(iid, "summary", " ".join(text.split())[:300], self.clock.now())
+        self.store.reindex(iid)
+
+    def set_tags(self, iid: int, tags: list[str]) -> None:
+        """직접 고친 태그(쉼표로 나눈 것). 기존 태그 모양에 맞춤(FR-P4), 다시 정리해도 그대로."""
+        import json
+        from .enrich_spec import merge_tags
+        clean = merge_tags([t for t in tags if t.strip()], self.store.top_tags())[:10]
+        self.store.set_override(iid, "tags", json.dumps(clean, ensure_ascii=False), self.clock.now())
+        self.store.reindex(iid)
+
     def set_title(self, iid: int, title: str) -> None:
         self.store.set_override(iid, "title", title.strip(), self.clock.now())
         self.store.reindex(iid)
