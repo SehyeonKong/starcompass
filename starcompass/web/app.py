@@ -43,6 +43,7 @@ log = logging.getLogger("starcompass")
 HERE = os.path.dirname(os.path.abspath(__file__))
 TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "사진", "song": "곡 카드"}
 GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
+TEXT_SIZES = ("m", "l", "xl")   # 글씨: 보통 · 크게(처음 값) · 아주 크게
 # 이 이름으로 들어온 요청만 받음(DNS 리바인딩 막기). 폰에서 tailscale serve 등으로 열면 STARCOMPASS_ALLOWED_HOSTS에 그 이름을 더함
 DEFAULT_HOSTS = ("127.0.0.1", "localhost")
 # 브라우저가 스크립트를 돌릴 수 있는 종류: 원본을 보여 줄 때 sandbox로 가둠(스타컴퍼스 권한으로 못 돌게)
@@ -299,6 +300,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def shell(request: Request):
         st = lms.status()
         return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status(),
+                                                                text_size=store.get_setting("ui_text", "l"),
                                                                 phone=phone.state() if phone else None))
 
     @app.get("/f/recent", response_class=HTMLResponse)
@@ -778,5 +780,12 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                     raise HTTPException(400, f"{k} 값이 틀려요")
                 store.set_setting("graph_" + k, v)
         return {k: store.get_setting("graph_" + k, d) for k, d in GRAPH_DEFAULTS.items()}
+
+    @app.post("/api/settings/text")
+    def text_settings(size: str = Form(...)):
+        if size not in TEXT_SIZES:
+            raise HTTPException(400, "글씨 크기 값이 틀려요")
+        store.set_setting("ui_text", size)
+        return {"size": size}
 
     return app

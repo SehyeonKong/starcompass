@@ -592,6 +592,17 @@
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
   });
 
+  // ⚙ 글씨: 누르면 바로 바뀌고 저장(보통·크게·아주 크게)
+  document.querySelectorAll('#gear-pop [data-text]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.dataset.text;
+      document.documentElement.dataset.text = v;
+      document.querySelectorAll('#gear-pop [data-text]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      var fd = new FormData(); fd.append('size', v);
+      fetch('/api/settings/text', { method: 'POST', body: fd }).catch(function () {});
+    });
+  });
+
   window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
   window.scSub = function (ref, name) { curSub = { ref: ref, name: name }; ctrl.focusSubRef(ref); openSubDrawer(ref); };
 

@@ -93,6 +93,13 @@ def test_graph_settings_validated(client):
     assert client.post("/api/settings/graph", data={"shape": "cube"}).status_code == 400
 
 
+def test_text_size_setting(client):
+    assert 'data-text="l"' in client.get("/").text          # 처음 값: 크게
+    assert client.post("/api/settings/text", data={"size": "xl"}).json()["size"] == "xl"
+    assert 'data-text="xl"' in client.get("/").text
+    assert client.post("/api/settings/text", data={"size": "huge"}).status_code == 400
+
+
 def test_add_category_api_and_graph(client):
     r = client.post("/api/categories", data={"name": "독서"})
     assert r.status_code == 200 and r.json()["top"]

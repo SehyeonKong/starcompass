@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-text="{{ text_size }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -126,7 +126,14 @@
 </aside>
 
 <div id="gear-pop" class="pop" hidden>
-  <div class="seg" role="group" aria-label="모양">
+  <p class="pop-h" id="text-h">글씨</p>
+  <div class="seg" role="group" aria-labelledby="text-h">
+    <button type="button" data-text="m" aria-pressed="{{ 'true' if text_size == 'm' else 'false' }}">보통</button>
+    <button type="button" data-text="l" aria-pressed="{{ 'true' if text_size == 'l' else 'false' }}">크게</button>
+    <button type="button" data-text="xl" aria-pressed="{{ 'true' if text_size == 'xl' else 'false' }}">아주 크게</button>
+  </div>
+  <p class="pop-h" id="shape-h">지도 모양</p>
+  <div class="seg" role="group" aria-labelledby="shape-h">
     <button type="button" data-shape="stars" aria-pressed="false">별</button>
     <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
   </div>
