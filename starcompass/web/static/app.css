@@ -416,12 +416,12 @@ body.list-open .map-cats { opacity: 0.35; }
 .briefs { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
 .brief { padding: 16px 20px 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
 .brief-h { display: flex; align-items: baseline; gap: 10px; }
-.brief-k { font-size: 13px; color: var(--accent); }
-.brief-n { font-size: 12px; color: var(--t3); }
-.brief-again { margin-left: auto; font-size: 12px; }
-.brief-body { margin-top: 8px; font-size: 15px; line-height: 1.75; color: var(--t1); word-break: keep-all; overflow-wrap: anywhere; }
-.brief-body p { margin: 0 0 6px; } .brief-body ul { margin: 0; padding-left: 18px; } .brief-body li { margin: 2px 0; color: #C9D3E3; }
-.brief-body h4 { margin: 12px 0 4px; font-size: 13px; color: var(--t2); font-weight: 500; }
+.brief-k { font-size: 16px; color: var(--accent); }
+.brief-n { font-size: 14px; color: var(--t3); }
+.brief-again { margin-left: auto; font-size: 14px; }
+.brief-body { margin-top: 10px; font-size: 20px; line-height: 1.6; color: var(--t1); word-break: keep-all; overflow-wrap: anywhere; }
+.brief-body p { margin: 0 0 8px; } .brief-body ul { margin: 0; padding-left: 22px; } .brief-body li { margin: 4px 0; color: #C9D3E3; }
+.brief-body h4 { margin: 14px 0 4px; font-size: 16px; color: var(--t2); font-weight: 500; }
 .brief .live { margin-top: 8px; }
 
 /* 비서: 마감 준비 계획(일정 서랍) */

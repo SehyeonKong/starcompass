@@ -3,7 +3,7 @@ from datetime import datetime
 
 from fastapi.testclient import TestClient
 
-from starcompass.assistant import Briefing, Chat, DeadlineAlerts, Prep, plain_title, stage_times
+from starcompass.assistant import Briefing, Chat, DeadlineAlerts, Prep, plain_title, stage_times, trim_brief
 from starcompass.ports import AnswerError
 from starcompass.services import Ask, Search
 from starcompass.web.app import create_app
@@ -94,7 +94,8 @@ def test_morning_brief_with_claude_and_fallback(env):
     got = b.get("morning")
     assert got["status"] == "done" and got["ai"] and got["text"].startswith("오늘은")
     prompt = fake.calls[-1][1]
-    assert "D-2" in prompt and "소켓 서버 구현" in prompt and "합주 셋리스트" in prompt and "비밀 일기" not in prompt
+    assert "D-2" in prompt and "합주 셋리스트" in prompt and "비밀 일기" not in prompt
+    assert "소켓 서버 구현" not in prompt                            # 마감 설명(세부)은 브리핑에 안 넣음
     assert nf.sent and nf.sent[0][0].endswith("아침 브리핑") and "3일 안 1" in nf.sent[0][1] and nf.sent[0][2].startswith("오늘은")
     b.start("morning", lambda fn, *a: fn(*a))                       # 이미 있으면 다시 안 만듦
     assert len(fake.calls) == 1
@@ -102,6 +103,24 @@ def test_morning_brief_with_claude_and_fallback(env):
     b2.start("morning", lambda fn, *a: fn(*a), force=True)
     fb = b2.get("morning")
     assert fb["status"] == "done" and not fb["ai"] and "3일 안에 마감 1개" in fb["text"]
+
+
+def test_brief_kept_short(env):
+    clock, store = env["clock"], env["store"]
+    clock.t = ts(2026, 11, 29, 20, 10)
+    long = "한 문장 요약.\n## 이번 주\n" + "\n".join(f"- 이번 {i}" for i in range(6)) + "\n## 다음 주\n" + "\n".join(f"- 다음 {i}" for i in range(5))
+    b = Briefing(store, clock, FakeAnswerer(long))
+    b.start("weekly", lambda fn, *a: fn(*a))
+    text = b.get("weekly")["text"]
+    assert text.startswith("한 문장 요약.") and "## 다음 주" in text
+    assert "- 이번 2" in text and "- 이번 3" not in text and "- 다음 2" in text and "- 다음 3" not in text
+    assert trim_brief("첫 줄\n- a\n- b\n- c\n- d\n- e") == "첫 줄\n- a\n- b\n- c"
+    for i in range(6):
+        deadline(store, f"과제{i} 마감", ts(2026, 11, 30, 10 + i, 0))
+    fb = Briefing(store, clock, FakeAnswerer(fail="꺼짐"))
+    clock.t = ts(2026, 11, 30, 8)
+    fb.start("morning", lambda fn, *a: fn(*a))
+    assert sum(1 for ln in fb.get("morning")["text"].splitlines() if ln.startswith("- ")) == 3
 
 
 def test_weekly_review_window_and_facts(env):
