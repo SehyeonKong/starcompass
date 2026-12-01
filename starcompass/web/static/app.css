@@ -182,6 +182,8 @@ body:not([data-tab="map"]) .add-cat, body:not([data-tab="map"]) .cat-pop { displ
 .drop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(3,6,13,0.7); }
 .drop div { padding: 36px 56px; border: 1px dashed rgba(242,196,109,0.6); border-radius: 24px; font-size: 18px; text-align: center; background: var(--surface-solid); }
 .drop small { display: block; margin-top: 4px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+.toast-act { margin-left: 14px; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: var(--w-strong); cursor: pointer; }
+.toast-act:hover { text-decoration: underline; }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(242,196,109,0.35); background: var(--surface-solid); font-size: calc(13px * var(--fs)); }
 
 @media (max-width: 760px) {

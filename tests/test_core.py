@@ -401,3 +401,48 @@ def test_fetch_connects_to_checked_address(monkeypatch):
         assert "text/html" in ctype and "안녕" in html
     finally:
         srv.shutdown()
+
+
+def test_undo_delete_top_category(env):
+    """대분류 지우기 되돌리기: 분류·색·자료 자리·규칙이 그대로 돌아옴."""
+    store, ing, now = env["store"], env["ingest"], env["clock"].now()
+    tree0 = {c["name"]: c for c in store.tree()}
+    work = tree0["업무"]
+    items = [ing.add_text("파타고니아 브랜드 캠페인 사례"), ing.add_text("회의록 정리 노트")]
+    before = {i: (store.get(i)["cat_name"], store.get(i)["sub_name"]) for i in items}
+    hand = ing.add_text("손으로 옮긴 메모")
+    store.set_override(hand, "category_id", str(work["subs"][0]["id"]), now)       # 사용자가 직접 업무로 옮긴 자료
+    r = store.delete_category(work["id"], now)
+    ing.enricher.remove_rules(r["pairs"])
+    assert store.can_undo_category(now) == "업무"
+    u = store.undo_delete_category(now + 5)
+    ing.enricher.restore_rules(u["pairs"], u["user_pairs"])
+    tree1 = {c["name"]: c for c in store.tree()}
+    assert tree1["업무"]["id"] == work["id"] and tree1["업무"]["color"] == work["color"]
+    assert [s["name"] for s in tree1["업무"]["subs"]] == [s["name"] for s in work["subs"]]
+    assert {i: (store.get(i)["cat_name"], store.get(i)["sub_name"]) for i in items} == before
+    assert store.get(hand)["sub_id"] == work["subs"][0]["id"]
+    assert store.get(ing.add_text("또 다른 브랜드 캠페인 사례"))["cat_name"] == "업무"    # 규칙도 돌아옴
+    assert any(h["item"]["id"] == items[0] for h in env["search"].run("업무", view=f"cat:{work['id']}")["results"])
+    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
+        store.undo_delete_category(now + 6)                                        # 한 번만
+
+
+def test_undo_delete_sub_category_and_limits(env):
+    store, ing = env["store"], env["ingest"]
+    work = store.tree()[0]
+    made = store.add_category("채용", work["id"])
+    ing.enricher.add_rule(made["cat"], made["sub"])
+    iid = ing.add_text("채용 면접 질문")
+    assert store.get(iid)["sub_name"] == "채용"
+    store.delete_category(made["id"], 100)
+    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
+        store.undo_delete_category(100 + store.UNDO_SECONDS + 1)                   # 30분 지나면 못 함
+    store.delete_category(store.add_category("채용", work["id"])["id"], 200)          # 같은 이름을 다시 만들었다 지움
+    u = store.undo_delete_category(210)
+    assert u["user_pairs"] == [(work["name"], "채용")] and not u["top"]
+    store.add_category("면접", work["id"])
+    store.delete_category(next(s["id"] for s in store.tree()[0]["subs"] if s["name"] == "면접"), 300)
+    store.add_category("면접", work["id"])                                          # 지운 뒤 같은 이름을 또 만들면
+    with pytest.raises(ValueError, match="다시 생겨서"):
+        store.undo_delete_category(301)

@@ -212,6 +212,15 @@ class Store:
             qs = ",".join("?" * len(gone))
             sq = ",".join("?" * len(subs)) or "NULL"
             moved = [r["id"] for r in db.execute(f"SELECT id FROM item_view WHERE sub_id IN ({sq})", subs)]
+            # 되돌리기용 사본: 지우는 분류 줄, 자료들의 예전 분류 지정, 정리 결과의 예전 분류(마지막 한 번만 되돌릴 수 있음)
+            mq = ",".join("?" * len(moved)) or "NULL"
+            undo = dict(at=now, name=row["name"], top=top, cid=cid, target_sub=target, target_cat=target_cat, moved=moved,
+                        cats=[dict(r) for r in db.execute(f"SELECT * FROM categories WHERE id IN ({qs}) ORDER BY parent_id IS NOT NULL, id", gone)],
+                        overrides=[dict(r) for r in db.execute(
+                            f"SELECT item_id, value, edited_at FROM field_overrides WHERE field = 'category_id' "
+                            f"AND (item_id IN ({mq}) OR value IN ({qs}))", (*moved, *(str(g) for g in gone)))],
+                        enrich=[[r[0], r[1]] for r in db.execute(f"SELECT id, category_id FROM enrichments WHERE category_id IN ({qs})", gone)])
+            db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('cat_undo', ?)", (json.dumps(undo, ensure_ascii=False),))
             for iid in moved:
                 db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?, 'category_id', ?, ?)",
                            (iid, str(target), now))
@@ -226,6 +235,52 @@ class Store:
             self.reindex(iid)    # 검색 색인의 분류 경로도 바꿈
         return dict(name=row["name"], top=top, moved=len(moved), to=to, pairs=pairs, items=moved,
                     target_sub=target, target_cat=target_cat)   # 화면: 자료가 날아갈 곳
+
+    UNDO_SECONDS = 30 * 60   # 분류 지우기는 30분 안에 마지막 한 번만 되돌림
+
+    def undo_delete_category(self, now: float) -> dict:
+        """마지막으로 지운 분류를 되살리고, 옮겨졌던 자료를 원래 분류로 돌려놓음."""
+        with self.conn() as db:
+            r = db.execute("SELECT value FROM settings WHERE key = 'cat_undo'").fetchone()
+            u = json.loads(r["value"]) if r else None
+            if not u or now - u["at"] > self.UNDO_SECONDS:
+                raise ValueError("되돌릴 게 없어요")
+            for c in u["cats"]:
+                if db.execute("SELECT 1 FROM categories WHERE id = ? OR (parent_id IS ? AND name = ?)",
+                              (c["id"], c["parent_id"], c["name"])).fetchone():
+                    raise ValueError(f"‘{c['name']}’ 분류가 다시 생겨서 되돌릴 수 없어요")
+            if c0 := next((c for c in u["cats"] if c["parent_id"] is not None and c["parent_id"] not in {x["id"] for x in u["cats"]}), None):
+                if not db.execute("SELECT 1 FROM categories WHERE id = ?", (c0["parent_id"],)).fetchone():
+                    raise ValueError("위 분류가 지워져서 되돌릴 수 없어요")
+            for c in u["cats"]:   # 대분류가 먼저(정렬해 둠)
+                cols = list(c)
+                db.execute(f"INSERT INTO categories({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [c[k] for k in cols])
+            mq = ",".join("?" * len(u["moved"])) or "NULL"
+            db.execute(f"DELETE FROM field_overrides WHERE field = 'category_id' AND item_id IN ({mq})", u["moved"])
+            for o in u["overrides"]:
+                db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?, 'category_id', ?, ?)",
+                           (o["item_id"], o["value"], o["edited_at"]))
+            for eid, cat in u["enrich"]:
+                db.execute("UPDATE enrichments SET category_id = ? WHERE id = ?", (cat, eid))
+            db.execute("DELETE FROM settings WHERE key = 'cat_undo'")
+            by_id = {c["id"]: c for c in u["cats"]}
+            if u["top"]:
+                pairs = [(by_id[u["cid"]]["name"], c["name"]) for c in u["cats"] if c["parent_id"] is not None]
+            else:
+                parent = db.execute("SELECT name FROM categories WHERE id = ?", (by_id[u["cid"]]["parent_id"],)).fetchone()["name"]
+                pairs = [(parent, by_id[u["cid"]]["name"])]
+        for iid in u["moved"]:
+            self.reindex(iid)
+        mine = set(self.user_subs())
+        user = [p for p in pairs if p in mine]
+        return dict(name=u["name"], top=u["top"], id=u["cid"], items=u["moved"], pairs=pairs, user_pairs=user,
+                    from_sub=u["target_sub"], from_cat=u["target_cat"])
+
+    def can_undo_category(self, now: float) -> str | None:
+        """되돌릴 수 있으면 지운 분류 이름."""
+        raw = self.get_setting("cat_undo")
+        u = json.loads(raw) if raw else None
+        return u["name"] if u and now - u["at"] <= self.UNDO_SECONDS else None
 
     def user_subs(self) -> list[tuple[str, str]]:
         with self.conn() as db:

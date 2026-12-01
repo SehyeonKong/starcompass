@@ -743,7 +743,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(400, str(e))
         if hasattr(ingest.enricher, "remove_rules"):
             ingest.enricher.remove_rules(r["pairs"])
-        return r
+        return {**r, "undo": True}
+
+    @app.post("/api/categories/undo")
+    def undo_delete_category():
+        """마지막으로 지운 분류 되살리기(30분 안, 한 번). 옮겨졌던 자료도 원래 자리로."""
+        try:
+            u = store.undo_delete_category(clock.now())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if hasattr(ingest.enricher, "restore_rules"):
+            ingest.enricher.restore_rules(u["pairs"], u["user_pairs"])
+        return u
 
     @app.get("/f/catlist", response_class=HTMLResponse)
     def cat_list(request: Request):
