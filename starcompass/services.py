@@ -211,6 +211,7 @@ class Ingest:
 STOP = {"잘한", "좋은", "괜찮은", "유명한", "어떤", "찾아줘", "찾아", "알려줘", "보여줘", "예시", "관련", "자료", "좀", "뭐", "있어", "있나", "거", "것", "내가", "저장한", "저장했던", "했던"}
 PARTICLES = ("에서는", "에서", "으로", "에게", "까지", "부터", "처럼", "이랑", "랑", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만")
 W_TITLE, W_TAGS, W_SUMMARY, W_BODY, W_NOTE, W_PATH, W_RELATED_SUB = 6, 4, 3, 1, 3, 3, 4
+CAND_CAP = 300       # 점수를 매길 후보 수 상한(흔한 낱말이면 자료 거의 전부가 후보 → 본문 읽기·점수에 0.5초+)
 BODY_SCAN = 20_000   # 점수·조각은 본문 앞 2만 자만 봄(긴 문서 수백 개를 통째로 다루면 검색이 1초 가까이 걸림). 뒤쪽 일치는 색인이 찾아 줌
 
 
@@ -260,7 +261,11 @@ class Search:
                     related.append(self.store.sub_id(cat.name, sub.name))
         hits = {t: self.store.fts_ids(t) for t in terms}
         cand = set().union(*hits.values())
-        items = self.store.list(limit=500, ids=list(cand), body_chars=BODY_SCAN)
+        if len(cand) > CAND_CAP:
+            # 흔한 낱말이면 후보가 너무 많음 → 낱말을 많이 맞힌 것, 제목·요약·태그·메모에서 맞은 것, 최근 것 순으로 남김
+            meta = set().union(*(self.store.fts_ids(t, meta_only=True) for t in terms))
+            cand = set(sorted(cand, key=lambda i: (sum(i in h for h in hits.values()), i in meta, i), reverse=True)[:CAND_CAP])
+        items = self.store.list(limit=CAND_CAP, ids=list(cand), body_chars=BODY_SCAN)
         if related:
             seen = {it["id"] for it in items}
             for sid in related:

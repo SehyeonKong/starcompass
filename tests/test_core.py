@@ -310,3 +310,139 @@ def test_search_finds_word_deep_in_long_body(env):
     iid = ing.add_text("긴 보고서\n" + "가나다라 " * 6000 + "\n끝부분에 스트라토캐스터 이야기")
     res = env["search"].run("스트라토캐스터")
     assert [r["item"]["id"] for r in res["results"]] == [iid]
+
+
+def test_two_letter_index_matches_like(tmp_path):
+    """2글자 색인: 낱말 안에서 붙은 두 글자만(띄어쓰기 건너 X), 대소문자·문장 부호 그대로, 고치기·지우기 따라감."""
+    from starcompass.store import Store
+    s = Store(str(tmp_path / "bi.db"))
+    assert s.bigram
+    a = s.create_item("note", 1.0, "input", raw="x")
+    s.save_content(a, Extracted("합주 메모", "브랜드 사례를 모음. C# 예제와 DB 정리", "note"), 1.0)
+    s.reindex(a)
+    assert s.fts_ids("사례") == {a} and s.fts_ids("례를") == {a} and s.fts_ids("db") == {a} and s.fts_ids("c#") == {a}
+    assert s.fts_ids("드사") == set()                  # '브랜드 사례'의 띄어쓰기를 건너뛴 두 글자는 아님
+    assert s.fts_ids("합주", meta_only=True) == {a} and s.fts_ids("사례", meta_only=True) == set()
+    s.save_content(a, Extracted("합주 메모", "다른 내용", "note"), 2.0)
+    s.reindex(a)
+    assert s.fts_ids("사례") == set() and s.fts_ids("내용") == {a}
+    s.delete(a)
+    assert s.fts_ids("내용") == set() and s.fts_ids("합주") == set()
+
+
+def test_two_letter_index_built_for_old_db(tmp_path):
+    """2글자 색인이 없던 DB는 켤 때 한 번 만듦."""
+    from starcompass.store import Store
+    path = str(tmp_path / "old2.db")
+    s = Store(path)
+    a = s.create_item("note", 1.0, "input", raw="x")
+    s.save_content(a, Extracted("메모", "기타 연습", "note"), 1.0)
+    s.reindex(a)
+    with s.conn() as db:
+        db.execute("DROP TABLE items_bi")
+        db.execute("UPDATE settings SET value = 'rowid' WHERE key = 'fts_layout'")
+    assert Store(path).fts_ids("연습") == {a}
+
+
+def test_common_word_keeps_title_hits_over_recent_body_hits(env, monkeypatch):
+    """흔한 낱말로 후보가 상한을 넘으면, 오래됐어도 제목에서 맞은 자료를 남김."""
+    import starcompass.services as sv
+    monkeypatch.setattr(sv, "CAND_CAP", 5)
+    ing = env["ingest"]
+    old = ing.add_text("사례 모음 정리\n오래된 메모")
+    for i in range(8):
+        ing.add_text(f"새 메모 {i}\n첫 문장은 다른 이야기다. " + "가" * 300 + " 끝에 사례")   # 요약에는 안 들어감
+    ids = [r["item"]["id"] for r in env["search"].run("사례")["results"]]
+    assert ids[0] == old and len(ids) == 5
+
+
+def test_fetch_checks_address_at_connect_time(monkeypatch):
+    """이름이 처음엔 바깥 주소였다가 접속할 때 내부 주소로 바뀌어도(DNS 리바인딩) 붙지 않음."""
+    import socket
+    from starcompass.adapters import fetcher as fm
+    calls = []
+
+    def fake_getaddrinfo(host, port, *a, **kw):
+        calls.append(host)
+        ip = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    connected = []
+    monkeypatch.setattr(fm.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(fm.socket.socket, "connect", lambda self, sa: connected.append(sa))
+    with pytest.raises(FetchError, match="내부 주소"):
+        fm.UrllibFetcher(timeout=2).fetch("http://rebind.example/")
+    assert len(calls) == 2 and connected == []
+
+
+def test_fetch_connects_to_checked_address(monkeypatch):
+    """검사한 주소로 실제로 붙어서 받아 옴(시험에선 내 맥 안 서버를 바깥 주소로 쳐 줌)."""
+    import http.server
+    import threading
+    from starcompass.adapters import fetcher as fm
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = "<title>안녕</title>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(fm, "is_public_ip", lambda a: True)
+        ctype, html = fm.UrllibFetcher(timeout=3).fetch(f"http://127.0.0.1:{srv.server_port}/")
+        assert "text/html" in ctype and "안녕" in html
+    finally:
+        srv.shutdown()
+
+
+def test_undo_delete_top_category(env):
+    """대분류 지우기 되돌리기: 분류·색·자료 자리·규칙이 그대로 돌아옴."""
+    store, ing, now = env["store"], env["ingest"], env["clock"].now()
+    tree0 = {c["name"]: c for c in store.tree()}
+    work = tree0["업무"]
+    items = [ing.add_text("파타고니아 브랜드 캠페인 사례"), ing.add_text("회의록 정리 노트")]
+    before = {i: (store.get(i)["cat_name"], store.get(i)["sub_name"]) for i in items}
+    hand = ing.add_text("손으로 옮긴 메모")
+    store.set_override(hand, "category_id", str(work["subs"][0]["id"]), now)       # 사용자가 직접 업무로 옮긴 자료
+    r = store.delete_category(work["id"], now)
+    ing.enricher.remove_rules(r["pairs"])
+    assert store.can_undo_category(now) == "업무"
+    u = store.undo_delete_category(now + 5)
+    ing.enricher.restore_rules(u["pairs"], u["user_pairs"])
+    tree1 = {c["name"]: c for c in store.tree()}
+    assert tree1["업무"]["id"] == work["id"] and tree1["업무"]["color"] == work["color"]
+    assert [s["name"] for s in tree1["업무"]["subs"]] == [s["name"] for s in work["subs"]]
+    assert {i: (store.get(i)["cat_name"], store.get(i)["sub_name"]) for i in items} == before
+    assert store.get(hand)["sub_id"] == work["subs"][0]["id"]
+    assert store.get(ing.add_text("또 다른 브랜드 캠페인 사례"))["cat_name"] == "업무"    # 규칙도 돌아옴
+    assert any(h["item"]["id"] == items[0] for h in env["search"].run("업무", view=f"cat:{work['id']}")["results"])
+    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
+        store.undo_delete_category(now + 6)                                        # 한 번만
+
+
+def test_undo_delete_sub_category_and_limits(env):
+    store, ing = env["store"], env["ingest"]
+    work = store.tree()[0]
+    made = store.add_category("채용", work["id"])
+    ing.enricher.add_rule(made["cat"], made["sub"])
+    iid = ing.add_text("채용 면접 질문")
+    assert store.get(iid)["sub_name"] == "채용"
+    store.delete_category(made["id"], 100)
+    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
+        store.undo_delete_category(100 + store.UNDO_SECONDS + 1)                   # 30분 지나면 못 함
+    store.delete_category(store.add_category("채용", work["id"])["id"], 200)          # 같은 이름을 다시 만들었다 지움
+    u = store.undo_delete_category(210)
+    assert u["user_pairs"] == [(work["name"], "채용")] and not u["top"]
+    store.add_category("면접", work["id"])
+    store.delete_category(next(s["id"] for s in store.tree()[0]["subs"] if s["name"] == "면접"), 300)
+    store.add_category("면접", work["id"])                                          # 지운 뒤 같은 이름을 또 만들면
+    with pytest.raises(ValueError, match="다시 생겨서"):
+        store.undo_delete_category(301)

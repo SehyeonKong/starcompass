@@ -35,7 +35,15 @@
 
   /* ---------- 알림 ---------- */
   var toastT;
-  function toast(t) { var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 2600); }
+  function toast(t, act) {   // act = { label, run }: 알림 옆 버튼(되돌리기 등), 그땐 조금 더 오래 보임
+    var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT);
+    if (act) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = act.label;
+      b.addEventListener('click', function () { el.hidden = true; clearTimeout(toastT); act.run(); });
+      el.appendChild(b);
+    }
+    toastT = setTimeout(function () { el.hidden = true; }, act ? 9000 : 2600);
+  }
 
   /* ---------- 넣기 ---------- */
   var add = $('add-input');
@@ -372,7 +380,7 @@
     fetch('/api/categories/' + b.dataset.catDel + '/delete', { method: 'POST' }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '지우지 못했어요'); return d; });
     }).then(function (d) {
-      toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''));
+      toast(d.name + ' 지움' + (d.moved ? ' · 자료 ' + d.moved + '개는 ' + d.to + '로' : ''), d.undo ? { label: '되돌리기', run: undoCatDelete } : null);
       if (d.top) { var o = $('cat-parent').querySelector('option[value="' + b.dataset.catDel + '"]'); if (o) o.remove(); }
       var id = Number(b.dataset.catDel);
       var what = d.top ? { cat: 'c' + id } : { sub: id }, dest = { cat: 'c' + d.target_cat, sub: d.target_sub };
@@ -382,6 +390,19 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
+  function undoCatDelete() {   // 방금 지운 분류 되살리기: 행성이 다시 자라나고 자료도 제자리로
+    fetch('/api/categories/undo', { method: 'POST' }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '되돌리지 못했어요'); return d; });
+    }).then(function (d) {
+      toast(d.name + ' 되돌림' + (d.items.length ? ' · 자료 ' + d.items.length + '개도 제자리로' : ''));
+      if (d.top) {
+        var o = document.createElement('option'); o.value = d.id; o.textContent = d.name + ' 안에'; $('cat-parent').appendChild(o);
+      }
+      loadGraph(true, { carry: true, enter: d.top ? { cat: 'c' + d.id } : { sub: d.id } }).then(function () {
+        renderCats(); htmx.trigger(document.body, 'sc-changed');
+      });
+    }).catch(function (e) { toast(e.message); });
+  }
   catPop.addEventListener('submit', function (e) {
     e.preventDefault();
     var fd = new FormData(catPop);
@@ -590,6 +611,17 @@
   }
   document.querySelectorAll('[data-shape]').forEach(function (b) {
     b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
+  });
+
+  // ⚙ 글씨: 누르면 바로 바뀌고 저장(보통·크게·아주 크게)
+  document.querySelectorAll('#gear-pop [data-text]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.dataset.text;
+      document.documentElement.dataset.text = v;
+      document.querySelectorAll('#gear-pop [data-text]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      var fd = new FormData(); fd.append('size', v);
+      fetch('/api/settings/text', { method: 'POST', body: fd }).catch(function () {});
+    });
   });
 
   window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)

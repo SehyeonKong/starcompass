@@ -45,6 +45,17 @@ class RuleEnricher:
         self.rules = [r for r in self.rules if (r[0], r[1]) not in gone]
         self.user -= gone
 
+    def restore_rules(self, pairs, user_pairs=()) -> None:
+        """분류 지우기를 되돌릴 때: 기본 분류는 원래 낱말 규칙으로, 사용자가 만든 분류는 이름 규칙으로 다시 넣음."""
+        seeds = {(c.name, s.name): s for c in DEFAULT_TREE for s in c.subs}
+        for pair in pairs:
+            pair = tuple(pair)
+            if pair in seeds and pair not in set(map(tuple, user_pairs)):
+                if not any((c, s) == pair for c, s, _ in self.rules):
+                    self.rules.append((*pair, [(kw, _matcher(kw)) for kw in seeds[pair].keywords]))
+            else:
+                self.add_rule(*pair)
+
     def keep_only(self, pairs) -> None:
         """켤 때: 지금 있는 분류의 규칙만 남김(기본 분류를 지웠으면 그 규칙도 빠짐)."""
         have = set(pairs)

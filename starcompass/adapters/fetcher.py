@@ -1,6 +1,11 @@
-"""웹페이지 받기. 내부 주소(사설망·localhost)로는 가지 않음(SRS NFR-5)."""
+"""웹페이지 받기. 내부 주소(사설망·localhost)로는 가지 않음(SRS NFR-5).
+
+검사는 실제로 접속하는 순간에 한다: 미리 한 번 찾아 보고 접속할 때 다시 찾으면, 그 사이에 이름이
+내부 주소로 바뀌는 수(DNS 리바인딩)가 있어서다. 찾은 주소를 검사하고 바로 그 주소로 붙는다.
+"""
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import socket
 import urllib.request
@@ -37,6 +42,55 @@ def is_public_ip(addr: str) -> bool:
     return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
 
 
+def _guarded_create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, *_, **__):
+    """socket.create_connection과 같지만, 이름을 한 번만 찾고 그 주소들이 모두 바깥 주소일 때만 그 주소로 붙음."""
+    host, port = address
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise FetchError(f"주소를 찾지 못함: {host}") from e
+    if not infos or any(not is_public_ip(sa[0]) for *_, sa in infos):
+        raise FetchError("내부 주소로는 가지 않아요")
+    err = None
+    for af, kind, proto, _, sa in infos:
+        sock = None
+        try:
+            sock = socket.socket(af, kind, proto)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sa)
+            return sock
+        except OSError as e:
+            err = e
+            if sock is not None:
+                sock.close()
+    raise err
+
+
+class _GuardedHTTP(http.client.HTTPConnection):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._create_connection = _guarded_create_connection
+
+
+class _GuardedHTTPS(http.client.HTTPSConnection):   # 인증서 확인 이름은 그대로 원래 이름(SNI)
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._create_connection = _guarded_create_connection
+
+
+class _GuardedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_GuardedHTTP, req)
+
+
+class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_GuardedHTTPS, req, context=self._context)
+
+
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         assert_public(newurl)  # 리다이렉트도 검사
@@ -46,10 +100,11 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 class UrllibFetcher:
     def __init__(self, timeout: float = 8.0):
         self.timeout = timeout
-        self.opener = urllib.request.build_opener(_SafeRedirect)
+        # 프록시는 안 씀(프록시 주소가 검사 대상이 되어 버림). 접속은 늘 검사하는 연결로
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _GuardedHTTPHandler, _GuardedHTTPSHandler, _SafeRedirect)
 
     def fetch(self, url: str) -> tuple[str, str]:
-        assert_public(url)
+        assert_public(url)   # 빨리 알려 주기용. 진짜 막는 곳은 접속하는 순간(_guarded_create_connection)
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh) starcompass-proto", "Accept-Language": "ko,en;q=0.8"})
         try:
             with self.opener.open(req, timeout=self.timeout) as r:
