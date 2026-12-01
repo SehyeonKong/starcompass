@@ -37,6 +37,7 @@ from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
+from ..scheduler import Job, Scheduler
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -114,21 +115,57 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     prep = Prep(store, clock, ask)
     chat = Chat(store, clock, ask)
 
-    def assistant_tick() -> None:
-        """1분마다: 마감 알림, 8시 아침 브리핑, 일요일 20시 주간 회고, D-3 마감은 준비 계획(하루 3개까지)."""
-        now = _dt.fromtimestamp(clock.now())
-        if alerts:
-            for e in alerts.tick():
-                auto_key = f"prep_auto:{now.date().isoformat()}"
-                n = int(store.get_setting(auto_key, "0"))
-                if e["stage"] == "d3" and n < AUTO_PREP_PER_DAY and not prep.get(e["id"]):   # 끊긴 건 켤 때 지워짐
-                    prep.start(e["id"], bg)
-                    store.set_setting(auto_key, str(n + 1))
-        if now.hour >= BRIEF_HOUR and brief.needs("morning"):
-            brief.start("morning", bg, notify=now.hour < 12)
-        if now.weekday() == WEEKLY_AT[0] and now.hour >= WEEKLY_AT[1] and brief.needs("weekly"):
-            brief.start("weekly", bg, notify=True)
-    app_tick = assistant_tick
+    def job_alerts() -> str | None:
+        """마감 알림, D-3 마감은 준비 계획(하루 3개까지)."""
+        if not alerts:
+            return None
+        fired = alerts.tick()
+        today = _dt.fromtimestamp(clock.now()).date().isoformat()
+        for e in fired:
+            auto_key = f"prep_auto:{today}"
+            n = int(store.get_setting(auto_key, "0"))
+            if e["stage"] == "d3" and n < AUTO_PREP_PER_DAY and not prep.get(e["id"]):   # 끊긴 건 켤 때 지워짐
+                prep.start(e["id"], bg)
+                store.set_setting(auto_key, str(n + 1))
+        return f"알림 {len(fired)}개 보냄" if fired else None
+
+    def job_brief(kind: str):
+        def run() -> str:
+            if not brief.needs(kind):
+                return "이미 만들어 둠"
+            brief.start(kind, bg, notify=True)
+            return "만듦"
+        return run
+
+    def job_lms() -> str | None:
+        if not lms.status()["due"]:
+            return None
+        return lms.sync()["note"]
+
+    def job_claude() -> str:
+        """Claude Code 버전: 켤 때와 하루 한 번. 바뀌면 남김(확인 호출은 M1)."""
+        from ..service import claude_version
+        v, old = claude_version(), store.get_setting("claude_version")
+        if v and v != old:
+            store.set_setting("claude_version", v)
+            if old:
+                log.info("Claude Code 버전이 바뀜: %s → %s", old, v)
+                return f"바뀜 {old} → {v}"
+        return v or "찾지 못함"
+
+    # 예약 작업 표(SRS §6.15): 놓친 건 한 번씩만, 늦으면 건너뜀
+    jobs = [
+        Job("alerts", "마감 알림", job_alerts, every=60, show=bool(alerts)),
+        Job("brief_morning", "아침 브리핑", job_brief("morning"), at=(BRIEF_HOUR, 0), late=4 * 3600,
+            again=lambda: brief.needs("morning")),
+        Job("brief_weekly", "주간 회고", job_brief("weekly"), at=(WEEKLY_AT[1], 0), weekday=WEEKLY_AT[0], late=16 * 3600,
+            again=lambda: brief.needs("weekly")),
+        Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
+    ]
+    if background:
+        jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
+    sched = Scheduler(store, clock, jobs)
+    app_tick = sched.tick
 
     # 아이폰 달력(맥 캘린더 = iCloud) — 시험에선 가짜를 줌, 앱에선 '스타컴퍼스 달력' 도우미
     device = device_calendar or (MacCalendar(os.path.join(data_dir, "bin")) if background and sys.platform == "darwin" else None)
@@ -156,26 +193,17 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if pool:
             pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
 
-            def weekly():                             # 30분마다 보고, LMS를 마지막으로 가져온 지 7일이 지났으면 가져옴
-                while not stop.wait(5 if not stop.is_set() and lms.status()["due"] else 1800):
-                    if lms.status()["due"]:
-                        try:
-                            log.info("LMS 가져오기: %s", lms.sync()["note"])
-                        except Exception:
-                            log.exception("LMS 가져오기 실패")
-            threading.Thread(target=weekly, daemon=True, name="LMS").start()
-
-            def assistant_loop():                     # 비서: 켠 뒤 10초, 그다음 1분마다
+            def schedule_loop():                      # 예약 작업: 켠 뒤 10초, 그다음 1분마다(잠자기 뒤엔 따라잡기)
                 if stop.wait(10):
                     return
                 while True:
                     try:
-                        assistant_tick()
+                        sched.tick()
                     except Exception:
-                        log.exception("비서 작업 실패")
+                        log.exception("예약 작업 실패")
                     if stop.wait(60):
                         return
-            threading.Thread(target=assistant_loop, daemon=True, name="비서").start()
+            threading.Thread(target=schedule_loop, daemon=True, name="예약").start()
 
             if phone:
                 def phone_loop():                     # 아이폰 달력: 3분마다, 스타컴퍼스에서 바꾸면 바로
@@ -190,8 +218,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                         if phone.on():
                             try:
                                 phone.sync()
+                                sched.note("phone", "ok", phone.state().get("note") or "")
                             except CalendarError as e:
                                 phone._set("note", f"실패: {e}")
+                                sched.note("phone", "failed", str(e)[:120])
                             except Exception:
                                 log.exception("아이폰 달력 맞추기 실패")
                 threading.Thread(target=phone_loop, daemon=True, name="아이폰 달력").start()
@@ -216,6 +246,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
     app.state.tick = app_tick
+    app.state.sched = sched
     app.state.phone = phone
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
@@ -297,8 +328,33 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def shell(request: Request):
         st = lms.status()
         return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status(),
-                                                                text_size=store.get_setting("ui_text", "l"),
+                                                                text_size=store.get_setting("ui_text", "l"), jobs=job_rows(),
                                                                 phone=phone.state() if phone else None))
+
+    def job_rows() -> list[dict]:
+        rows, now = [], clock.now()
+        for r in sched.status():
+            last = r["last"]
+            r["when"] = ago(last["started_at"], now) if last else "아직 안 함"
+            r["state"] = last["status"] if last else ""
+            r["note"] = (last or {}).get("note") or ""
+            rows.append(r)
+        return rows
+
+    def ago(ts: float, now: float) -> str:
+        d = now - ts
+        if d < 90:
+            return "방금"
+        if d < 3600:
+            return f"{int(d // 60)}분 전"
+        if _dt.fromtimestamp(ts).date() == _dt.fromtimestamp(now).date():
+            return "오늘 " + time.strftime("%H:%M", time.localtime(ts))
+        return time.strftime("%m.%d %H:%M", time.localtime(ts)).lstrip("0")
+
+    @app.get("/f/jobs", response_class=HTMLResponse)
+    def jobs_fragment(request: Request):
+        """⚙ '뒤에서 하는 일': 예약 작업마다 마지막 실행."""
+        return tpl.TemplateResponse(request, "_jobs.html", ctx(request, jobs=job_rows()))
 
     @app.get("/f/recent", response_class=HTMLResponse)
     def recent(request: Request):

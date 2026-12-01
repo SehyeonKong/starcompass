@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS history(
   field TEXT NOT NULL, before TEXT, after TEXT, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS history_op ON history(op_id);
 CREATE INDEX IF NOT EXISTS history_entity ON history(entity, entity_id);
+-- 예약 작업 실행 기록(FR-M8): 정해진 시각 일은 예정 시각(slot)마다 한 줄, 주기 일은 slot='interval' 한 줄을 고쳐 씀
+CREATE TABLE IF NOT EXISTS schedule_runs(
+  id INTEGER PRIMARY KEY, job TEXT NOT NULL, slot TEXT NOT NULL, status TEXT NOT NULL, started_at REAL NOT NULL,
+  finished_at REAL, note TEXT, UNIQUE(job, slot));
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
 CREATE VIEW IF NOT EXISTS item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
@@ -697,6 +701,32 @@ class Store:
         with self.conn() as db:
             return [dict(r) for r in db.execute(
                 "SELECT * FROM events WHERE deleted_at IS NULL AND start_at < ? AND end_at > ? ORDER BY all_day DESC, start_at", (b, a))]
+
+    # ---- 예약 작업 기록 ----
+    def record_run(self, job: str, slot: str, status: str, started: float, finished: float | None, note: str = "") -> None:
+        with self.conn() as db:
+            db.execute("""INSERT INTO schedule_runs(job, slot, status, started_at, finished_at, note) VALUES(?,?,?,?,?,?)
+                          ON CONFLICT(job, slot) DO UPDATE SET status=excluded.status, started_at=excluded.started_at,
+                          finished_at=excluded.finished_at, note=excluded.note""", (job, slot, status, started, finished, note[:300]))
+            # 정해진 시각 일의 오래된 줄은 60개까지만
+            db.execute("""DELETE FROM schedule_runs WHERE job = ? AND slot != 'interval' AND id NOT IN
+                          (SELECT id FROM schedule_runs WHERE job = ? ORDER BY started_at DESC LIMIT 60)""", (job, job))
+
+    def run_at(self, job: str, slot: str) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM schedule_runs WHERE job = ? AND slot = ?", (job, slot)).fetchone()
+            return dict(r) if r else None
+
+    def last_run(self, job: str) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM schedule_runs WHERE job = ? ORDER BY started_at DESC, id DESC LIMIT 1", (job,)).fetchone()
+            return dict(r) if r else None
+
+    def last_runs(self) -> list[dict]:
+        """일마다 가장 최근 줄."""
+        with self.conn() as db:
+            return [dict(r) for r in db.execute("""SELECT * FROM schedule_runs s WHERE id = (SELECT id FROM schedule_runs
+                                                   WHERE job = s.job ORDER BY started_at DESC, id DESC LIMIT 1)""")]
 
     # ---- 설정 ----
     def get_setting(self, key: str, default: str | None = None) -> str | None:
