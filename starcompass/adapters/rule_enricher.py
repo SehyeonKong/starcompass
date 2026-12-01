@@ -71,7 +71,7 @@ class RuleEnricher:
         have = set(pairs)
         self.rules = [r for r in self.rules if (r[0], r[1]) in have]
 
-    def enrich(self, title: str, text: str) -> Enrichment:
+    def enrich(self, title: str, text: str, meta: str = "") -> Enrichment:
         t, b = normalize(title), normalize(text)
         scored = []
         for cat, sub, kws in self.rules:

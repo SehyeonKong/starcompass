@@ -66,6 +66,22 @@ def file_headers(mime: str | None) -> dict:
     return h
 
 
+def make_enricher(store: Store, clock, data_dir: str):
+    """실제 정리기: 구독 Claude(haiku). claude가 없거나 설정 ai_enrich=rule이면 낱말 규칙."""
+    from ..adapters.claude_cli import ClaudeJsonRunner
+    from ..adapters.claude_enricher import ClaudeEnricher
+    from ..enrich_spec import Spec
+    from ..service import find_claude
+    if store.get_setting("ai_enrich", "claude") == "rule" or not find_claude():
+        return RuleEnricher()
+
+    def on_call(c: dict) -> None:
+        store.record_ai_call(clock.now(), c["task"], c.get("model"), "bg", c.get("sec"), c.get("usage"), c.get("cost"))
+    today = lambda: _dt.fromtimestamp(clock.now()).strftime("%Y-%m-%d (%a)")   # noqa: E731
+    return ClaudeEnricher(ClaudeJsonRunner(os.path.join(data_dir, "ai")), lambda: Spec(store.pairs(), store.top_tags()),
+                          model=store.get_setting("ai_model_enrich", "haiku"), today=today, on_call=on_call)
+
+
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
                inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None) -> FastAPI:
     os.makedirs(data_dir, exist_ok=True)
@@ -73,7 +89,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     clock = clock or SystemClock()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="정리") if background else None
     ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
-    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher or RuleEnricher(), clock, os.path.join(data_dir, "files"))
+    if enricher is None:
+        enricher = make_enricher(store, clock, data_dir) if background else RuleEnricher()
+    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher, clock, os.path.join(data_dir, "files"),
+                    fallback=None if isinstance(enricher, RuleEnricher) else RuleEnricher())
     gdl = os.path.join(os.path.dirname(sys.executable), "gallery-dl")
     if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
         ingest.social = InstagramGalleryDl(gdl)
@@ -87,8 +106,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
             store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
 
-    if hasattr(ingest.enricher, "sync_rules"):   # 흉내 분류기: 지금 분류에 맞춘 규칙
-        ingest.enricher.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
+    for e in (ingest.enricher, ingest.fallback):   # 낱말 규칙(흉내·대신할 길): 지금 분류에 맞춘 규칙
+        if hasattr(e, "sync_rules"):
+            e.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
     ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     graph = Graph(store, clock)
@@ -798,9 +818,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return r
 
     def sync_rules() -> None:
-        """분류가 바뀌면(만들기·지우기·되돌리기) 흉내 분류기 규칙을 지금 분류에 맞춤."""
-        if hasattr(ingest.enricher, "sync_rules"):
-            ingest.enricher.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
+        """분류가 바뀌면(만들기·지우기·되돌리기) 낱말 규칙을 지금 분류에 맞춤(Claude는 매번 지금 분류 목록을 받음)."""
+        for e in (ingest.enricher, ingest.fallback):
+            if hasattr(e, "sync_rules"):
+                e.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
 
     @app.post("/api/ops/{op_id}/revert")
     def revert_op(op_id: int):

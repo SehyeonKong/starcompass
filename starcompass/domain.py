@@ -69,13 +69,24 @@ FALLBACK = ("기타", "모음")
 
 @dataclass
 class Enrichment:
-    """분류·요약 결과(SRS enrichments의 일부)."""
+    """분류·요약 결과(SRS enrichments). 뒤쪽 칸은 Claude 정리(M1)에서 채움, 흉내 분류기는 비워 둠."""
     category: str
     sub: str
     confidence: float
     summary: str
     tags: list[str] = field(default_factory=list)
     model: str = "rule-v1"
+    summary_long: str = ""
+    search_phrases: list[str] = field(default_factory=list)   # 찾을 말(FR-P12)
+    item_type: str = ""
+    lang: str = ""
+    stale: str | None = None                                  # 오래될 수 있는 이유(FR-U6)
+    has_code: bool = False
+    alternatives: list[tuple[str, str]] = field(default_factory=list)   # 다음 후보 분류(FR-K5)
+    new_sub: str | None = None                                # 새 소분류 제안(FR-K4)
+    review: str | None = None                                 # 확인 필요 이유(확신 낮음·목록에 없는 대분류 …)
+    dates: list[dict] = field(default_factory=list)           # 날짜 후보(FR-P14)
+    input_chars: int = 0                                      # Claude에 보낸 글자 수
 
 
 @dataclass

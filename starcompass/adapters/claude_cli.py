@@ -65,3 +65,65 @@ class ClaudeCliAnswerer:
                 err_f.seek(0)
                 raise AnswerError((err_f.read().strip() or f"claude가 멈췄어요({p.returncode})")[:300])
         return final if final is not None else "".join(parts)
+
+
+# ---------- 구조화된 작업(정리 등): claude -p --json-schema (SRS §6.2, AI-1·2·3·4·10) ----------
+LIMIT_WORDS = ("usage limit", "rate limit", "rate_limit", "limit reached", "429", "overloaded", "too many requests")
+
+
+class ClaudeJsonRunner:
+    """LLMRunner 실제판. 도구 없음·빈 폴더·API 키 뺀 환경·설정 안 읽음. structured_output만 씀(없으면 실패)."""
+
+    def __init__(self, workdir: str, binary: str | None = None):
+        self.workdir = workdir
+        os.makedirs(workdir, exist_ok=True)
+        self.binary = binary or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+
+    def command(self, system: str, schema: dict, model: str) -> list[str]:
+        return [self.binary, "-p", "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config",
+                "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands", "--system-prompt", system,
+                "--json-schema", json.dumps(schema, ensure_ascii=False)]
+
+    @staticmethod
+    def env() -> dict:
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        env.update(CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")   # 시작 2초 → 0.5초(AI-10)
+        return env
+
+    def run_json(self, system: str, prompt: str, schema: dict, model: str = "haiku", timeout: float = 120) -> dict:
+        import time
+        from ..ports import LLMError
+        if not os.path.exists(self.binary):
+            raise LLMError("claude 명령을 찾지 못했어요")
+        t = time.time()
+        try:
+            p = subprocess.run(self.command(system, schema, model), input=prompt, capture_output=True, text=True, encoding="utf-8",
+                               cwd=self.workdir, env=self.env(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise LLMError(f"{int(timeout)}초 안에 끝나지 않았어요") from None
+        return parse_json_result(p.stdout, p.stderr, p.returncode, round(time.time() - t, 2))
+
+
+def parse_json_result(stdout: str, stderr: str, code: int, sec: float, now: float | None = None) -> dict:
+    """claude -p --output-format json 결과 읽기. 한도로 보이면 RateLimited, 그 밖의 실패는 LLMError."""
+    import re
+    import time
+    from ..ports import LLMError, RateLimited
+    try:
+        d = json.loads(stdout)
+    except ValueError:
+        d = None
+    msg = (str(d.get("result") or d.get("subtype") or "") if isinstance(d, dict) else "") or (stderr or stdout or "").strip()
+    if not isinstance(d, dict) or d.get("is_error") or d.get("subtype") not in (None, "success"):
+        low = msg.lower()
+        if any(w in low for w in LIMIT_WORDS):
+            m = re.search(r"\|(\d{10})\b", msg)          # 'limit reached|1764000000' 모양이면 그때까지
+            until = float(m.group(1)) if m and float(m.group(1)) > (now or time.time()) else None
+            raise RateLimited(msg[:200], until)
+        raise LLMError((msg or f"claude가 멈췄어요({code})")[:300])
+    if d.get("structured_output") is None:
+        raise LLMError("정리 결과(structured_output)가 없어요: " + str(d.get("result"))[:200])
+    u = d.get("usage") or {}
+    return dict(data=d["structured_output"], sec=sec, turns=d.get("num_turns"), cost=d.get("total_cost_usd"),
+                usage=dict(input=u.get("input_tokens"), output=u.get("output_tokens"), cache_create=u.get("cache_creation_input_tokens"),
+                           cache_read=u.get("cache_read_input_tokens")))

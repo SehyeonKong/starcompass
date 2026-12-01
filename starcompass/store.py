@@ -57,16 +57,25 @@ CREATE TABLE IF NOT EXISTS history(
   field TEXT NOT NULL, before TEXT, after TEXT, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS history_op ON history(op_id);
 CREATE INDEX IF NOT EXISTS history_entity ON history(entity, entity_id);
+-- Claude 호출 기록(AI-9): 예산(AI-15)·사용량 화면의 바탕. 내용은 남기지 않음
+CREATE TABLE IF NOT EXISTS ai_calls(
+  id INTEGER PRIMARY KEY, task TEXT NOT NULL, model TEXT, lane TEXT NOT NULL DEFAULT 'bg', at REAL NOT NULL, sec REAL,
+  input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cost_usd REAL, ok INTEGER NOT NULL DEFAULT 1, error_kind TEXT);
+CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls(at);
 -- 예약 작업 실행 기록(FR-M8): 정해진 시각 일은 예정 시각(slot)마다 한 줄, 주기 일은 slot='interval' 한 줄을 고쳐 씀
 CREATE TABLE IF NOT EXISTS schedule_runs(
   id INTEGER PRIMARY KEY, job TEXT NOT NULL, slot TEXT NOT NULL, status TEXT NOT NULL, started_at REAL NOT NULL,
   finished_at REAL, note TEXT, UNIQUE(job, slot));
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
-CREATE VIEW IF NOT EXISTS item_view AS
+"""
+
+VIEW = """
+CREATE VIEW item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
   c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note,
   COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title,
   e.summary_short AS summary, e.tags_json, e.category_confidence AS confidence, e.model,
+  e.summary_long, e.phrases_json, e.item_type, e.lang, e.stale, e.has_code, e.alts_json, e.new_sub,
   CAST(COALESCE(fc.value, e.category_id) AS INTEGER) AS sub_id,
   n.body_md AS note,
   (SELECT 1 FROM review_queue r WHERE r.item_id = i.id AND r.resolved_at IS NULL) AS needs_review
@@ -77,6 +86,9 @@ LEFT JOIN field_overrides ft ON ft.item_id = i.id AND ft.field = 'title'
 LEFT JOIN field_overrides fc ON fc.item_id = i.id AND fc.field = 'category_id'
 LEFT JOIN notes n ON n.item_id = i.id;
 """
+# Claude 정리(M1)로 늘어난 칸: 예전 DB에 붙임
+ENRICH_COLS = (("summary_long", "TEXT"), ("phrases_json", "TEXT"), ("item_type", "TEXT"), ("lang", "TEXT"), ("stale", "TEXT"),
+               ("has_code", "INTEGER"), ("alts_json", "TEXT"), ("new_sub", "TEXT"), ("review_reason", "TEXT"), ("input_chars", "INTEGER"))
 
 ITEM_SELECT = """
 SELECT v.*, s.name AS sub_name, s.id AS sub_id2, p.name AS cat_name, p.id AS cat_id
@@ -85,7 +97,8 @@ FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories 
 # 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
 LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
               "v.updated_at, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
-              "v.summary, v.tags_json, v.confidence, v.model, v.sub_id, v.note, v.needs_review")
+              "v.summary, v.tags_json, v.confidence, v.model, v.summary_long, v.phrases_json, v.item_type, v.lang, v.stale, v.has_code, "
+              "v.alts_json, v.new_sub, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 
 
@@ -169,6 +182,12 @@ class Store:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             db.execute("CREATE INDEX IF NOT EXISTS events_external ON events(provider, external_id)")   # LMS·아이폰 맞추기
             db.execute("DELETE FROM settings WHERE key = 'cat_undo'")   # 예전 분류 되돌리기 사본(이제 ops 이력으로)
+            have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
+            for col, ddl in ENRICH_COLS:
+                if col not in have:
+                    db.execute(f"ALTER TABLE enrichments ADD COLUMN {col} {ddl}")
+            db.execute("DROP VIEW IF EXISTS item_view")   # 칸이 늘면 다시 만듦(가벼움)
+            db.execute(VIEW)
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for ci, cat in enumerate(DEFAULT_TREE):
                     cid = db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(NULL, ?, ?)", (cat.name, ci)).lastrowid
@@ -539,15 +558,42 @@ class Store:
                        (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now))
 
     def save_enrichment(self, iid: int, en: Enrichment, now: float, review_reason: str | None = None) -> int:
+        """새 정리 결과를 새 버전으로(FR-P2). 사용자가 고친 칸(field_overrides)은 item_view에서 그대로 이김.
+        확인 필요면 후보(고른 것 + 다음 후보 2개)와 함께 review_queue에(FR-K5). 이유가 없으면 예전 확인 필요는 풀어 둠."""
         sid = self.sub_id(en.category, en.sub)
+        reason = review_reason or en.review
+        j = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731
         with self.conn() as db:
             ver = (db.execute("SELECT MAX(version) v FROM enrichments WHERE item_id = ?", (iid,)).fetchone()["v"] or 0) + 1
-            db.execute("""INSERT INTO enrichments(item_id, version, model, summary_short, category_id, category_confidence, tags_json, created_at)
-                          VALUES(?,?,?,?,?,?,?,?)""", (iid, ver, en.model, en.summary, sid, en.confidence, json.dumps(en.tags, ensure_ascii=False), now))
-            if review_reason:
+            db.execute("""INSERT INTO enrichments(item_id, version, model, summary_short, category_id, category_confidence, tags_json, created_at,
+                          summary_long, phrases_json, item_type, lang, stale, has_code, alts_json, new_sub, review_reason, input_chars)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       (iid, ver, en.model, en.summary, sid, en.confidence, j(en.tags), now, en.summary_long or None,
+                        j(en.search_phrases) if en.search_phrases else None, en.item_type or None, en.lang or None, en.stale,
+                        int(en.has_code), j([list(a) for a in en.alternatives]) if en.alternatives else None, en.new_sub, reason,
+                        en.input_chars or None))
+            if reason:
                 db.execute("INSERT OR REPLACE INTO review_queue(item_id, reason, candidates_json, resolved_at) VALUES(?,?,?,NULL)",
-                           (iid, review_reason, json.dumps([en.category, en.sub], ensure_ascii=False)))
+                           (iid, reason, j([[en.category, en.sub], *[list(a) for a in en.alternatives]])))
+            elif not db.execute("SELECT 1 FROM field_overrides WHERE item_id = ? AND field = 'category_id'", (iid,)).fetchone():
+                db.execute("DELETE FROM review_queue WHERE item_id = ? AND resolved_at IS NULL", (iid,))   # 다시 정리해 확실해짐
         return sid
+
+    def pairs(self) -> list[tuple[str, str]]:
+        """(대분류, 소분류) 전부, 화면 순서대로 — Claude에 주는 분류 목록."""
+        with self.conn() as db:
+            return [(r["c"], r["s"]) for r in db.execute(
+                """SELECT p.name c, s.name s FROM categories s JOIN categories p ON p.id = s.parent_id
+                   ORDER BY p.sort, p.id, s.sort, s.id""")]
+
+    def top_tags(self, limit: int = 200) -> list[str]:
+        """많이 쓰는 태그(자료마다 최신 정리 기준) — 새 태그를 기존 태그에 맞추는 데 씀(FR-P4)."""
+        n: dict[str, int] = {}
+        with self.conn() as db:
+            for (tj,) in db.execute("SELECT tags_json FROM item_view"):
+                for t in json.loads(tj or "[]"):
+                    n[t] = n.get(t, 0) + 1
+        return [t for t, _ in sorted(n.items(), key=lambda x: (-x[1], x[0]))][:limit]
 
     def set_override(self, iid: int, field: str, value: str, now: float) -> None:
         kind, summary = {"title": ("item_title", f"제목: {value[:40]}"), "category_id": ("item_move", "분류 옮김")}.get(field, (f"item_{field}", field))
@@ -702,6 +748,22 @@ class Store:
             return [dict(r) for r in db.execute(
                 "SELECT * FROM events WHERE deleted_at IS NULL AND start_at < ? AND end_at > ? ORDER BY all_day DESC, start_at", (b, a))]
 
+    # ---- Claude 호출 기록 ----
+    def record_ai_call(self, at: float, task: str, model: str | None = None, lane: str = "bg", sec: float | None = None,
+                       usage: dict | None = None, cost: float | None = None, ok: bool = True, error_kind: str | None = None) -> None:
+        u = usage or {}
+        with self.conn() as db:
+            db.execute("""INSERT INTO ai_calls(task, model, lane, at, sec, input_tokens, output_tokens, cache_read, cost_usd, ok, error_kind)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (task, model, lane, at, sec, u.get("input"), u.get("output"), u.get("cache_read"),
+                                                            cost, int(ok), error_kind))
+
+    def ai_calls_since(self, since: float, lane: str | None = None) -> int:
+        with self.conn() as db:
+            q, a = "SELECT COUNT(*) FROM ai_calls WHERE at >= ?", [since]
+            if lane:
+                q += " AND lane = ?"; a.append(lane)
+            return db.execute(q, a).fetchone()[0]
+
     # ---- 예약 작업 기록 ----
     def record_run(self, job: str, slot: str, status: str, started: float, finished: float | None, note: str = "") -> None:
         with self.conn() as db:
@@ -751,7 +813,7 @@ class Store:
             return
         with self.conn() as db:
             # rowid = 자료 id: 지우기·바꾸기가 색인 한 줄만 건드림(item_id 칸으로 찾으면 색인 전체를 훑어 자료가 많을수록 느려짐)
-            fields = (it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"]), it["note"] or "",
+            fields = (it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"] + it["phrases"]), it["note"] or "",
                       f'{it["cat_name"] or ""} {it["sub_name"] or ""}')
             db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
             db.execute("INSERT INTO items_fts(rowid, title, body, summary, tags, note, path, item_id) VALUES(?,?,?,?,?,?,?,?)",
@@ -808,6 +870,9 @@ def bigram_tokens(text: str) -> set[str]:
 def _row(r: sqlite3.Row) -> dict:
     d = dict(r)
     d["tags"] = json.loads(d.pop("tags_json") or "[]")
+    d["phrases"] = json.loads(d.pop("phrases_json", None) or "[]")          # 찾을 말
+    d["alternatives"] = [tuple(a) for a in json.loads(d.pop("alts_json", None) or "[]")]
+    d["has_code"] = bool(d.get("has_code"))
     d["working"] = "pending" in (d["extract_state"], d["ai_state"], d["index_state"])
     d["needs_review"] = bool(d["needs_review"])
     d["private"] = bool(d["private"])

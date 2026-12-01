@@ -14,7 +14,7 @@ from typing import Callable
 from .domain import (DEFAULT_TREE, DONE, FAILED, KIND_FILE, KIND_LINK, KIND_NOTE, PENDING, SKIPPED,
                      Enrichment, Extracted, type_code)
 from .adapters.rule_enricher import RuleEnricher, normalize
-from .ports import Answerer, AnswerError, Clock, ContentExtractor, Enricher, FetchError, PageFetcher
+from .ports import Answerer, AnswerError, Clock, ContentExtractor, Enricher, FetchError, LLMError, PageFetcher, RateLimited
 from .store import Store
 
 URL_RE = re.compile(r"^https?://\S+$", re.I)
@@ -45,6 +45,7 @@ class Ingest:
     clock: Clock
     files_dir: str
     social: object | None = None             # 인스타 게시물 읽기(handles(url)·fetch(url, dir)); 없으면 보통 링크로
+    fallback: Enricher | None = None         # Claude 정리가 실패했을 때 우선 자리 잡아 둘 낱말 규칙(다시 정리하면 바뀜)
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
     after: Callable | None = None           # 정리가 끝난 뒤(예: 기한 찾기)
 
@@ -101,16 +102,16 @@ class Ingest:
             self.store.save_content(iid, ex, now())
             self.store.set_state(iid, now(), error=err, extract_state=DONE if ex.method != "failed" else FAILED)
             it = self.store.get(iid)
+        if it["index_state"] == PENDING or it["ai_state"] == PENDING:
+            self.store.reindex(iid)          # 본문 색인 먼저: AI가 실패하거나 쉬어도 단어 검색은 됨(FR-P16)
+            self.store.set_state(iid, now(), index_state=DONE)
         if it["ai_state"] == PENDING:
             if it["private"]:
                 # 비공개: AI에 보내지 않음(PRD S10). 기타·모음에 두고 확인 필요로
                 self.store.save_enrichment(iid, Enrichment("기타", "모음", 0.0, "", [], model="private"), now(), review_reason="private_uncategorized")
                 self.store.set_state(iid, now(), ai_state=SKIPPED)
             else:
-                en = self.enricher.enrich(it["title"], it["text"] or "")
-                low = en.confidence < RuleEnricher.LOW_CONFIDENCE
-                self.store.save_enrichment(iid, en, now(), review_reason="low_confidence" if low else None)
-                self.store.set_state(iid, now(), ai_state=DONE)
+                self._enrich(it)
         self.store.reindex(iid)
         self.store.set_state(iid, now(), index_state=DONE)
         if self.after:
@@ -119,6 +120,27 @@ class Ingest:
             except Exception:
                 import logging
                 logging.getLogger("starcompass").exception("정리 뒤 작업 실패 %s", iid)
+
+    def _enrich(self, it: dict) -> None:
+        """Claude 정리. 실패하면: 처음이면 낱말 규칙으로 자리만 잡아 두고(지도·분류에 보이게) ai_state=failed.
+        한도(RateLimited)면 자리를 잡은 뒤 그대로 올려 보내 큐가 쉬게 함(ai_state는 pending으로 남아 나중에 다시)."""
+        iid, now = it["id"], self.clock.now
+        meta = f"파일: {it['file_name']}" if it.get("file_name") else f"링크: {it['source_url']}" if it.get("source_url") else "종류: 메모"
+        try:
+            en = self.enricher.enrich(it["title"], it["text"] or "", meta)
+        except LLMError as e:
+            if self.fallback and not it.get("model"):
+                fb = self.fallback.enrich(it["title"], it["text"] or "", meta)
+                self.store.save_enrichment(iid, fb, now(), review_reason=None)
+            if isinstance(e, RateLimited):
+                self.store.set_state(iid, now(), error=f"Claude 한도: 쉬었다가 다시 정리해요")
+                raise
+            self.store.set_state(iid, now(), error=f"Claude 정리 실패: {str(e)[:120]}", ai_state=FAILED)
+            return
+        if en.model.startswith("rule") and en.confidence < RuleEnricher.LOW_CONFIDENCE and not en.review:
+            en.review = "low_confidence"          # 낱말 규칙(흉내)의 확신 낮음
+        self.store.save_enrichment(iid, en, now())
+        self.store.set_state(iid, now(), ai_state=DONE)
 
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
         if it["kind"] == KIND_LINK and self.social and self.social.handles(it["source_url"]):

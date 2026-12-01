@@ -157,7 +157,7 @@ def validate(data: dict, spec: Spec, fallback: tuple[str, str]) -> dict:
     tags = merge_tags([t for t in (data.get("tags") or []) if isinstance(t, str)], spec.top_tags)[:TAGS_MAX]
     phrases = []
     for p in data.get("search_phrases") or []:
-        p = _norm(p)[:30] if isinstance(p, str) else ""
+        p = _norm(p)[:40] if isinstance(p, str) else ""
         if p and p.lower() not in {x.lower() for x in phrases}:
             phrases.append(p)
     dates = []

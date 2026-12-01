@@ -16,8 +16,26 @@ class FetchError(Exception):
 
 
 class Enricher(Protocol):
-    """분류·요약. 프로토타입은 낱말 규칙(RuleEnricher), 실제 서비스는 Claude(claude -p)."""
-    def enrich(self, title: str, text: str) -> Enrichment: ...
+    """분류·요약. 실제는 Claude(ClaudeEnricher, claude -p), 시험·대신할 길은 낱말 규칙(RuleEnricher).
+    meta = 파일 이름·종류 같은 덧붙임 말. 실패하면 LLMError(RateLimited 포함)."""
+    def enrich(self, title: str, text: str, meta: str = "") -> Enrichment: ...
+
+
+class LLMRunner(Protocol):
+    """구조화된 AI 작업 한 번(SRS LLM 포트). 실제는 claude -p --json-schema, 시험은 정해진 JSON(FakeLLM).
+    돌려주는 것: {"data": 구조화 결과, "usage": {...}, "sec": 걸린 초}"""
+    def run_json(self, system: str, prompt: str, schema: dict, model: str, timeout: float) -> dict: ...
+
+
+class LLMError(Exception):
+    """Claude 호출 실패(형식이 틀림·멈춤·로그인 풀림 등). 다시 해 볼 수 있음."""
+
+
+class RateLimited(LLMError):
+    """사용량 한도. until = 다시 해도 될 때(모르면 None → 큐가 정한 만큼 쉼)."""
+    def __init__(self, msg: str, until: float | None = None):
+        super().__init__(msg)
+        self.until = until
 
 
 class Clock(Protocol):
