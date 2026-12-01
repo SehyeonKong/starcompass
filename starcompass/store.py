@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import unicodedata
 from contextlib import contextmanager
 from typing import Iterable
 
@@ -72,8 +73,6 @@ LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_stat
               "v.updated_at, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
               "v.summary, v.tags_json, v.confidence, v.model, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
-# 본문 앞부분만(검색 점수용)
-ITEM_SELECT_HEAD = ITEM_SELECT.replace("v.*", LIGHT_COLS.replace("NULL AS text", "substr(v.text, 1, ?) AS text"), 1)
 
 
 class Store:
@@ -104,12 +103,21 @@ class Store:
                     col = i if i not in used else next(k for k in range(64) if k not in used)
                     used.add(col)
                     db.execute("UPDATE categories SET color = ? WHERE id = ?", (col, r["id"]))
-            # 예전 색인(rowid ≠ 자료 id)은 한 번 다시 만듦(표시를 남겨 다음부터는 안 함)
+            # 2글자 낱말 색인: trigram은 3글자부터라 2글자는 본문 전체를 LIKE로 훑었음(자료 2,000개 × 5만 자에 0.1초+).
+            # 자료마다 '붙어 있는 두 글자'를 낱말 하나로 바꿔 넣고(겹침 없이) 자료 id만 기억. 내용은 안 둠(content='')
+            # 칸 둘: meta(제목·요약·태그·메모·분류) / body(본문). 후보가 많을 때 제목 등에서 맞은 자료를 먼저 남기려고
+            self.bigram = sqlite3.sqlite_version_info >= (3, 43)   # contentless_delete는 3.43부터. 없으면 예전처럼 LIKE
+            want = "rowid+bigram2" if self.bigram else "rowid"
             redo = []
-            if not db.execute("SELECT 1 FROM settings WHERE key = 'fts_layout' AND value = 'rowid'").fetchone():
+            # 예전 색인(rowid ≠ 자료 id)·2글자 색인이 없던 DB는 한 번 다시 만듦(표시를 남겨 다음부터는 안 함)
+            if not db.execute("SELECT 1 FROM settings WHERE key = 'fts_layout' AND value = ?", (want,)).fetchone():
                 db.execute("DELETE FROM items_fts")
+                db.execute("DROP TABLE IF EXISTS items_bi")
                 redo = [r[0] for r in db.execute("SELECT id FROM items")]
-                db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('fts_layout', 'rowid')")
+                db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('fts_layout', ?)", (want,))
+            if self.bigram:
+                db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS items_bi USING fts5(meta, body, content='', contentless_delete=1, "
+                           "detail='column', tokenize='unicode61')")
         for iid in redo:
             self.reindex(iid)
 
@@ -282,6 +290,8 @@ class Store:
         with self.conn() as db:
             r = db.execute("SELECT file_path FROM contents WHERE item_id = ?", (iid,)).fetchone()
             db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
+            if self.bigram:
+                db.execute("DELETE FROM items_bi WHERE rowid = ?", (iid,))
             db.execute("DELETE FROM items WHERE id = ?", (iid,))
             return r["file_path"] if r else None
 
@@ -305,14 +315,18 @@ class Store:
             if not ids:
                 return []
             where.append(f"v.id IN ({','.join('?' * len(ids))})"); args.extend(ids)
-        head = []
-        if body_chars and not light:
-            base, head = ITEM_SELECT_HEAD, [body_chars]
-        else:
-            base = ITEM_SELECT_LIGHT if light else ITEM_SELECT
+        base = ITEM_SELECT_LIGHT if light or body_chars else ITEM_SELECT
         sql = base + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
         with self.conn() as db:
-            return [_row(r) for r in db.execute(sql, (*head, *args, limit))]
+            rows = [_row(r) for r in db.execute(sql, (*args, limit))]
+            if body_chars and not light and rows:
+                # 본문 앞부분은 고른 자료만 따로 읽음: 정렬·LIMIT 전에 후보 전체의 본문을 읽으면(2,000개 × 5만 자) 0.7초
+                ids_ = [r["id"] for r in rows]
+                head = dict(db.execute(f"SELECT item_id, substr(text, 1, ?) FROM contents WHERE item_id IN ({','.join('?' * len(ids_))})",
+                                       (body_chars, *ids_)))
+                for r in rows:
+                    r["text"] = head.get(r["id"])
+            return rows
 
     def counts(self) -> dict:
         with self.conn() as db:
@@ -415,22 +429,58 @@ class Store:
             return
         with self.conn() as db:
             # rowid = 자료 id: 지우기·바꾸기가 색인 한 줄만 건드림(item_id 칸으로 찾으면 색인 전체를 훑어 자료가 많을수록 느려짐)
+            fields = (it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"]), it["note"] or "",
+                      f'{it["cat_name"] or ""} {it["sub_name"] or ""}')
             db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
             db.execute("INSERT INTO items_fts(rowid, title, body, summary, tags, note, path, item_id) VALUES(?,?,?,?,?,?,?,?)",
-                       (iid, it["title"], it["text"] or "", it["summary"] or "", " ".join(it["tags"]), it["note"] or "",
-                        f'{it["cat_name"] or ""} {it["sub_name"] or ""}', iid))
+                       (iid, *fields, iid))
+            if self.bigram:
+                db.execute("DELETE FROM items_bi WHERE rowid = ?", (iid,))
+                meta = " ".join(bigram_tokens(" ".join(fields[i] for i in (0, 2, 3, 4, 5))))
+                db.execute("INSERT INTO items_bi(rowid, meta, body) VALUES(?, ?, ?)", (iid, meta, " ".join(bigram_tokens(fields[1]))))
 
-    def fts_ids(self, term: str) -> set[int]:
-        """3글자 이상은 FTS5(trigram), 더 짧으면 LIKE."""
+    def fts_ids(self, term: str, meta_only: bool = False) -> set[int]:
+        """3글자 이상은 FTS5(trigram), 띄어쓰기 없는 2글자는 2글자 색인, 그 밖(1글자 등)은 LIKE.
+        meta_only=True면 본문 말고 제목·요약·태그·메모·분류에서 맞은 자료만."""
         with self.conn() as db:
+            if self.bigram and len(term) == 2 and not any(ch.isspace() for ch in term):
+                tok = _gram(_norm(term))
+                q = ("meta : " if meta_only else "") + tok
+                return {r[0] for r in db.execute("SELECT rowid FROM items_bi WHERE items_bi MATCH ?", (q,))}
+            if meta_only:
+                if len(term) >= 3:
+                    q = '{title summary tags note path} : "' + term.replace('"', '""') + '"'
+                    return {r[0] for r in db.execute("SELECT rowid FROM items_fts WHERE items_fts MATCH ?", (q,))}
+                like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
+                return {r[0] for r in db.execute("""SELECT rowid FROM items_fts WHERE title LIKE ?1 ESCAPE '\\' OR summary LIKE ?1 ESCAPE '\\'
+                                     OR tags LIKE ?1 ESCAPE '\\' OR note LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'""", (like,))}
             if len(term) >= 3:
                 q = '"' + term.replace('"', '""') + '"'
-                rows = db.execute("SELECT item_id FROM items_fts WHERE items_fts MATCH ?", (q,))
+                rows = db.execute("SELECT rowid FROM items_fts WHERE items_fts MATCH ?", (q,))   # rowid = 자료 id(item_id 칸을 읽으면 줄마다 본문까지 읽음)
             else:
                 like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
                 rows = db.execute("""SELECT item_id FROM items_fts WHERE title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\'
                                      OR summary LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\' OR note LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'""", (like,))
             return {r[0] for r in rows}
+
+
+def _norm(s: str) -> str:
+    """검색과 같은 정규화(NFC + 소문자, services.normalize와 같음)."""
+    return unicodedata.normalize("NFC", s or "").lower()
+
+
+def _gram(pair: str) -> str:
+    """두 글자 → 색인 낱말 하나(글자 번호를 16진수로: 문장 부호·대소문자와 상관없이 그대로 맞음)."""
+    return f"g{ord(pair[0]):x}x{ord(pair[1]):x}"
+
+
+def bigram_tokens(text: str) -> set[str]:
+    """띄어쓰기로 끊긴 낱말 안에서 붙어 있는 두 글자를 모두(중복 없이). '사례를' → 사례·례를."""
+    out = set()
+    for w in _norm(text).split():
+        for i in range(len(w) - 1):
+            out.add(_gram(w[i:i + 2]))
+    return out
 
 
 def _row(r: sqlite3.Row) -> dict:

@@ -310,3 +310,47 @@ def test_search_finds_word_deep_in_long_body(env):
     iid = ing.add_text("긴 보고서\n" + "가나다라 " * 6000 + "\n끝부분에 스트라토캐스터 이야기")
     res = env["search"].run("스트라토캐스터")
     assert [r["item"]["id"] for r in res["results"]] == [iid]
+
+
+def test_two_letter_index_matches_like(tmp_path):
+    """2글자 색인: 낱말 안에서 붙은 두 글자만(띄어쓰기 건너 X), 대소문자·문장 부호 그대로, 고치기·지우기 따라감."""
+    from starcompass.store import Store
+    s = Store(str(tmp_path / "bi.db"))
+    assert s.bigram
+    a = s.create_item("note", 1.0, "input", raw="x")
+    s.save_content(a, Extracted("합주 메모", "브랜드 사례를 모음. C# 예제와 DB 정리", "note"), 1.0)
+    s.reindex(a)
+    assert s.fts_ids("사례") == {a} and s.fts_ids("례를") == {a} and s.fts_ids("db") == {a} and s.fts_ids("c#") == {a}
+    assert s.fts_ids("드사") == set()                  # '브랜드 사례'의 띄어쓰기를 건너뛴 두 글자는 아님
+    assert s.fts_ids("합주", meta_only=True) == {a} and s.fts_ids("사례", meta_only=True) == set()
+    s.save_content(a, Extracted("합주 메모", "다른 내용", "note"), 2.0)
+    s.reindex(a)
+    assert s.fts_ids("사례") == set() and s.fts_ids("내용") == {a}
+    s.delete(a)
+    assert s.fts_ids("내용") == set() and s.fts_ids("합주") == set()
+
+
+def test_two_letter_index_built_for_old_db(tmp_path):
+    """2글자 색인이 없던 DB는 켤 때 한 번 만듦."""
+    from starcompass.store import Store
+    path = str(tmp_path / "old2.db")
+    s = Store(path)
+    a = s.create_item("note", 1.0, "input", raw="x")
+    s.save_content(a, Extracted("메모", "기타 연습", "note"), 1.0)
+    s.reindex(a)
+    with s.conn() as db:
+        db.execute("DROP TABLE items_bi")
+        db.execute("UPDATE settings SET value = 'rowid' WHERE key = 'fts_layout'")
+    assert Store(path).fts_ids("연습") == {a}
+
+
+def test_common_word_keeps_title_hits_over_recent_body_hits(env, monkeypatch):
+    """흔한 낱말로 후보가 상한을 넘으면, 오래됐어도 제목에서 맞은 자료를 남김."""
+    import starcompass.services as sv
+    monkeypatch.setattr(sv, "CAND_CAP", 5)
+    ing = env["ingest"]
+    old = ing.add_text("사례 모음 정리\n오래된 메모")
+    for i in range(8):
+        ing.add_text(f"새 메모 {i}\n첫 문장은 다른 이야기다. " + "가" * 300 + " 끝에 사례")   # 요약에는 안 들어감
+    ids = [r["item"]["id"] for r in env["search"].run("사례")["results"]]
+    assert ids[0] == old and len(ids) == 5
