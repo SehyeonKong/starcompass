@@ -41,6 +41,7 @@ from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
 from ..outbound import GuardedAnswerer, Outbound
 from ..subproposals import SubProposals
+from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
 from ..workqueue import P_NEW, P_RETRY, WorkQueue
 from ..store import Store
 
@@ -122,6 +123,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ingest.on_enriched = subs.note
     # 정리 작업 큐(FR-P6): 방금 저장한 것 먼저, 한도면 쉬고, 멈춤·재개. 시험(background=False)에선 바로 처리
     queue = WorkQueue(store, clock, ingest.process, on_fail=mark_failed)
+    # Claude 아껴 쓰기(AI-15~17): 예산·내 Claude Code 쓰는 중이면 양보·버전 바뀌면 확인 호출
+    claude_on = not isinstance(ingest.enricher, RuleEnricher) and hasattr(ingest.enricher, "runner")
+    budget = Budget(store, clock)
+    from ..service import claude_version
+    vcheck = VersionCheck(store, claude_version, lambda: ingest.enricher.enrich("호출 확인", "스타컴퍼스 정리 호출이 되는지 보는 짧은 메모.", "종류: 메모"))
+    if claude_on:
+        queue.hold = make_hold(budget, ClaudeActivity() if background else None, vcheck.problem)
 
     for e in (ingest.enricher, ingest.fallback):   # 낱말 규칙(흉내·대신할 길): 지금 분류에 맞춘 규칙
         if hasattr(e, "sync_rules"):
@@ -181,15 +189,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return lms.sync()["note"]
 
     def job_claude() -> str:
-        """Claude Code 버전: 켤 때와 하루 한 번. 바뀌면 남김(확인 호출은 M1)."""
-        from ..service import claude_version
+        """Claude Code 버전: 켤 때와 하루 한 번(실패면 1시간마다). 바뀌었으면 짧은 정리 호출로 확인하고, 통과해야 정리를 이어 함(AI-17)."""
         v, old = claude_version(), store.get_setting("claude_version")
         if v and v != old:
             store.set_setting("claude_version", v)
             if old:
                 log.info("Claude Code 버전이 바뀜: %s → %s", old, v)
-                return f"바뀜 {old} → {v}"
-        return v or "찾지 못함"
+        if not claude_on:
+            return v or "찾지 못함"
+        note = vcheck.run()
+        if not vcheck.problem():
+            queue.release()
+        return note
 
     # 예약 작업 표(SRS §6.15): 놓친 건 한 번씩만, 늦으면 건너뜀
     jobs = [
@@ -203,6 +214,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ]
     if background:
         jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
+        jobs.append(Job("claude_recheck", "Claude 확인 다시", lambda: job_claude() if vcheck.problem() else None, every=3600, show=False))
     sched = Scheduler(store, clock, jobs)
     app_tick = sched.tick
 
@@ -381,6 +393,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     def job_rows() -> list[dict]:
         rows, now = [], clock.now()
+        if claude_on:   # 맨 위: Claude 정리 상태와 남은 예산
+            st = queue.status()
+            state = st["hold"] or ("정리 중" if st["running"] else f"대기 {st['queued']}개" if st["queued"] else "할 일 없음")
+            if st["waiting"]:
+                state += f" · 미룬 것 {st['waiting']}개"
+            rows.append(dict(name="ai", label="Claude 정리", plan=f"5시간에 {budget.left()}/{budget.limit()}번 남음", when=state,
+                             state="failed" if vcheck.problem() else "", note=vcheck.problem() or ""))
         for r in sched.status():
             last = r["last"]
             r["when"] = ago(last["started_at"], now) if last else "아직 안 함"
