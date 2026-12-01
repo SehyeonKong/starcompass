@@ -86,11 +86,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
             store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
 
-    if hasattr(ingest.enricher, "keep_only"):
-        ingest.enricher.keep_only((c["name"], sb["name"]) for c in store.tree() for sb in c["subs"])
-    if hasattr(ingest.enricher, "add_rule"):
-        for c, s in store.user_subs():
-            ingest.enricher.add_rule(c, s)
+    if hasattr(ingest.enricher, "sync_rules"):   # 흉내 분류기: 지금 분류에 맞춘 규칙
+        ingest.enricher.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
     ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     graph = Graph(store, clock)
@@ -727,7 +724,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/categories")
     def add_category(name: str = Form(...), parent_id: str = Form("")):
         try:
-            made = store.add_category(name, int(parent_id) if parent_id.strip() else None)
+            made = store.add_category(name, int(parent_id) if parent_id.strip() else None, clock.now())
         except ValueError as e:
             raise HTTPException(400, str(e))
         if hasattr(ingest.enricher, "add_rule"):
@@ -741,20 +738,34 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             r = store.delete_category(cid, clock.now())
         except ValueError as e:
             raise HTTPException(400, str(e))
-        if hasattr(ingest.enricher, "remove_rules"):
-            ingest.enricher.remove_rules(r["pairs"])
-        return {**r, "undo": True}
+        sync_rules()
+        return r
 
-    @app.post("/api/categories/undo")
-    def undo_delete_category():
-        """마지막으로 지운 분류 되살리기(30분 안, 한 번). 옮겨졌던 자료도 원래 자리로."""
+    def sync_rules() -> None:
+        """분류가 바뀌면(만들기·지우기·되돌리기) 흉내 분류기 규칙을 지금 분류에 맞춤."""
+        if hasattr(ingest.enricher, "sync_rules"):
+            ingest.enricher.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
+
+    @app.post("/api/ops/{op_id}/revert")
+    def revert_op(op_id: int):
+        """기록 하나(op)를 통째로 되돌림. 그 뒤 같은 칸이 또 바뀌었으면 거절(겹친 칸을 알려 줌)."""
         try:
-            u = store.undo_delete_category(clock.now())
+            r = store.revert(op_id, clock.now())
         except ValueError as e:
             raise HTTPException(400, str(e))
-        if hasattr(ingest.enricher, "restore_rules"):
-            ingest.enricher.restore_rules(u["pairs"], u["user_pairs"])
-        return u
+        m = r["meta"]
+        if r["kind"].startswith("category_"):
+            sync_rules()
+        if any(k in r["kind"] for k in ("event", "proposal", "sync", "import")):
+            phone_kick()
+        out = dict(op_id=r["op_id"], kind=r["kind"], items=r["items"])
+        if r["kind"] == "category_delete" and not r["redo"]:   # 화면: 행성이 다시 자라나고 자료도 제자리로
+            out.update(name=m["name"], top=m["top"], id=m["id"])
+        return out
+
+    @app.get("/api/ops")
+    def list_ops(item: int | None = None, limit: int = 30):
+        return store.ops(limit=min(limit, 200), item_id=item)
 
     @app.get("/f/catlist", response_class=HTMLResponse)
     def cat_list(request: Request):

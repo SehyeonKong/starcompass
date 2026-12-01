@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS proposals(
 -- 색인: item_view가 자료마다 최신 정리 결과를 찾으므로 enrichments(item_id)가 없으면 자료 수의 제곱으로 느려짐
 CREATE INDEX IF NOT EXISTS enrichments_item ON enrichments(item_id, version);
 CREATE INDEX IF NOT EXISTS captures_item ON captures(item_id);
+-- 이력(FR-E4): 한 동작 = op 하나, 칸 하나의 바뀐 값 = history 한 줄. 되돌리기는 op 단위(되돌리기도 새 op)
+CREATE TABLE IF NOT EXISTS ops(
+  id INTEGER PRIMARY KEY, actor TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT, meta_json TEXT, proposal_id INTEGER,
+  auto_rule_id INTEGER, reverts_op_id INTEGER, reverted_by_op_id INTEGER, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS history(
+  id INTEGER PRIMARY KEY, op_id INTEGER NOT NULL REFERENCES ops(id), entity TEXT NOT NULL, entity_id INTEGER NOT NULL,
+  field TEXT NOT NULL, before TEXT, after TEXT, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS history_op ON history(op_id);
+CREATE INDEX IF NOT EXISTS history_entity ON history(entity, entity_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, tags, note, path, item_id UNINDEXED, tokenize='trigram');
 CREATE VIEW IF NOT EXISTS item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at,
@@ -76,11 +85,76 @@ LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_stat
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 
 
+# 이력에 남기는 칸: 사용자에게 뜻이 있는 것만(아이폰 사본 표시·updated_at 같은 살림 칸은 뺌)
+TRACKED = {
+    "events": ("events", ("title", "start_at", "end_at", "all_day", "location", "note_md", "kind", "item_id", "deleted_at", "done_at")),
+    "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
+    "enrichments": ("enrichments", ("category_id",)),
+    "proposals": ("proposals", ("status", "resolved_at")),
+}
+SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
+    "override": ("field_overrides", "item_id", "value"),
+    "note": ("notes", "item_id", "body_md"),
+    "review": ("review_queue", "item_id", "resolved_at"),
+}
+
+
+class _Absent:
+    """줄이 없음(값이 None인 것과 다름)."""
+    def __repr__(self):
+        return "ABSENT"
+
+
+ABSENT = _Absent()
+
+
+class OpConflict(ValueError):
+    """되돌리려는 칸을 그 뒤 다른 일이 또 바꿈."""
+    def __init__(self, labels: list[str]):
+        self.labels = labels
+        super().__init__("그 뒤에 또 바뀐 곳이 있어 되돌리지 않았어요: " + ", ".join(dict.fromkeys(labels)))
+
+
+def _enc(v):
+    return None if v is ABSENT else json.dumps(v, ensure_ascii=False)
+
+
+def _dec(s):
+    return ABSENT if s is None else json.loads(s)
+
+
+def _same(a, b) -> bool:
+    return (a is ABSENT and b is ABSENT) or (a is not ABSENT and b is not ABSENT and a == b)
+
+
+FIELD_LABEL = {"title": "제목", "category_id": "분류", "body": "메모", "resolved_at": "확인", "start_at": "시각", "end_at": "끝 시각",
+               "note_md": "메모", "deleted_at": "지움", "done_at": "끝냄", "status": "상태", "name": "이름"}
+
+
+def _label(db, r) -> str:
+    ent, eid, f = r["entity"], r["entity_id"], r["field"]
+    what = FIELD_LABEL.get(f, f)
+    if ent in SPECIAL:
+        t = db.execute("SELECT title FROM item_view WHERE id = ?", (eid,)).fetchone()
+        return f"‘{(t[0] if t else str(eid))[:30]}’ {what}"
+    if ent == "events":
+        t = db.execute("SELECT title FROM events WHERE id = ?", (eid,)).fetchone()
+        return f"일정 ‘{(t[0] if t else str(eid))[:30]}’" + ("" if f == "*" else f" {what}")
+    if ent == "categories":
+        d = _dec(r["before"]) if r["before"] else _dec(r["after"])
+        if not isinstance(d, dict):
+            return f"분류 {eid}"
+        p = db.execute("SELECT name FROM categories WHERE id = ?", (d["parent_id"],)).fetchone() if d["parent_id"] else None
+        return f"분류 ‘{p[0] + ' › ' if p else ''}{d['name']}’"
+    return f"{ent} {eid} {what}"
+
+
 class Store:
     def __init__(self, path: str):
         self.path = path
         self.root = os.path.dirname(os.path.abspath(path))   # 데이터 폴더: 원본 파일 경로는 여기 기준 상대 경로로 둠
         self._lock = threading.RLock()
+        self._local = threading.local()     # 지금 스레드에서 진행 중인 op(이력 묶음)
         with self.conn() as db:
             db.executescript(SCHEMA)
             # 예전 DB에 새 칸 붙이기(프로토타입용 간단 이전)
@@ -90,6 +164,7 @@ class Store:
                 if col not in cols:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             db.execute("CREATE INDEX IF NOT EXISTS events_external ON events(provider, external_id)")   # LMS·아이폰 맞추기
+            db.execute("DELETE FROM settings WHERE key = 'cat_undo'")   # 예전 분류 되돌리기 사본(이제 ops 이력으로)
             if not db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
                 for ci, cat in enumerate(DEFAULT_TREE):
                     cid = db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(NULL, ?, ?)", (cat.name, ci)).lastrowid
@@ -162,6 +237,11 @@ class Store:
             try:
                 yield db
                 db.commit()
+            except BaseException:
+                cur = getattr(self._local, "op", None)
+                if cur is not None and cur.get("made_in") is db:   # op 줄도 같이 취소됐으니 다음 변경 때 새로 만듦
+                    cur["id"] = None
+                raise
             finally:
                 db.close()
 
@@ -188,12 +268,12 @@ class Store:
             r = db.execute("SELECT s.id FROM categories s JOIN categories p ON p.id = s.parent_id WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             return r["id"]
 
-    def add_category(self, name: str, parent_id: int | None = None) -> dict:
+    def add_category(self, name: str, parent_id: int | None = None, now: float = 0.0) -> dict:
         """사용자가 만든 분류. 대분류면 '모음' 소분류를 같이 만듦(자료는 소분류에 들어가니까)."""
         name = " ".join((name or "").split())
         if not name or len(name) > 20:
             raise ValueError("이름은 1~20자로 써 주세요")
-        with self.conn() as db:
+        with self.op("user", "category_add", f"분류 만듦: {name}", now=now), self.conn() as db:
             if parent_id is not None and not db.execute("SELECT 1 FROM categories WHERE id = ? AND parent_id IS NULL", (parent_id,)).fetchone():
                 raise ValueError("없는 대분류예요")
             dup = db.execute("SELECT 1 FROM categories WHERE name = ? AND parent_id IS ?", (name, parent_id)).fetchone()
@@ -206,29 +286,36 @@ class Store:
             if parent_id is None:   # 비어 있는 색 중 첫 번째
                 used = {r[0] for r in db.execute("SELECT color FROM categories WHERE parent_id IS NULL AND color IS NOT NULL")}
                 color = next(k for k in range(64) if k not in used)
-            cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by, color) VALUES(?,?,?,'user',?)",
-                             (parent_id, name, sort, color)).lastrowid
+            cid = self._insert_category(db, parent_id, name, sort, "user", color)
             sub = cid
             if parent_id is None:
-                sub = db.execute("INSERT INTO categories(parent_id, name, sort, created_by) VALUES(?,?,0,'user')", (cid, "모음")).lastrowid
+                sub = self._insert_category(db, cid, "모음", 0, "user", None)
             cat_name = name if parent_id is None else db.execute("SELECT name FROM categories WHERE id = ?", (parent_id,)).fetchone()[0]
             sub_name = "모음" if parent_id is None else name
+            self._local.op["meta"] = dict(id=cid, top=parent_id is None)
         return dict(id=cid, sub_id=sub, cat=cat_name, sub=sub_name, top=parent_id is None)
+
+    def _insert_category(self, db, parent_id, name, sort, created_by, color) -> int:
+        cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by, color) VALUES(?,?,?,?,?)",
+                         (parent_id, name, sort, created_by, color)).lastrowid
+        self._rec(db, "categories", cid, "*", ABSENT, self._get(db, "categories", cid, "*"))
+        return cid
 
     def delete_category(self, cid: int, now: float) -> dict:
         """분류 지우기. 자료는 지우지 않고 옮김: 대분류 → '기타 › 모음', 소분류 → 같은 대분류의 '모음'(없으면 첫 소분류).
-        '기타 › 모음'(갈 곳 없는 자료가 모이는 곳)과 대분류의 마지막 소분류는 지우지 않음."""
+        '기타 › 모음'(갈 곳 없는 자료가 모이는 곳)과 대분류의 마지막 소분류는 지우지 않음. 한 op로 남아 한 번에 되돌림."""
         with self.conn() as db:
             row = db.execute("SELECT * FROM categories WHERE id = ?", (cid,)).fetchone()
             if not row:
                 raise ValueError("없는 분류예요")
+        with self.op("user", "category_delete", f"분류 지움: {row['name']}", now=now) as op, self.conn() as db:
             fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
                             "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             top = row["parent_id"] is None
             if fb and cid in (fb["id"], fb["parent_id"]):
                 raise ValueError(f"‘{FALLBACK[0]}’는 갈 곳 없는 자료가 모이는 곳이라 지울 수 없어요")
             if top:
-                subs = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id = ?", (cid,))]
+                subs = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id = ? ORDER BY sort, id", (cid,))]
                 target, to = fb["id"], FALLBACK[0]
             else:
                 sib = db.execute("SELECT id, name FROM categories WHERE parent_id = ? AND id != ? ORDER BY sort, id",
@@ -243,75 +330,175 @@ class Store:
             qs = ",".join("?" * len(gone))
             sq = ",".join("?" * len(subs)) or "NULL"
             moved = [r["id"] for r in db.execute(f"SELECT id FROM item_view WHERE sub_id IN ({sq})", subs)]
-            # 되돌리기용 사본: 지우는 분류 줄, 자료들의 예전 분류 지정, 정리 결과의 예전 분류(마지막 한 번만 되돌릴 수 있음)
-            mq = ",".join("?" * len(moved)) or "NULL"
-            undo = dict(at=now, name=row["name"], top=top, cid=cid, target_sub=target, target_cat=target_cat, moved=moved,
-                        cats=[dict(r) for r in db.execute(f"SELECT * FROM categories WHERE id IN ({qs}) ORDER BY parent_id IS NOT NULL, id", gone)],
-                        overrides=[dict(r) for r in db.execute(
-                            f"SELECT item_id, value, edited_at FROM field_overrides WHERE field = 'category_id' "
-                            f"AND (item_id IN ({mq}) OR value IN ({qs}))", (*moved, *(str(g) for g in gone)))],
-                        enrich=[[r[0], r[1]] for r in db.execute(f"SELECT id, category_id FROM enrichments WHERE category_id IN ({qs})", gone)])
-            db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('cat_undo', ?)", (json.dumps(undo, ensure_ascii=False),))
             for iid in moved:
-                db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?, 'category_id', ?, ?)",
-                           (iid, str(target), now))
-            db.execute(f"UPDATE enrichments SET category_id = ? WHERE category_id IN ({qs})", (target, *gone))
-            db.execute(f"DELETE FROM field_overrides WHERE field = 'category_id' AND value IN ({qs})", tuple(str(g) for g in gone))
+                self._change(db, "override", iid, "category_id", str(target))
+            for (eid,) in db.execute(f"SELECT id FROM enrichments WHERE category_id IN ({qs})", gone).fetchall():
+                self._change(db, "enrichments", eid, "category_id", target)
+            for (iid,) in db.execute(f"SELECT item_id FROM field_overrides WHERE field = 'category_id' AND value IN ({qs})",
+                                     tuple(str(g) for g in gone)).fetchall():
+                self._change(db, "override", iid, "category_id", ABSENT)
             pairs = [(row["name"], r["name"]) for r in db.execute(f"SELECT name FROM categories WHERE id IN ({sq})", subs)] if top else \
                 [(parent, row["name"])]
-            db.execute(f"DELETE FROM categories WHERE id IN ({sq})", subs)
+            for sid in subs:
+                self._change(db, "categories", sid, "*", ABSENT)
             if top:
-                db.execute("DELETE FROM categories WHERE id = ?", (cid,))
+                self._change(db, "categories", cid, "*", ABSENT)
+            op["meta"] = dict(name=row["name"], top=top, id=cid, items=moved, target_sub=target, target_cat=target_cat)
         for iid in moved:
             self.reindex(iid)    # 검색 색인의 분류 경로도 바꿈
         return dict(name=row["name"], top=top, moved=len(moved), to=to, pairs=pairs, items=moved,
-                    target_sub=target, target_cat=target_cat)   # 화면: 자료가 날아갈 곳
+                    target_sub=target, target_cat=target_cat, op_id=op["id"])   # 화면: 자료가 날아갈 곳
 
-    UNDO_SECONDS = 30 * 60   # 분류 지우기는 30분 안에 마지막 한 번만 되돌림
+    # ---- 이력(ops·history)과 되돌리기 (FR-E4) ----
+    @contextmanager
+    def op(self, actor: str, kind: str, summary: str = "", now: float = 0.0, meta: dict | None = None, proposal_id: int | None = None):
+        """이 안에서 바뀐 칸은 op 하나로 묶임. 이미 바깥 op 안이면 그 op에 붙음. 바뀐 게 없으면 op도 안 남김.
+        DB 연결을 붙잡고 있지 않으므로(바뀌는 순간마다 짧게 씀) 동기화처럼 오래 걸리는 일을 감싸도 화면이 안 멈춤."""
+        cur = getattr(self._local, "op", None)
+        if cur is not None:
+            yield cur
+            return
+        cur = dict(id=None, actor=actor, kind=kind, summary=summary, at=now, meta=meta, proposal_id=proposal_id)
+        self._local.op = cur
+        try:
+            yield cur
+        finally:
+            self._local.op = None
+            if cur["id"] and cur["meta"] is not None:
+                with self.conn() as db:
+                    db.execute("UPDATE ops SET meta_json = ?, summary = ? WHERE id = ?",
+                               (json.dumps(cur["meta"], ensure_ascii=False), cur["summary"], cur["id"]))
 
-    def undo_delete_category(self, now: float) -> dict:
-        """마지막으로 지운 분류를 되살리고, 옮겨졌던 자료를 원래 분류로 돌려놓음."""
-        with self.conn() as db:
-            r = db.execute("SELECT value FROM settings WHERE key = 'cat_undo'").fetchone()
-            u = json.loads(r["value"]) if r else None
-            if not u or now - u["at"] > self.UNDO_SECONDS:
-                raise ValueError("되돌릴 게 없어요")
-            for c in u["cats"]:
-                if db.execute("SELECT 1 FROM categories WHERE id = ? OR (parent_id IS ? AND name = ?)",
-                              (c["id"], c["parent_id"], c["name"])).fetchone():
-                    raise ValueError(f"‘{c['name']}’ 분류가 다시 생겨서 되돌릴 수 없어요")
-            if c0 := next((c for c in u["cats"] if c["parent_id"] is not None and c["parent_id"] not in {x["id"] for x in u["cats"]}), None):
-                if not db.execute("SELECT 1 FROM categories WHERE id = ?", (c0["parent_id"],)).fetchone():
-                    raise ValueError("위 분류가 지워져서 되돌릴 수 없어요")
-            for c in u["cats"]:   # 대분류가 먼저(정렬해 둠)
-                cols = list(c)
-                db.execute(f"INSERT INTO categories({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [c[k] for k in cols])
-            mq = ",".join("?" * len(u["moved"])) or "NULL"
-            db.execute(f"DELETE FROM field_overrides WHERE field = 'category_id' AND item_id IN ({mq})", u["moved"])
-            for o in u["overrides"]:
-                db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?, 'category_id', ?, ?)",
-                           (o["item_id"], o["value"], o["edited_at"]))
-            for eid, cat in u["enrich"]:
-                db.execute("UPDATE enrichments SET category_id = ? WHERE id = ?", (cat, eid))
-            db.execute("DELETE FROM settings WHERE key = 'cat_undo'")
-            by_id = {c["id"]: c for c in u["cats"]}
-            if u["top"]:
-                pairs = [(by_id[u["cid"]]["name"], c["name"]) for c in u["cats"] if c["parent_id"] is not None]
+    def _rec(self, db, entity: str, eid: int, field: str, before, after) -> None:
+        if before == after:
+            return
+        cur = getattr(self._local, "op", None)
+        if cur is None:   # op 밖에서 바뀌면 그 한 번을 op 하나로
+            cur = dict(id=None, actor="user", kind=f"{entity}.{field}", summary="", at=0.0, meta=None, proposal_id=None)
+        if cur["id"] is None:
+            cur["id"] = db.execute("INSERT INTO ops(actor, kind, summary, meta_json, proposal_id, reverts_op_id, at) VALUES(?,?,?,?,?,?,?)",
+                                   (cur["actor"], cur["kind"], cur["summary"], json.dumps(cur["meta"], ensure_ascii=False) if cur["meta"] else None,
+                                    cur["proposal_id"], cur.get("reverts"), cur["at"])).lastrowid
+            cur["made_in"] = db
+        db.execute("INSERT INTO history(op_id, entity, entity_id, field, before, after, at) VALUES(?,?,?,?,?,?,?)",
+                   (cur["id"], entity, eid, field, _enc(before), _enc(after), cur["at"]))
+
+    def _get(self, db, entity: str, eid: int, field: str):
+        if entity in SPECIAL:
+            table, key, col = SPECIAL[entity]
+            extra = " AND field = ?" if entity == "override" else ""
+            r = db.execute(f"SELECT {col} FROM {table} WHERE {key} = ?{extra}", (eid, field) if extra else (eid,)).fetchone()
+            return r[0] if r else ABSENT
+        table, fields = TRACKED[entity]
+        if field == "*":
+            r = db.execute(f"SELECT id, {', '.join(fields)} FROM {table} WHERE id = ?", (eid,)).fetchone()
+            return dict(r) if r else ABSENT
+        r = db.execute(f"SELECT {field} FROM {table} WHERE id = ?", (eid,)).fetchone()
+        return r[0] if r else ABSENT
+
+    def _set(self, db, entity: str, eid: int, field: str, value, now: float) -> None:
+        if entity == "override":
+            if value is ABSENT:
+                db.execute("DELETE FROM field_overrides WHERE item_id = ? AND field = ?", (eid, field))
             else:
-                parent = db.execute("SELECT name FROM categories WHERE id = ?", (by_id[u["cid"]]["parent_id"],)).fetchone()["name"]
-                pairs = [(parent, by_id[u["cid"]]["name"])]
-        for iid in u["moved"]:
-            self.reindex(iid)
-        mine = set(self.user_subs())
-        user = [p for p in pairs if p in mine]
-        return dict(name=u["name"], top=u["top"], id=u["cid"], items=u["moved"], pairs=pairs, user_pairs=user,
-                    from_sub=u["target_sub"], from_cat=u["target_cat"])
+                db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?,?,?,?)", (eid, field, value, now))
+        elif entity == "note":
+            if value is ABSENT:
+                db.execute("DELETE FROM notes WHERE item_id = ?", (eid,))
+            else:
+                db.execute("INSERT OR REPLACE INTO notes(item_id, body_md, updated_at) VALUES(?,?,?)", (eid, value, now))
+        elif entity == "review":
+            if value is ABSENT:
+                db.execute("DELETE FROM review_queue WHERE item_id = ?", (eid,))
+            else:
+                db.execute("UPDATE review_queue SET resolved_at = ? WHERE item_id = ?", (value, eid))
+        else:
+            table, fields = TRACKED[entity]
+            if field == "*":
+                if value is ABSENT:
+                    db.execute(f"DELETE FROM {table} WHERE id = ?", (eid,))
+                else:
+                    cols = ["id", *fields]
+                    extra = ", created_at, updated_at" if table == "events" else ""
+                    db.execute(f"INSERT INTO {table}({', '.join(cols)}{extra}) VALUES({', '.join('?' * len(cols))}{', ?, ?' if extra else ''})",
+                               (*[value.get(c) for c in cols], *((now, now) if extra else ())))
+            else:
+                db.execute(f"UPDATE {table} SET {field} = ?{', updated_at = ?' if table == 'events' else ''} WHERE id = ?",
+                           (value, now, eid) if table == "events" else (value, eid))
 
-    def can_undo_category(self, now: float) -> str | None:
-        """되돌릴 수 있으면 지운 분류 이름."""
-        raw = self.get_setting("cat_undo")
-        u = json.loads(raw) if raw else None
-        return u["name"] if u and now - u["at"] <= self.UNDO_SECONDS else None
+    def _change(self, db, entity: str, eid: int, field: str, value) -> None:
+        """칸 하나를 바꾸고 이력에 남김(값이 같으면 아무것도 안 함)."""
+        before = self._get(db, entity, eid, field)
+        if before == value:
+            return
+        cur = getattr(self._local, "op", None)
+        self._set(db, entity, eid, field, value, cur["at"] if cur else 0.0)
+        self._rec(db, entity, eid, field, before, value)
+
+    def revert(self, op_id: int, now: float, actor: str = "user") -> dict:
+        """op 하나를 통째로 되돌림. 그 뒤 다른 일이 같은 칸을 또 바꿨으면 덮어쓰지 않고 겹친 칸을 알려 주며 거절."""
+        with self.conn() as db:
+            o = db.execute("SELECT * FROM ops WHERE id = ?", (op_id,)).fetchone()
+            if not o:
+                raise ValueError("없는 기록이에요")
+            if o["reverted_by_op_id"]:
+                raise ValueError("이미 되돌렸어요")
+            rows = db.execute("SELECT * FROM history WHERE op_id = ? ORDER BY id DESC", (op_id,)).fetchall()
+            clash = [r for r in rows if not _same(self._get(db, r["entity"], r["entity_id"], r["field"]), _dec(r["after"]))]
+            for r in rows:
+                if r["entity"] != "categories" or r["field"] != "*":
+                    continue
+                before = _dec(r["before"])
+                if before is ABSENT:   # 만든 분류를 지우는 되돌리기: 그 사이 자료가 들어갔으면 못 지움
+                    if db.execute("SELECT 1 FROM item_view WHERE sub_id = ? LIMIT 1", (r["entity_id"],)).fetchone():
+                        clash.append(r)
+                elif db.execute("SELECT 1 FROM categories WHERE id != ? AND parent_id IS ? AND name = ?",   # 지운 분류를 되살림: 같은 이름이 또 생겼으면
+                                (r["entity_id"], before["parent_id"], before["name"])).fetchone():
+                    clash.append(r)
+            if clash:
+                raise OpConflict([_label(db, r) for r in clash])
+        meta = json.loads(o["meta_json"]) if o["meta_json"] else {}
+        base = meta.get("kind", o["kind"]) if o["kind"] == "revert" else o["kind"]   # 되돌리기를 되돌리면 원래 일의 종류
+        touched: set[int] = set()
+        with self.op(actor, "revert", f"되돌림: {o['summary'] or o['kind']}", now=now, meta={**meta, "of": op_id, "kind": base}) as cur:
+            cur["reverts"] = op_id
+            with self.conn() as db:
+                for r in rows:
+                    before = _dec(r["before"])
+                    if r["entity"] == "events" and r["field"] == "*" and before is ABSENT:
+                        self._change(db, "events", r["entity_id"], "deleted_at", now)   # 일정은 지운 표시만(아이폰 사본도 지워지게)
+                    else:
+                        self._change(db, r["entity"], r["entity_id"], r["field"], before)
+                    if r["entity"] in ("override", "note"):
+                        touched.add(r["entity_id"])
+                db.execute("UPDATE ops SET reverted_by_op_id = ? WHERE id = ?", (cur["id"], op_id))
+        touched |= set(meta.get("items", []))
+        for iid in touched:
+            self.reindex(iid)
+        return dict(op_id=cur["id"], of=op_id, kind=base, redo=o["kind"] == "revert", meta=meta, items=sorted(touched))
+
+    def ops(self, limit: int = 50, item_id: int | None = None) -> list[dict]:
+        """최근 기록(되돌리기 버튼용). item_id를 주면 그 자료의 칸이 바뀐 기록만."""
+        with self.conn() as db:
+            if item_id is None:
+                rows = db.execute("SELECT * FROM ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            else:
+                rows = db.execute("""SELECT DISTINCT o.* FROM ops o JOIN history h ON h.op_id = o.id
+                                     WHERE h.entity IN ('override', 'note', 'review') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
+                                  (item_id, limit)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["meta"] = json.loads(d.pop("meta_json") or "null")
+                d["changes"] = [dict(entity=h["entity"], id=h["entity_id"], field=h["field"], before=_dec(h["before"]), after=_dec(h["after"]))
+                                for h in db.execute("SELECT * FROM history WHERE op_id = ? ORDER BY id", (r["id"],))]
+                for c in d["changes"]:
+                    if c["before"] is ABSENT:
+                        c["before"] = None
+                    if c["after"] is ABSENT:
+                        c["after"] = None
+                out.append(d)
+            return out
 
     def user_subs(self) -> list[tuple[str, str]]:
         with self.conn() as db:
@@ -359,18 +546,23 @@ class Store:
         return sid
 
     def set_override(self, iid: int, field: str, value: str, now: float) -> None:
-        with self.conn() as db:
-            db.execute("INSERT OR REPLACE INTO field_overrides(item_id, field, value, edited_at) VALUES(?,?,?,?)", (iid, field, value, now))
-            if field == "category_id":
-                db.execute("UPDATE review_queue SET resolved_at = ? WHERE item_id = ?", (now, iid))
+        kind, summary = {"title": ("item_title", f"제목: {value[:40]}"), "category_id": ("item_move", "분류 옮김")}.get(field, (f"item_{field}", field))
+        with self.op("user", kind, summary, now=now), self.conn() as db:
+            self._change(db, "override", iid, field, value)
+            if field == "category_id":   # 분류를 직접 고르면 '확인 필요'도 끝
+                self._resolve(db, iid, now)
+
+    def _resolve(self, db, iid: int, now: float) -> None:
+        if self._get(db, "review", iid, "resolved_at") is None:
+            self._change(db, "review", iid, "resolved_at", now)
 
     def resolve_review(self, iid: int, now: float) -> None:
-        with self.conn() as db:
-            db.execute("UPDATE review_queue SET resolved_at = ? WHERE item_id = ?", (now, iid))
+        with self.op("user", "review_ok", "분류 확인", now=now), self.conn() as db:
+            self._resolve(db, iid, now)
 
     def set_note(self, iid: int, body: str, now: float) -> None:
-        with self.conn() as db:
-            db.execute("INSERT OR REPLACE INTO notes(item_id, body_md, updated_at) VALUES(?,?,?)", (iid, body, now))
+        with self.op("user", "item_note", "메모 고침", now=now), self.conn() as db:
+            self._change(db, "note", iid, "body", body)
 
     def delete(self, iid: int) -> str | None:
         with self.conn() as db:
@@ -429,10 +621,12 @@ class Store:
     def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "",
                   kind: str = "event", provider: str = "local", external_id: str | None = None, item_id: int | None = None,
                   calendar_id: str | None = None) -> int:
-        with self.conn() as db:
-            return db.execute("""INSERT INTO events(title, start_at, end_at, all_day, tz, note_md, kind, provider, external_id, item_id,
+        with self.op("user", "event_add", f"일정 만듦: {title[:40]}", now=now), self.conn() as db:
+            eid = db.execute("""INSERT INTO events(title, start_at, end_at, all_day, tz, note_md, kind, provider, external_id, item_id,
                                  calendar_id, created_at, updated_at) VALUES(?,?,?,?,'Asia/Seoul',?,?,?,?,?,?,?,?)""",
-                              (title, start, end, int(all_day), note, kind, provider, external_id, item_id, calendar_id, now, now)).lastrowid
+                             (title, start, end, int(all_day), note, kind, provider, external_id, item_id, calendar_id, now, now)).lastrowid
+            self._rec(db, "events", eid, "*", ABSENT, self._get(db, "events", eid, "*"))
+            return eid
 
     def event_by_external(self, provider: str, external_id: str) -> dict | None:
         with self.conn() as db:
@@ -470,17 +664,29 @@ class Store:
             d = dict(r); d["payload"] = json.loads(d.pop("payload_json")); return d
 
     def resolve_proposal(self, pid: int, status: str, now: float) -> None:
-        with self.conn() as db:
-            db.execute("UPDATE proposals SET status = ?, resolved_at = ? WHERE id = ?", (status, now, pid))
+        with self.op("user", f"proposal_{status}", {"approved": "제안 승인", "dismissed": "제안 거절"}.get(status, status), now=now), self.conn() as db:
+            self._change(db, "proposals", pid, "status", status)
+            self._change(db, "proposals", pid, "resolved_at", now)
+
+    EVENT_FIELDS = TRACKED["events"][1]
 
     def update_event(self, eid: int, now: float, **f) -> None:
-        cols = ", ".join(f"{k} = ?" for k in f)
+        """뜻이 있는 칸(제목·시각·메모·끝냄·지움 …)은 이력에 남기고, 아이폰 사본 표시 같은 살림 칸은 그냥 바꿈."""
+        keys = set(f)
+        kind = "event_done" if keys == {"done_at"} else "event_delete" if keys == {"deleted_at"} else "event_edit"
         with self.conn() as db:
-            db.execute(f"UPDATE events SET {cols}, updated_at = ? WHERE id = ?", (*f.values(), now, eid))
+            t = db.execute("SELECT title FROM events WHERE id = ?", (eid,)).fetchone()
+        label = {"event_done": "일정 끝냄" if f.get("done_at") else "일정 다시 열기", "event_delete": "일정 지움"}.get(kind, "일정 고침")
+        with self.op("user", kind, f"{label}: {(t[0] if t else '')[:40]}", now=now), self.conn() as db:
+            for k, v in f.items():
+                if k in self.EVENT_FIELDS:
+                    self._change(db, "events", eid, k, v)
+            plain = {k: v for k, v in f.items() if k not in self.EVENT_FIELDS}
+            cols = "".join(f"{k} = ?, " for k in plain)
+            db.execute(f"UPDATE events SET {cols}updated_at = ? WHERE id = ?", (*plain.values(), now, eid))
 
     def delete_event(self, eid: int, now: float) -> None:
-        with self.conn() as db:
-            db.execute("UPDATE events SET deleted_at = ? WHERE id = ?", (now, eid))
+        self.update_event(eid, now, deleted_at=now)
 
     def get_event(self, eid: int) -> dict | None:
         with self.conn() as db:

@@ -171,6 +171,10 @@ class PhoneCalendar:
         return r
 
     def pull(self) -> dict:
+        with self.store.op("sync", "phone_pull", "아이폰 달력 가져오기", now=self.clock.now()):   # 바뀐 것만 이력에(동기화 등급)
+            return self._pull()
+
+    def _pull(self) -> dict:
         now = self.clock.now()
         a, b = now - PAST_DAYS * 86400, now + AHEAD_DAYS * 86400
         own = self._get("cal_id")
@@ -203,10 +207,10 @@ class PhoneCalendar:
         with self.store.conn() as db:   # 기간 안에서 아이폰에 더 없는 것(지움·숨긴 달력) → 내림
             rows = db.execute("SELECT id, external_id FROM events WHERE provider = 'icloud' AND deleted_at IS NULL "
                               "AND start_at < ? AND end_at > ?", (b, a)).fetchall()
-            for r in rows:
-                if r["external_id"] not in seen:
-                    db.execute("UPDATE events SET deleted_at = ? WHERE id = ?", (now, r["id"]))
-                    removed += 1
+        for r in rows:
+            if r["external_id"] not in seen:
+                self.store.delete_event(r["id"], now)
+                removed += 1
         return dict(seen=len(seen), added=added, updated=updated, removed=removed)
 
     def _want(self, e: dict, now: float) -> bool:

@@ -413,10 +413,10 @@ def test_undo_delete_top_category(env):
     hand = ing.add_text("손으로 옮긴 메모")
     store.set_override(hand, "category_id", str(work["subs"][0]["id"]), now)       # 사용자가 직접 업무로 옮긴 자료
     r = store.delete_category(work["id"], now)
-    ing.enricher.remove_rules(r["pairs"])
-    assert store.can_undo_category(now) == "업무"
-    u = store.undo_delete_category(now + 5)
-    ing.enricher.restore_rules(u["pairs"], u["user_pairs"])
+    sync = lambda: ing.enricher.sync_rules([(c["name"], s["name"]) for c in store.tree() for s in c["subs"]], store.user_subs())  # noqa: E731
+    sync()
+    store.revert(r["op_id"], now + 5)
+    sync()
     tree1 = {c["name"]: c for c in store.tree()}
     assert tree1["업무"]["id"] == work["id"] and tree1["업무"]["color"] == work["color"]
     assert [s["name"] for s in tree1["업무"]["subs"]] == [s["name"] for s in work["subs"]]
@@ -424,8 +424,8 @@ def test_undo_delete_top_category(env):
     assert store.get(hand)["sub_id"] == work["subs"][0]["id"]
     assert store.get(ing.add_text("또 다른 브랜드 캠페인 사례"))["cat_name"] == "업무"    # 규칙도 돌아옴
     assert any(h["item"]["id"] == items[0] for h in env["search"].run("업무", view=f"cat:{work['id']}")["results"])
-    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
-        store.undo_delete_category(now + 6)                                        # 한 번만
+    with pytest.raises(ValueError, match="이미 되돌렸어요"):
+        store.revert(r["op_id"], now + 6)                                          # 한 번만
 
 
 def test_undo_delete_sub_category_and_limits(env):
@@ -435,14 +435,11 @@ def test_undo_delete_sub_category_and_limits(env):
     ing.enricher.add_rule(made["cat"], made["sub"])
     iid = ing.add_text("채용 면접 질문")
     assert store.get(iid)["sub_name"] == "채용"
-    store.delete_category(made["id"], 100)
-    with pytest.raises(ValueError, match="되돌릴 게 없어요"):
-        store.undo_delete_category(100 + store.UNDO_SECONDS + 1)                   # 30분 지나면 못 함
-    store.delete_category(store.add_category("채용", work["id"])["id"], 200)          # 같은 이름을 다시 만들었다 지움
-    u = store.undo_delete_category(210)
-    assert u["user_pairs"] == [(work["name"], "채용")] and not u["top"]
-    store.add_category("면접", work["id"])
-    store.delete_category(next(s["id"] for s in store.tree()[0]["subs"] if s["name"] == "면접"), 300)
-    store.add_category("면접", work["id"])                                          # 지운 뒤 같은 이름을 또 만들면
-    with pytest.raises(ValueError, match="다시 생겨서"):
-        store.undo_delete_category(301)
+    r = store.delete_category(made["id"], 100)
+    assert store.get(iid)["sub_name"] != "채용"
+    store.revert(r["op_id"], 100 + 86400)                                         # 시간 제한 없음(이력이 남아 있으면)
+    assert store.get(iid)["sub_name"] == "채용"
+    r2 = store.delete_category(made["id"], 300)
+    store.add_category("채용", work["id"])                                          # 지운 뒤 같은 이름을 또 만들면
+    with pytest.raises(ValueError, match="채용"):
+        store.revert(r2["op_id"], 301)
