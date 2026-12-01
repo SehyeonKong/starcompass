@@ -92,7 +92,8 @@ class Ingest:
         return iid
 
     # ---- 처리: 꺼내기 → 분류·요약 → 색인. 단계마다 상태를 남겨 멈춰도 이어서 할 수 있음 ----
-    def process(self, iid: int) -> None:
+    def process(self, iid: int, ai: bool = True) -> None:
+        """ai=False면 글 꺼내기·색인만 하고 AI는 pending으로 둠(큐가 멈춤·한도·예산으로 미룰 때)."""
         it = self.store.get(iid)
         if not it:
             return
@@ -105,7 +106,7 @@ class Ingest:
         if it["index_state"] == PENDING or it["ai_state"] == PENDING:
             self.store.reindex(iid)          # 본문 색인 먼저: AI가 실패하거나 쉬어도 단어 검색은 됨(FR-P16)
             self.store.set_state(iid, now(), index_state=DONE)
-        if it["ai_state"] == PENDING:
+        if it["ai_state"] == PENDING and ai:
             if it["private"]:
                 # 비공개: AI에 보내지 않음(PRD S10). 기타·모음에 두고 확인 필요로
                 self.store.save_enrichment(iid, Enrichment("기타", "모음", 0.0, "", [], model="private"), now(), review_reason="private_uncategorized")
@@ -136,11 +137,14 @@ class Ingest:
                 self.store.set_state(iid, now(), error=f"Claude 한도: 쉬었다가 다시 정리해요")
                 raise
             self.store.set_state(iid, now(), error=f"Claude 정리 실패: {str(e)[:120]}", ai_state=FAILED)
+            self.store.bump_ai_tries(iid)
             return
         if en.model.startswith("rule") and en.confidence < RuleEnricher.LOW_CONFIDENCE and not en.review:
             en.review = "low_confidence"          # 낱말 규칙(흉내)의 확신 낮음
         self.store.save_enrichment(iid, en, now())
         self.store.set_state(iid, now(), ai_state=DONE)
+        if (it.get("error") or "").startswith("Claude"):     # Claude 실패 문구만 지움(링크 받기 실패 같은 건 남김)
+            self.store.clear_error(iid)
 
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
         if it["kind"] == KIND_LINK and self.social and self.social.handles(it["source_url"]):

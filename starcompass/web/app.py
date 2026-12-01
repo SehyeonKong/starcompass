@@ -37,7 +37,9 @@ from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
+from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
+from ..workqueue import P_NEW, P_RETRY, WorkQueue
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -83,7 +85,8 @@ def make_enricher(store: Store, clock, data_dir: str):
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
-               inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None) -> FastAPI:
+               inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None, quiet: bool = False) -> FastAPI:
+    """quiet=True: 시험 서버(데이터 복사본)용. 정리 큐·Claude는 돌고, 맥 밖으로 닿는 일(받은 폴더·아이폰 달력·LMS·알림·예약)은 끔."""
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
     clock = clock or SystemClock()
@@ -97,24 +100,32 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
         ingest.social = InstagramGalleryDl(gdl)
 
+    def mark_failed(iid: int, e: Exception) -> None:
+        it = store.get(iid) or {}
+        states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
+        store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
+
     def safe_process(iid: int) -> None:
         try:
             ingest.process(iid)
+        except RateLimited:
+            pass                 # 시험(바로 처리): 한도면 AI는 pending으로 남음
         except Exception as e:  # 한 자료가 실패해도 다른 자료는 계속
             log.exception("정리 실패 %s", iid)
-            it = store.get(iid) or {}
-            states = {k: FAILED for k in ("extract_state", "ai_state", "index_state") if it.get(k) == PENDING}
-            store.set_state(iid, clock.now(), error=f"정리하다 멈춤: {type(e).__name__}", **states)
+            mark_failed(iid, e)
+
+    # 정리 작업 큐(FR-P6): 방금 저장한 것 먼저, 한도면 쉬고, 멈춤·재개. 시험(background=False)에선 바로 처리
+    queue = WorkQueue(store, clock, ingest.process, on_fail=mark_failed)
 
     for e in (ingest.enricher, ingest.fallback):   # 낱말 규칙(흉내·대신할 길): 지금 분류에 맞춘 규칙
         if hasattr(e, "sync_rules"):
             e.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
-    ingest.run = (lambda fn, iid: pool.submit(safe_process, iid)) if pool else (lambda fn, iid: safe_process(iid))
+    ingest.run = (lambda fn, iid: queue.put(iid, P_NEW)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     graph = Graph(store, clock)
     cal = Calendar(store, clock)
     deadlines = Deadlines(store, clock)
-    if secrets is None and background and sys.platform == "darwin":   # 비밀값은 맥 키체인에(시험에선 DB)
+    if secrets is None and background and not quiet and sys.platform == "darwin":   # 비밀값은 맥 키체인에(시험에선 DB)
         try:
             from ..adapters.keychain import KeychainSecrets
             secrets = KeychainSecrets()
@@ -129,7 +140,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
     # 비서: 마감 알림(맥 알림 센터) · 아침 브리핑 · 주간 회고 · 마감 준비 · 비서 창
     bg = (lambda fn, *a: ask_pool.submit(fn, *a)) if ask_pool else (lambda fn, *a: fn(*a))
-    notifier = notifier or (MacNotifier() if background else None)
+    notifier = notifier or (MacNotifier() if background and not quiet else None)
     alerts = DeadlineAlerts(store, clock, notifier) if notifier else None
     brief = Briefing(store, clock, ask.answerer, notifier)
     prep = Prep(store, clock, ask)
@@ -181,6 +192,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("brief_weekly", "주간 회고", job_brief("weekly"), at=(WEEKLY_AT[1], 0), weekday=WEEKLY_AT[0], late=16 * 3600,
             again=lambda: brief.needs("weekly")),
         Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
+        Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
     if background:
         jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
@@ -188,7 +200,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app_tick = sched.tick
 
     # 아이폰 달력(맥 캘린더 = iCloud) — 시험에선 가짜를 줌, 앱에선 '스타컴퍼스 달력' 도우미
-    device = device_calendar or (MacCalendar(os.path.join(data_dir, "bin")) if background and sys.platform == "darwin" else None)
+    device = device_calendar or (MacCalendar(os.path.join(data_dir, "bin")) if background and not quiet and sys.platform == "darwin" else None)
     phone = PhoneCalendar(store, clock, device) if device else None
     phone_wake = threading.Event()
 
@@ -198,20 +210,26 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             phone_wake.set()
 
     # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
-    in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background else None)
+    in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background and not quiet else None)
     inbox = Inbox(in_dir, ingest, clock) if in_dir else None
 
     @asynccontextmanager
     async def lifespan(_app):
-        n = ingest.resume()   # 켤 때 덜 끝난 자료 이어서 정리
-        if n:
-            log.info("덜 끝난 자료 %d개 이어서 정리", n)
+        if pool:   # 켤 때 덜 끝난 자료 이어서 정리(방금 저장한 것보다 뒤로)
+            ids = store.unfinished()
+            for iid in ids:
+                queue.put(iid, P_RETRY)
+        else:
+            ids = [None] * ingest.resume()
+        if ids:
+            log.info("덜 끝난 자료 %d개 이어서 정리", len(ids))
         n = reset_interrupted(store)   # 지난번 꺼질 때 만들다 끊긴 브리핑·준비 계획은 다시 만들게
         if n:
             log.info("만들다 끊긴 브리핑·준비 계획 %d개를 다시 만들게 함", n)
         stop = threading.Event()
         if pool:
             pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
+            threading.Thread(target=queue.run_forever, args=(stop,), daemon=True, name="정리").start()
 
             def schedule_loop():                      # 예약 작업: 켠 뒤 10초, 그다음 1분마다(잠자기 뒤엔 따라잡기)
                 if stop.wait(10):
@@ -223,7 +241,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                         log.exception("예약 작업 실패")
                     if stop.wait(60):
                         return
-            threading.Thread(target=schedule_loop, daemon=True, name="예약").start()
+            if not quiet:
+                threading.Thread(target=schedule_loop, daemon=True, name="예약").start()
 
             if phone:
                 def phone_loop():                     # 아이폰 달력: 3분마다, 스타컴퍼스에서 바꾸면 바로
@@ -259,6 +278,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 threading.Thread(target=watch, daemon=True, name="받은 폴더").start()
         yield
         stop.set()
+        queue.wake()
         phone_wake.set()
         if pool:
             pool.shutdown(wait=False, cancel_futures=True)
@@ -267,6 +287,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
     app.state.tick = app_tick
     app.state.sched = sched
+    app.state.queue = queue
     app.state.phone = phone
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
@@ -370,6 +391,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if _dt.fromtimestamp(ts).date() == _dt.fromtimestamp(now).date():
             return "오늘 " + time.strftime("%H:%M", time.localtime(ts))
         return time.strftime("%m.%d %H:%M", time.localtime(ts)).lstrip("0")
+
+    @app.get("/api/queue")
+    def queue_status():
+        return queue.status()
+
+    @app.post("/api/queue/pause")
+    def queue_pause(on: int = Form(1)):
+        """Claude 정리 일시정지·재개(FR-M2). 멈춰도 저장·글 꺼내기·단어 검색은 됨."""
+        queue.pause(bool(on))
+        return queue.status()
 
     @app.get("/f/jobs", response_class=HTMLResponse)
     def jobs_fragment(request: Request):

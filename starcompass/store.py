@@ -182,6 +182,8 @@ class Store:
                     db.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
             db.execute("CREATE INDEX IF NOT EXISTS events_external ON events(provider, external_id)")   # LMS·아이폰 맞추기
             db.execute("DELETE FROM settings WHERE key = 'cat_undo'")   # 예전 분류 되돌리기 사본(이제 ops 이력으로)
+            if "ai_tries" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
             for col, ddl in ENRICH_COLS:
                 if col not in have:
@@ -547,6 +549,14 @@ class Store:
         with self.conn() as db:
             db.execute(f"UPDATE items SET {cols}{', ' if cols else ''}error = COALESCE(?, error), updated_at = ? WHERE id = ?",
                        (*states.values(), error, now, iid))
+
+    def clear_error(self, iid: int) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE items SET error = NULL, ai_tries = 0 WHERE id = ?", (iid,))
+
+    def bump_ai_tries(self, iid: int) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE items SET ai_tries = ai_tries + 1 WHERE id = ?", (iid,))
 
     def save_content(self, iid: int, ex: Extracted, now: float, file_path=None, file_name=None, mime=None, size=None) -> None:
         with self.conn() as db:
