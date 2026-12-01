@@ -354,3 +354,50 @@ def test_common_word_keeps_title_hits_over_recent_body_hits(env, monkeypatch):
         ing.add_text(f"새 메모 {i}\n첫 문장은 다른 이야기다. " + "가" * 300 + " 끝에 사례")   # 요약에는 안 들어감
     ids = [r["item"]["id"] for r in env["search"].run("사례")["results"]]
     assert ids[0] == old and len(ids) == 5
+
+
+def test_fetch_checks_address_at_connect_time(monkeypatch):
+    """이름이 처음엔 바깥 주소였다가 접속할 때 내부 주소로 바뀌어도(DNS 리바인딩) 붙지 않음."""
+    import socket
+    from starcompass.adapters import fetcher as fm
+    calls = []
+
+    def fake_getaddrinfo(host, port, *a, **kw):
+        calls.append(host)
+        ip = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    connected = []
+    monkeypatch.setattr(fm.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(fm.socket.socket, "connect", lambda self, sa: connected.append(sa))
+    with pytest.raises(FetchError, match="내부 주소"):
+        fm.UrllibFetcher(timeout=2).fetch("http://rebind.example/")
+    assert len(calls) == 2 and connected == []
+
+
+def test_fetch_connects_to_checked_address(monkeypatch):
+    """검사한 주소로 실제로 붙어서 받아 옴(시험에선 내 맥 안 서버를 바깥 주소로 쳐 줌)."""
+    import http.server
+    import threading
+    from starcompass.adapters import fetcher as fm
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = "<title>안녕</title>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(fm, "is_public_ip", lambda a: True)
+        ctype, html = fm.UrllibFetcher(timeout=3).fetch(f"http://127.0.0.1:{srv.server_port}/")
+        assert "text/html" in ctype and "안녕" in html
+    finally:
+        srv.shutdown()
