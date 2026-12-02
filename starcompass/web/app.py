@@ -60,6 +60,15 @@ ACTIVE_TYPES = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml
                 "application/javascript")
 
 
+# 폰(맥 밖, tailscale 이름으로 들어온 요청)에서 되는 바꾸기: 저장·묻기·메모·보기 설정만(PRD §4·§8.2 '폰에서는 보기·검색·저장만').
+# 승인·자동 허용·되돌리기·분류 고치기·지우기·백업·설정 연결은 맥 화면에서만.
+PHONE_POST_OK = re.compile(r"^/(api/(text|files|docs|ask|settings/(text|graph))|f/chat|items/\d+/(note|ask)|f/search)")
+
+
+def is_phone(host: str | None) -> bool:
+    return (host or "").split(":")[0] not in DEFAULT_HOSTS
+
+
 def allowed_hosts() -> list[str]:
     extra = [h.strip() for h in os.environ.get("STARCOMPASS_ALLOWED_HOSTS", "").split(",") if h.strip()]
     return [*DEFAULT_HOSTS, *extra]
@@ -373,6 +382,23 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl.env.filters["size"] = lambda n: "" if not n else f"{n / 1024:.0f}KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f}MB"
 
     @app.middleware("http")
+    async def phone_limits(request: Request, call_next):
+        """폰에서 온 요청: 보기·검색·저장·묻기만. 그 밖의 바꾸기는 맥에서(403)."""
+        if request.method not in ("GET", "HEAD") and is_phone(request.headers.get("host")) and not PHONE_POST_OK.match(request.url.path):
+            return JSONResponse({"detail": "이건 맥에서 해 주세요(폰에서는 보기·검색·저장만)"}, status_code=403)
+        return await call_next(request)
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        """홈 화면에 추가(아이폰·안드로이드): 앱처럼 꽉 찬 화면."""
+        return JSONResponse({
+            "name": "스타컴퍼스", "short_name": "스타컴퍼스", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#03060D", "theme_color": "#03060D", "lang": "ko",
+            "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+        }, media_type="application/manifest+json")
+
+    @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
         # 다른 사이트가 내 브라우저로 이 주소에 몰래 POST 하지 못하게
         if request.method not in ("GET", "HEAD"):
@@ -413,7 +439,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def ctx(request: Request, **kw):
         tree = store.tree()
         cat_idx = {c["id"]: c["color"] % 12 for c in tree}   # 지도와 같은 카테고리 색(분류마다 정해진 색 번호)
-        return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, **kw)
+        return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, phone_mode=is_phone(request.headers.get("host")), **kw)
 
     # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------
     def prefs():

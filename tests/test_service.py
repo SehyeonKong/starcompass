@@ -87,3 +87,11 @@ def test_logs_rotate_and_launchd_log_trimmed(tmp_path):
     assert "시험 줄" in open(path, encoding="utf-8").read()
     for x in [x for x in logging.getLogger().handlers if getattr(x, "_starcompass", False)]:
         logging.getLogger().removeHandler(x); x.close()
+
+
+def test_install_with_phone_host(tmp_path, fake):
+    data = tmp_path / "StarcompassData"
+    assert main(["service", "install", "--data", str(data), "--allow-host", "mac.tail1234.ts.net"]) == 0
+    with open(service.plist_path(), "rb") as fh:
+        env = plistlib.load(fh)["EnvironmentVariables"]
+    assert env["STARCOMPASS_ALLOWED_HOSTS"] == "mac.tail1234.ts.net" and env["STARCOMPASS_SERVICE"] == "1"
