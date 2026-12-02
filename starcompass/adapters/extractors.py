@@ -1,4 +1,4 @@
-"""파일·웹페이지에서 제목·본문 꺼내기: txt·md·csv·html·pdf·사진(맥 글자 인식)·doc·docx·rtf·odt(맥 내장 textutil)."""
+"""파일·웹페이지에서 제목·본문 꺼내기: txt·md·csv·html·pdf(+스캔 글자 인식)·사진·hwp·hwpx·doc·docx·rtf·odt(맥 textutil)."""
 from __future__ import annotations
 
 import html as htmllib
@@ -118,6 +118,12 @@ class BasicExtractor:
             if ext in IMAGE_EXTS and self.ocr:
                 text = self.ocr.read(path)[:MAX_TEXT]
                 return Extracted(stem, text, "ocr", "" if text else "사진에서 글자를 찾지 못함")
+            if ext in (".hwp", ".hwpx"):
+                from .hwp import read_hwp, read_hwpx
+                text, method, note = (read_hwp if ext == ".hwp" else read_hwpx)(path)
+                first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+                title = first if first and len(first) <= 60 else stem
+                return Extracted(title, text, method, note or ("" if text.strip() else "글이 없는 한글 문서"))
             if ext in TEXTUTIL_EXTS and textutil_ok():
                 if not looks_like(path, ext):      # textutil은 모르는 내용을 글자로 읽어 버림 → 머리부터 확인
                     return Extracted(stem, "", "failed", "깨졌거나 이름과 형식이 다른 파일이에요(원본은 저장됨)")

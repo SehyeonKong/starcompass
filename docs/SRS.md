@@ -76,7 +76,7 @@
 | 포트 | 하는 일 | v0.1 어댑터 | 테스트용 |
 |---|---|---|---|
 | `PageFetcher` | URL에서 HTML 받기 | httpx | 고정 HTML 반환 |
-| `ContentExtractor` | 웹페이지·문서 파일에서 제목·본문·위치(쪽·슬라이드·시트) 추출. 형식별 어댑터(§6.16) | trafilatura, pypdf, python-docx, python-pptx, openpyxl, hwpx(XML), hwp(pyhwp·olefile), textutil(doc·rtf·odt, 맥 내장) | 형식별 샘플 파일 골든 |
+| `ContentExtractor` | 웹페이지·문서 파일에서 제목·본문·위치(쪽·슬라이드·시트) 추출. 형식별 어댑터(§6.16) | pypdf(+PDFKit·Vision 스캔), python-pptx, openpyxl, hwpx(XML), hwp(olefile 직접 읽기, SP-18), textutil(doc·docx·rtf·odt, 맥 내장) | 형식별 샘플 파일 골든 |
 | `TextRecognizer` | 사진·스캔 쪽의 글자 인식 | `VisionOCR`(Swift 도구 `sc-ocr`, 맥 Vision) | 고정 결과 |
 | `PageRenderer` | PDF 쪽을 사진으로 그리기(스캔본 글자 인식용) | PDFKit(Swift 도구) | 고정 이미지 |
 | `Archiver` | 페이지 사본 저장 | 파일 저장 | 메모리 |
@@ -925,6 +925,11 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 - `--bare` 모드는 구독 로그인을 쓰지 않는다(공식 문서). 그래서 쓰지 않는다.
 - Anthropic 문서: 다른 사람에게 claude.ai 로그인을 제공하는 제품은 승인 없이는 불가. 스타컴퍼스는 1인용이므로 해당 없음. 공유하려면 API 키로 전환.
 - Claude만으로 뜻 검색: 측정 결과는 §6.4. 찾을 말 없이는 16개 중 1개, Claude 고르기는 16개 중 11~13개를 찾았고 엉뚱한 자료는 고르지 않았다.
+
+### 확인됨 (2026-12-02, M2 D16·D20 — SP-18·SP-19)
+- **SP-18 한글**(사용자 허락, 결과는 글자 수만): 이 맥 바탕화면·문서·다운로드의 한글 파일 24개(hwp 15·hwpx 9, 모두 맥에 내려와 있음). **olefile로 직접 읽기**(FileHeader 속성 → BodyText 구역 풀기 → PARA_TEXT 기록)로 hwp 15/15, hwpx(zip·XML)는 설치 없이 9/9. 배포용·암호 문서 0개. 미리보기 글(PrvText)의 낱말이 본문에 99~100% 들어 있음(표 안 글 포함). 파일당 0.01초 안. → **결정: pyhwp 안 씀**(무겁고 AGPL), olefile 하나만. 배포용·암호면 미리보기 글만.
+- **SP-19 스캔 PDF**: 글자 없는 3쪽 PDF를 PDFKit로 2배 그려 Vision 글자 인식 → 4.9초(쪽당 약 1.6초, 인텔), 한국어 문장 그대로. 쪽 글이 20자 미만인 쪽만, 앞 30쪽까지.
+- doc·docx·rtf·odt는 맥 내장 `textutil`로(설치 없음). textutil은 모르는 내용을 글자로 읽어 버리므로 파일 머리(zip·OLE·rtf)를 먼저 확인.
 
 ### 확인됨 (2026-12-01, M1 D06 — SP-17)
 - 실제 자료 10개(비공개 제외, 37~2,990자)를 haiku로 두 방식 정리(`tools/sp17_enrich_probe.py`, 지시·모양은 `enrich_spec.py`).
