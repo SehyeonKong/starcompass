@@ -189,6 +189,12 @@
     optsFor = open ? sheet.dataset.itemId : null;
     $('drawer').scrollTop = 0;
   }
+  function jumpToLoc(i) {   // 검색에서 연 자료: 낱말이 나온 쪽·슬라이드·시트로(FR-S13)
+    var h = document.getElementById('loc-' + i); if (!h) return;
+    var r = h.closest('[data-clamp]');
+    if (r && r.classList.contains('clamped')) { r.classList.remove('clamped'); var b = r.querySelector('[data-more]'); if (b) b.textContent = '접기'; }
+    h.classList.add('flash'); h.scrollIntoView({ block: 'start' });
+  }
   function clampRead(root) {   // 내용이 길면 접고 '더 보기'
     root.querySelectorAll('[data-clamp]').forEach(function (r) {
       var t = r.querySelector('.read-txt'), b = r.querySelector('[data-more]');
@@ -207,12 +213,13 @@
     var sh = e.detail.target.querySelector('.it');
     if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
   });
-  function openDrawer(id, sub) {
+  function openDrawer(id, sub, loc) {
     optsFor = null;
     fromSub = sub || null;
     $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
     $('drawer').hidden = false; body.classList.add('drawer-open');
-    htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    var req = htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    if (loc !== null && loc !== undefined && req && req.then) req.then(function () { jumpToLoc(loc); });
     if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
   }
   function openSubDrawer(subId) {
@@ -247,7 +254,7 @@
         curSub = sub ? { ref: sub.id, name: sub.name } : null;
         if (ctrl.showRef(id)) return;
       }
-      openDrawer(id, sub);
+      openDrawer(id, sub, it.getAttribute('data-loc'));
       return;
     }
     if (e.target.closest('[data-scope-clear]')) { clearScope(); return; }

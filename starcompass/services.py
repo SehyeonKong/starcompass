@@ -348,11 +348,12 @@ class Search:
         scored.sort(key=lambda x: (-x[0], -x[1]["created_at"]))
         results = []
         for s, it in scored[:limit]:
-            snip = snippet(it, terms)
+            li = locate(it, terms)
+            snip = snippet(it, terms, part=it["text"].split("\f")[li] if li is not None else None)
             title_n = normalize(it["title"])
             if normalize("".join(t for t, _ in snip)).strip(" …") == title_n.strip() or any(t in title_n for t in terms):
                 snip = []   # 제목에 이미 보이면 요약 줄은 숨김(글자 적게)
-            results.append(dict(item=it, score=round(s, 1), snippet=snip))
+            results.append(dict(item=it, score=round(s, 1), snippet=snip, loc_i=li, loc=it["locs"][li] if li is not None else None))
         subs = []
         for sid in related:
             c, s = self.store.sub_path(sid)
@@ -360,9 +361,23 @@ class Search:
         return dict(q=q, terms=terms, results=results, related_subs=subs)
 
 
-def snippet(it: dict, terms: list[str], width: int = 70) -> list[tuple[str, bool]]:
-    """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>."""
-    src = " ".join((it["summary"] or (it["text"] or "")[:BODY_SCAN] or it["note"] or "").split())
+def locate(it: dict, terms: list[str]) -> int | None:
+    """쪽·슬라이드·시트로 나뉜 문서에서 낱말이 처음 나오는 부분의 번호(FR-S13). 본문 앞 2만 자 안에서만."""
+    locs = it.get("locs") or []
+    if len(locs) < 2 or not it.get("text"):
+        return None
+    low = normalize(it["text"][:BODY_SCAN])
+    pos = min((p for p in (low.find(t) for t in terms) if p >= 0), default=-1)
+    if pos < 0:
+        return None
+    i = low.count("\f", 0, pos)
+    return i if i < len(locs) else None
+
+
+def snippet(it: dict, terms: list[str], width: int = 70, part: str | None = None) -> list[tuple[str, bool]]:
+    """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>.
+    part를 주면(낱말이 걸린 쪽·슬라이드) 거기서 자름."""
+    src = " ".join((part or it["summary"] or (it["text"] or "")[:BODY_SCAN] or it["note"] or "").split())
     if not src:
         return []
     low = normalize(src)

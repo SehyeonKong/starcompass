@@ -545,3 +545,9 @@ body.list-open .map-cats { opacity: 0.35; }
 .opt input[name="tags"] { width: 100%; height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: calc(14px * var(--fs)); outline: none; }
 .opt input[name="tags"]:focus { border-color: var(--line2); }
 .fine.by { margin-top: 6px; }
+
+/* 쪽·슬라이드·시트 위치(FR-S13) */
+.item-side .loc { font-size: calc(12px * var(--fs)); color: var(--t3); margin-right: 8px; white-space: nowrap; }
+.read-txt h4.loc-h { margin-top: 18px; font-size: calc(12px * var(--fs)); font-weight: var(--w-strong); color: var(--t3); letter-spacing: .02em; }
+.read-txt h4.loc-h:first-child { margin-top: 0; }
+.read-txt h4.loc-h.flash { color: var(--accent); scroll-margin-top: 16px; }

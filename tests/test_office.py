@@ -56,3 +56,21 @@ def test_overview_covers_every_part():
     ov = overview(text, ["시트 'A'", "시트 'B'", "시트 'C'", "시트 'D'"], budget=900)
     assert "[시트 'A']" in ov and "[시트 'C']" in ov and "[시트 'D']" in ov and "[시트 'B']" not in ov and len(ov) < 1000
     assert overview("한 덩어리", []) == "한 덩어리"
+
+
+def test_search_points_to_slide_and_drawer_has_anchors(tmp_path):
+    from fastapi.testclient import TestClient
+    from starcompass.web.app import create_app
+    from tests.conftest import FakeClock, FakeFetcher
+    p = tmp_path / "발표.pptx"
+    make_pptx(p)
+    app = create_app(str(tmp_path / "d"), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        iid = c.post("/api/files", files=[("files", ("발표.pptx", p.read_bytes(), "application/octet-stream"))]).json()["ids"][0]
+        r = app.state.ingest and __import__("starcompass.services", fromlist=["Search"]).Search(app.state.store).run("데모 영상")
+        hit = next(x for x in r["results"] if x["item"]["id"] == iid)
+        assert hit["loc"] == "슬라이드 2" and hit["loc_i"] == 1
+        html = c.get("/f/search", params={"q": "데모 영상"}).text
+        assert 'data-loc="1"' in html and ">슬라이드 2<" in html
+        d = c.get(f"/f/item/{iid}").text
+        assert 'id="loc-0"' in d and 'id="loc-1"' in d and "슬라이드 2</h4>" in d

@@ -100,7 +100,7 @@ FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories 
 """
 # 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
 LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
-              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, NULL AS locs_json, v.title, "
+              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.locs_json, v.title, "
               "v.summary, v.tags_json, v.confidence, v.model, v.summary_long, v.phrases_json, v.item_type, v.lang, v.stale, v.has_code, "
               "v.alts_json, v.new_sub, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)

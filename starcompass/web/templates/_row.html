@@ -1,5 +1,5 @@
 {% set tc = type_code(it.kind, it.file_name) %}
-<button type="button" class="item {% if it.working %}working{% endif %}" data-item="{{ it.id }}">
+<button type="button" class="item {% if it.working %}working{% endif %}" data-item="{{ it.id }}"{% if loc_i is defined and loc_i is not none %} data-loc="{{ loc_i }}"{% endif %}>
   <span class="shape {{ tc }} c{{ cat_idx.get(it.cat_id, 0) }}" aria-hidden="true"></span>
   <span class="item-main">
     <span class="item-title">{{ it.title or '제목 없음' }}</span>
@@ -8,6 +8,7 @@
   <span class="item-side">
     {% if it.working %}<span class="live"><i aria-hidden="true"></i>정리 중</span>
     {% endif %}
+    {% if loc is defined and loc %}<span class="loc">{{ loc }}</span>{% endif %}
     <span class="date">{{ it.created_at|md }}</span>
   </span>
 </button>

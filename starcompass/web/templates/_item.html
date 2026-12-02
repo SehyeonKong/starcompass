@@ -49,7 +49,12 @@
     <div class="ai-sum" aria-label="요약">{% for ln in it.summary_long.split('\n') if ln.strip() %}<p>{{ ln.strip().lstrip('-• ').strip() }}</p>{% endfor %}</div>
     {% endif %}
 
-    {% if show_txt %}
+    {% if it.locs and it.locs|length > 1 and it.text %}
+    <div class="read" data-clamp>
+      <div class="read-txt">{% for part in it.text.split('\f') %}{% if part.strip() %}<h4 class="loc-h" id="loc-{{ loop.index0 }}">{{ it.locs[loop.index0] if loop.index0 < it.locs|length else loop.index }}</h4>{{ part|mdtext }}{% endif %}{% endfor %}</div>
+      <button type="button" class="read-more" data-more hidden>더 보기</button>
+    </div>
+    {% elif show_txt %}
     <div class="read" data-clamp>
       <div class="read-txt">{{ show_txt|mdtext }}</div>
       <button type="button" class="read-more" data-more hidden>더 보기</button>
