@@ -150,8 +150,8 @@ class Ingest:
         secret = mask(f"{it['title']}\n{(it['text'] or '')[:MAX_INPUT]}")[1] > 0   # 보낼 범위에 비밀값 모양이 있었는지(카드에 표시)
         if secret != bool(it.get("has_secret")):
             self.store.set_has_secret(iid, secret)
-        body = it["text"] or ""
-        if it.get("locs"):
+        raw = body = it["text"] or ""
+        if it.get("locs") and hasattr(self.enricher, "runner"):     # Claude에만 부분마다 고른 글(꼬리표 달린)
             from .enrich_spec import overview
             body = overview(body, it["locs"])
             unit = "쪽" if it["locs"][0].endswith("쪽") else it["locs"][0].split()[0]     # 쪽·슬라이드·시트
@@ -160,7 +160,7 @@ class Ingest:
             en = self.enricher.enrich(it["title"], body, meta)
         except LLMError as e:
             if self.fallback and not it.get("model"):
-                fb = self.fallback.enrich(it["title"], it["text"] or "", meta)
+                fb = self.fallback.enrich(it["title"], raw.replace("\f", "\n"), meta)
                 self.store.save_enrichment(iid, fb, now(), review_reason=None)
             if isinstance(e, RateLimited):
                 self.store.set_state(iid, now(), error=f"Claude 한도: 쉬었다가 다시 정리해요")

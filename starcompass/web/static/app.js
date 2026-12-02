@@ -51,14 +51,14 @@
   function save() {
     var text = add.value.trim();
     if (!text) return;
-    var fd = new FormData(); fd.append('text', text);
+    var fd = new FormData(); fd.append('text', text); if (locked()) fd.append('private', '1');
     fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
     }).then(function (d) {
       add.value = ''; grow(add);
       if (d.dup) { toast('이미 저장한 링크예요', { label: '열기', run: function () { openDrawer(d.id); } }); changed(); return; }
       pendingFly.push(d.id);
-      toast('저장됨');
+      toast(locked() ? '비공개로 저장됨' : '저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
   }
@@ -88,13 +88,20 @@
     }).catch(function (e) { toast(e.message); });
   }
   $('pick').addEventListener('click', function () { $('file').click(); });
-  $('file').addEventListener('change', function () { upload($('file').files, false); $('file').value = ''; });
+  $('file').addEventListener('change', function () { upload($('file').files, locked()); $('file').value = ''; });
+  // 자물쇠: 켜 두면 글·파일·붙여넣기가 비공개로(맥 안에서만 정리, Claude에 안 보냄). 끌어다 놓을 땐 ⌥도 됨
+  function locked() { return $('lock').getAttribute('aria-pressed') === 'true'; }
+  $('lock').addEventListener('click', function () {
+    var on = !locked(); $('lock').setAttribute('aria-pressed', String(on));
+    add.placeholder = on ? '비공개로 넣기 · Claude에 안 보내요' : '링크, 메모, 무엇이든';
+    toast(on ? '비공개로 넣기 켬' : '비공개로 넣기 끔');
+  });
   var depth = 0, drop = $('drop');
   function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
   window.addEventListener('dragenter', function (e) { if (hasFiles(e)) { depth++; drop.hidden = false; } });
   window.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
-  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
+  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey || locked()); });
   // ⌘V 사진 붙여넣기(FR-C7): 넣기 칸에서 클립보드에 사진(스크린샷 등)이 있으면 파일로 저장. 글이면 평소대로
   $('add-input').addEventListener('paste', function (e) {
     var items = (e.clipboardData && e.clipboardData.items) || [], imgs = [];
@@ -108,7 +115,7 @@
     upload(imgs.map(function (f, i) {
       var ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
       return new File([f], '붙여넣은 사진 ' + stamp + (imgs.length > 1 ? ' ' + (i + 1) : '') + '.' + ext, { type: f.type });
-    }), false);
+    }), locked());
   });
 
   /* ---------- 검색 ---------- */

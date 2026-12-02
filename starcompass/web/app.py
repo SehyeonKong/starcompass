@@ -865,6 +865,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         ingest.set_tags(iid, [t.strip().lstrip("#") for t in re.split(r"[,，\n]", tags)])
         return drawer(request, iid)
 
+    @app.post("/items/{iid}/private", response_class=HTMLResponse)
+    def make_private(request: Request, iid: int, on: int = Form(1)):
+        """나중에 비공개로 바꾸기(Claude 결과 지움) / 풀기(다시 정리)."""
+        store.set_private(iid, bool(on), clock.now())
+        if not on:
+            queue.put(iid, P_RETRY) if pool else safe_process(iid)
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
     @app.post("/items/{iid}/fresh", response_class=HTMLResponse)
     def fresh(request: Request, iid: int):
         """오래된 정보 경고 끄기('아직 유효', FR-U6). 이력에 남아 되돌릴 수 있음."""

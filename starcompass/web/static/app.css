@@ -551,3 +551,8 @@ body.list-open .map-cats { opacity: 0.35; }
 .read-txt h4.loc-h { margin-top: 18px; font-size: calc(12px * var(--fs)); font-weight: var(--w-strong); color: var(--t3); letter-spacing: .02em; }
 .read-txt h4.loc-h:first-child { margin-top: 0; }
 .read-txt h4.loc-h.flash { color: var(--accent); scroll-margin-top: 16px; }
+
+/* 넣기 칸 자물쇠(비공개로 넣기) */
+.clip.lock[aria-pressed="true"] { color: var(--accent); }
+.clip.lock[aria-pressed="false"] .shackle { transform: translateX(2.5px) translateY(-1px); }
+.field.hero:has(.lock[aria-pressed="true"]) { border-color: rgba(242,196,109,0.35); }

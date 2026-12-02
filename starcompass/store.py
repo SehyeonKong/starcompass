@@ -113,6 +113,7 @@ TRACKED = {
     "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
+    "items": ("items", ("private",)),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
     "override": ("field_overrides", "item_id", "value"),
@@ -530,7 +531,7 @@ class Store:
                 rows = db.execute("SELECT * FROM ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             else:
                 rows = db.execute("""SELECT DISTINCT o.* FROM ops o JOIN history h ON h.op_id = o.id
-                                     WHERE h.entity IN ('override', 'note', 'review') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
+                                     WHERE h.entity IN ('override', 'note', 'review', 'items') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
                                   (item_id, limit)).fetchall()
             out = []
             for r in rows:
@@ -597,6 +598,27 @@ class Store:
     def set_hash(self, iid: int, h: str) -> None:
         with self.conn() as db:
             db.execute("UPDATE contents SET content_hash = ? WHERE item_id = ?", (h, iid))
+
+    def set_private(self, iid: int, on: bool, now: float) -> None:
+        """나중에 비공개로 바꾸기(D23): 분류는 그 자리에 고정하고 Claude 정리 결과(요약·태그·찾을 말)는 지움.
+        다시 풀면 ai_state=pending → 큐가 다시 정리. 비공개 여부와 분류 고정은 이력에 남음(지운 AI 결과는 되살리지 않음)."""
+        with self.op("user", "item_private" if on else "item_public", "비공개로 바꿈" if on else "비공개 풂", now=now), self.conn() as db:
+            cur = db.execute("SELECT private FROM items WHERE id = ?", (iid,)).fetchone()
+            if not cur or bool(cur[0]) == on:
+                return
+            self._change(db, "items", iid, "private", int(on))
+            if on:
+                sub = db.execute("SELECT sub_id FROM item_view WHERE id = ?", (iid,)).fetchone()[0]
+                if sub is not None:
+                    self._change(db, "override", iid, "category_id", str(sub))
+                db.execute("DELETE FROM enrichments WHERE item_id = ? AND model NOT LIKE 'rule%' AND model != 'private'", (iid,))
+                db.execute("""INSERT INTO enrichments(item_id, version, model, summary_short, category_id, category_confidence, tags_json, created_at)
+                              VALUES(?, (SELECT COALESCE(MAX(version), 0) + 1 FROM enrichments WHERE item_id = ?), 'private', '', ?, 0, '[]', ?)""",
+                           (iid, iid, sub, now))
+                db.execute("UPDATE items SET ai_state = 'skipped', has_secret = 0 WHERE id = ?", (iid,))
+            else:
+                db.execute("UPDATE items SET ai_state = 'pending', ai_tries = 0 WHERE id = ?", (iid,))
+        self.reindex(iid)
 
     def bump_ai_tries(self, iid: int) -> None:
         with self.conn() as db:
