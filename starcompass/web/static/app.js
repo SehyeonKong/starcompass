@@ -677,7 +677,7 @@
       if (graphVersion !== null && c.version !== graphVersion) {
         fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
         if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
-        if (!c.working) loadGraph(true, { carry: true });   // 새 자료·옮김: 예전 지도 위에서 이어서 다시 그림(뚝 끊기지 않게)
+        if (!c.working) refreshGraph();
       }
       if (graphVersion === null) graphVersion = c.version;
       if (!c.working) graphVersion = c.version;
@@ -752,6 +752,19 @@
       if (body.dataset.tab === 'map') renderCats();
       $('nogl').hidden = true;
     } catch (e) { console.error(e); retire(); $('nogl').hidden = false; }
+  }
+  // 바뀜 감지로 지도 고치기: 새 자료·제목은 지금 지도에 점만 더함(다시 만들면 0.5초 멈춰 '뚝' 끊김, 12/02).
+  // 분류가 생기고 없어짐·옮김·지움은 예전 지도 위에서 이어서 다시 그림
+  function refreshGraph() {
+    return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {
+      if (!(ctrl && ctrl.absorb && ctrl.absorb(d))) { graphData = d; mountGraph(true, { carry: true }); }
+      else {
+        graphData = d;
+        if (body.dataset.tab === 'find') highlightResults();
+        if (body.dataset.tab === 'map') renderCats();
+      }
+      if (ctrl && pendingFly.length) { var ref = pendingFly.pop(); pendingFly = []; ctrl.flyIn(ref); }   // 방금 넣은 별이 제자리로 날아감
+    });
   }
   function loadGraph(keepView, extra) {
     return fetch('/api/graph').then(function (r) { return r.json(); }).then(function (d) {

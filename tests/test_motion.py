@@ -41,8 +41,16 @@ def test_camera_glides():
 
 def test_new_item_reload_continues_old_map():
     """넣은 자료가 정리돼 지도를 다시 그릴 때: 예전 지도를 지우지 않고 그 위에서 이어서(12/02 '뚝 끊긴 뒤 소행성이 들어옴')."""
-    assert "if (!c.working) loadGraph(true, { carry: true });" in JS
+    assert "if (!c.working) refreshGraph();" in JS and "mountGraph(true, { carry: true })" in JS
     assert "follow: old ?" in JS
     assert "clock: { t: t, lastInteract: lastInteract" in ENGINE           # 시계·회전·카메라까지 이어 받음
     assert "if (!firstDrawn && opts.follow) adopt(opts.follow(), true);" in ENGINE
     assert "fx.push(f); touch(); return f;" not in ENGINE                   # 효과가 배경 회전을 멈추지 않음
+
+
+def test_new_item_is_absorbed_without_rebuilding_the_map():
+    """새 자료는 지금 지도에 점만 더함(다시 만들면 0.5초 멈춰 '뚝'), 행성 순서는 자료 수로 바뀌지 않음(12/02)."""
+    assert "ctrl.absorb && ctrl.absorb(d)" in JS
+    assert "absorb: absorb," in ENGINE and "CAP = N + 48" in ENGINE and "geom.setDrawRange(0, N);" in ENGINE
+    assert "sort(bySize)" not in ENGINE                     # 행성 순서를 자료 수로 다시 정하지 않음
+    assert "rng(hstr('i' + it.ref))" in ENGINE              # 자료 자리는 자기 번호로(다른 자료가 늘어도 안 움직임)

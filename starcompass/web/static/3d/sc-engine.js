@@ -251,14 +251,15 @@
         s.orb = null;
       });
     });
-    M.items.forEach(function (it) {
-      var s = M.subs[it.sub];
-      var off = new T.Vector3(gauss(r), gauss(r), gauss(r)).multiplyScalar(s.radius * 0.48);
-      if (off.length() > s.radius * 1.25) off.setLength(s.radius * (0.85 + 0.4 * r()));
-      it.posA = s.center.clone().add(off);
-      var dir = it.posA.clone().normalize();
-      it.posB = dir.multiplyScalar(14 + 50 * it.recency).add(ball(r, 1.2));
-    });
+    M.items.forEach(function (it) { starsPlace(M, it, it.ref != null ? rng(hstr('i' + it.ref)) : r); });
+  }
+  function starsPlace(M, it, r) {   // 자료 하나 자리(자기 번호로 정해서 다른 자료가 늘어도 안 움직임)
+    var s = M.subs[it.sub];
+    var off = new T.Vector3(gauss(r), gauss(r), gauss(r)).multiplyScalar(s.radius * 0.48);
+    if (off.length() > s.radius * 1.25) off.setLength(s.radius * (0.85 + 0.4 * r()));
+    it.posA = s.center.clone().add(off);
+    var dir = it.posA.clone().normalize();
+    it.posB = dir.multiplyScalar(14 + 50 * it.recency).add(ball(r, 1.2));
   }
 
   /* A-2 궤도 맞춤: 가운데 별 둘레를 행성(대분류)이 한 평면에서 각자 다른 반지름으로 돎.
@@ -266,14 +267,12 @@
      안쪽일수록 빨리 돎 (케플러를 화면용으로 누그러뜨림: 주기 ∝ 반지름). */
   function layoutSolar(M) {
     var r = rng(29);
-    function realN(c) { return c.items.filter(function (id) { return !M.items[id].synthetic; }).length; }
     // 행성은 작게 (크면 촌스러움): 해보다 확실히 작고, 자료가 많아도 천천히만 커짐
     M.cats.forEach(function (c) { c.body = 0.8 + 0.5 * Math.log10(c.items.length + 1); });
-    function bySize(a, b) { return (a.subs.length - b.subs.length) || (realN(a) - realN(b)) || (a.idx - b.idx); }
-    // 기본 분류는 작은 것부터 안쪽, 내가 만든 분류는 그 바깥에 만든 순서대로(새 분류가 해 옆에 묻히지 않고, 다른 행성도 안 밀림)
-    var order = M.cats.filter(function (c) { return !c.user; }).sort(bySize)
-      .concat(M.cats.filter(function (c) { return c.user; }).sort(function (a, b) { return a.idx - b.idx; }));
-    var ringed = M.cats.slice().sort(bySize)[M.cats.length - 1];   // 고리는 가장 큰 분류에
+    // 순서는 분류 순서 그대로 고정: 기본 분류 → 내가 만든 분류(만든 순서). 예전엔 자료 수로 매번 다시 정렬해서
+    // 자료 하나만 늘어도 행성이 궤도를 바꾸고 고리·모양이 옮겨 다녔음(12/02 사용자 '행성 위치가 조정됨')
+    var order = M.cats.filter(function (c) { return !c.user; }).concat(M.cats.filter(function (c) { return c.user; }));
+    var ringed = order[Math.min(4, order.length - 1)];   // 고리는 늘 같은 자리(소행성대 바깥 둘째) 행성에
     M.cats.forEach(function (c) {
       var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
@@ -305,14 +304,15 @@
     var Rmax = prev.orbitR;
     M.cats.forEach(function (c) { c.rel = c.orbitR / Rmax; });
     M.geo = { Rmax: Rmax, extent: Rmax + prev.sysR, v: new T.Vector3() };
-    M.items.forEach(function (it) {
-      var s = M.subs[it.sub], ri = it.ref != null ? rng(hstr('i' + it.ref)) : r;
-      it.dA = clamp(gauss(ri) * s.spread * 0.5, -s.spread, s.spread);
-      it.dR = gauss(ri) * 0.12; it.dY = gauss(ri) * 0.05;
-      it.bj1 = gauss(ri) * 1.0; it.bj2 = gauss(ri) * 0.45;
-      it.posA = new T.Vector3(); it.posB = new T.Vector3();
-    });
+    M.items.forEach(function (it) { solarItem(M, it, it.ref != null ? rng(hstr('i' + it.ref)) : r); });
     solarPlace(M);
+  }
+  function solarItem(M, it, ri) {   // 자료 하나가 위성 궤도에서 앉을 자리(자기 번호로)
+    var s = M.subs[it.sub];
+    it.dA = clamp(gauss(ri) * s.spread * 0.5, -s.spread, s.spread);
+    it.dR = gauss(ri) * 0.12; it.dY = gauss(ri) * 0.05;
+    it.bj1 = gauss(ri) * 1.0; it.bj2 = gauss(ri) * 0.45;
+    it.posA = new T.Vector3(); it.posB = new T.Vector3();
   }
   function solarPlace(M) {
     var v = M.geo.v, Rm = M.geo.Rmax;
@@ -901,11 +901,11 @@
     else if (layout === 'solar') { layoutSolar(M); V.dist = clamp(M.geo.extent * 1.85, 110, 240); V.maxDist = V.dist * 1.8; }
     else if (layout === 'nebula') layoutOrbit(M, 50, 7.5);
     else layoutOrbit(M, 46, 11.5);
-    var N = M.items.length;
+    var N = M.items.length, CAP = N + 48;   // CAP: 다시 그리지 않고 새 자료를 더할 여유 자리(absorb)
 
     /* 자료 점 */
-    var pos = new Float32Array(N * 3), aColor = new Float32Array(N * 3), aHL = new Float32Array(N),
-      aVis = new Float32Array(N), aSize = new Float32Array(N), aType = new Float32Array(N), aPhase = new Float32Array(N), aMag = new Float32Array(N);
+    var pos = new Float32Array(CAP * 3), aColor = new Float32Array(CAP * 3), aHL = new Float32Array(CAP),
+      aVis = new Float32Array(CAP), aSize = new Float32Array(CAP), aType = new Float32Array(CAP), aPhase = new Float32Array(CAP), aMag = new Float32Array(CAP);
     M.items.forEach(function (it, i) {
       pos[i * 3] = it.posA.x; pos[i * 3 + 1] = it.posA.y; pos[i * 3 + 2] = it.posA.z;
       aVis[i] = 1; aSize[i] = TYPE_SIZE[it.type] * (it.synthetic ? 0.85 : 1); aType[i] = it.type; aPhase[i] = it.phase;
@@ -925,6 +925,7 @@
       return g;
     }
     var geom = pointGeom(pos, aColor, aHL, aVis, aSize, aType, aPhase, aMag);
+    geom.setDrawRange(0, N);
     var pmat = new T.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms: uniforms, transparent: true, depthWrite: false,
       blending: glow ? T.AdditiveBlending : T.NormalBlending });
     var points = new T.Points(geom, pmat);
@@ -1420,7 +1421,7 @@
     var searchLines = null, relLines = null, searchOrder = [];
     function P(i) { return [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]; }
     function ixyz(i, a, o) { a[o] = pos[i * 3]; a[o + 1] = pos[i * 3 + 1]; a[o + 2] = pos[i * 3 + 2]; }
-    if (memberMat.opacity > 0) { memberLines = dynSegs(N, memberMat); content.add(memberLines); }
+    if (memberMat.opacity > 0) { memberLines = dynSegs(CAP, memberMat); memberLines.geometry.setDrawRange(0, N * 2); content.add(memberLines); }
     if (M.bundles.length && bundleMat.opacity > 0) { bundleLines = dynSegs(M.bundles.length, bundleMat); content.add(bundleLines); }
     function updateLines() {
       var a, k;
@@ -1459,7 +1460,7 @@
     if (opts.view) { cam.yaw = opts.view.yaw; cam.pitch = opts.view.pitch; cam.dist = clamp(opts.view.dist, V.minDist, V.maxDist); }
     var anim = null, mixAnim = null, mix = 0, timeView = false, focused = false;
     var catFirst = !!opts.catFirst, focusedCat = -1, itemView = null, subView = null;   // catFirst: 전체 화면에선 카테고리만, 들어간 뒤에 자료
-    var selected = null, searchSet = null, flash = new Float32Array(N);
+    var selected = null, searchSet = null, flash = new Float32Array(CAP);
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false, firstDrawn = false;
     var hoverReq = null, hovered = -1, hoverCat = -1;
@@ -2171,8 +2172,53 @@
     rebuildLines();
     var cats = M.cats.map(function (c) { return { idx: c.idx, name: c.name, count: c.items.length, tint: catTint(c.idx) }; });
 
-    return {
+    /* 다시 그리지 않고 받아들이기(12/02 '새 자료가 들어올 때 뚝 끊김'): 분류 구조가 같으면 새 자료는 점만 더하고
+       제목만 고침. 지도를 통째로 새로 만들면 0.5초쯤 화면이 멈춰서 회전이 끊겼음.
+       분류가 생기거나 없어짐·자료를 옮기거나 지움·여유 자리 부족이면 false → 부르는 쪽이 이어서 다시 그림. */
+    function absorb(data) {
+      if (!data || !data.categories || M.real !== M.items.length || !(isSolar || layout === 'stars')) return false;
+      var D = buildModel(data, opts.density);
+      if (D.items.length !== D.real || D.cats.length !== M.cats.length) return false;
+      for (var ci = 0; ci < D.cats.length; ci++) {
+        var ca = M.cats[ci], cb = D.cats[ci];
+        if (ca.id !== cb.id || ca.name !== cb.name || ca.subs.length !== cb.subs.length) return false;
+        for (var j = 0; j < ca.subs.length; j++) if (ca.subs[j].ref !== cb.subs[j].ref || ca.subs[j].name !== cb.subs[j].name) return false;
+      }
+      var have = {}, seen = 0, fresh = [], k;
+      for (k = 0; k < N; k++) { if (M.items[k].ref == null) return false; have[M.items[k].ref] = k; }
+      for (k = 0; k < D.items.length; k++) {
+        var src = D.items[k], i0 = have[src.ref];
+        if (src.ref == null) return false;
+        if (i0 == null) { fresh.push(src); continue; }
+        if (M.items[i0].sub !== src.sub || M.items[i0].type !== src.type) return false;   // 옮긴 자료
+        seen++;
+      }
+      if (seen !== N || N + fresh.length > CAP) return false;   // 지운 자료·자리 부족
+      for (k = 0; k < D.items.length; k++) { var i1 = have[D.items[k].ref]; if (i1 != null) M.items[i1].title = D.items[k].title; }
+      if (!fresh.length) return true;
+      fresh.forEach(function (src) {
+        var i = N, it = { id: i, title: src.title, type: src.type, cat: src.cat, sub: src.sub, days: src.days, synthetic: false, ref: src.ref,
+          recency: clamp(1 - src.days / M.maxDays, 0, 1), dateStr: src.dateStr, phase: src.phase, mag: src.mag, whiten: src.whiten, related: [] };
+        M.items.push(it); M.subs[it.sub].items.push(i); M.cats[it.cat].items.push(i); M.real++;
+        var ri = rng(hstr('i' + it.ref));
+        if (isSolar) solarItem(M, it, ri); else starsPlace(M, it, ri);
+        aVis[i] = typeOn[it.type] ? 1 : 0; aSize[i] = TYPE_SIZE[it.type]; aType[i] = it.type; aPhase[i] = it.phase; aMag[i] = it.mag;
+        aHL[i] = 0; flash[i] = 0;
+        N++;
+      });
+      if (isSolar) solarPlace(M);
+      geom.setDrawRange(0, N);
+      if (memberLines) memberLines.geometry.setDrawRange(0, N * 2);
+      ['aVis', 'aSize', 'aType', 'aPhase', 'aMag'].forEach(function (a) { geom.attributes[a].needsUpdate = true; });
+      applyColors(); setPositions(mix); updateLines(); updateHL();
+      cats.forEach(function (c) { c.count = M.cats[c.idx].items.length; });
+      api.total = N; api.real = M.real;
+      return true;
+    }
+
+    var api = {
       cats: cats, total: N, real: M.real, bloomOn: !!post, _M: M,
+      absorb: absorb,
       search: search,
       select: function (id) { select(id); },
       highlightRefs: function (refs) {
@@ -2284,6 +2330,7 @@
         renderer.dispose();
       }
     };
+    return api;
   }
 
   window.StarcompassScene = { mount: mount, TYPE_LABEL: TYPE_LABEL };
