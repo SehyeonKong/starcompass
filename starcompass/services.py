@@ -45,6 +45,7 @@ class Ingest:
     clock: Clock
     files_dir: str
     social: object | None = None             # 인스타 게시물 읽기(handles(url)·fetch(url, dir)); 없으면 보통 링크로
+    notion: object | None = None             # 노션 공개 페이지 본문(handles(url)·read(url)); 못 읽으면 보통 링크로
     fallback: Enricher | None = None         # Claude 정리가 실패했을 때 우선 자리 잡아 둘 낱말 규칙(다시 정리하면 바뀜)
     on_enriched: Callable | None = None      # (iid, Enrichment) 정리가 끝난 뒤(새 소분류 제안 모으기)
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
@@ -121,6 +122,14 @@ class Ingest:
         self.store.set_doc(iid, title, (body or "").strip()[:200_000], self.clock.now())
         self.store.reindex(iid)
         self.run(self.process, iid)          # 다시 정리(비공개면 건너뜀)
+
+    def refetch(self, iid: int) -> None:
+        """링크 본문을 원문에서 다시 받고 다시 정리(받기 방법이 좋아졌거나 원문이 바뀌었을 때). 고친 칸은 그대로 이김."""
+        it = self.store.get(iid)
+        if not it or it["kind"] != KIND_LINK:
+            raise ValueError("링크 자료만 다시 받을 수 있어요")
+        self.store.set_state(iid, self.clock.now(), extract_state=PENDING, ai_state=PENDING, index_state=PENDING)
+        self.run(self.process, iid)
 
     def add_prefetched(self, url: str, title: str, text: str, channel: str = "seed") -> int:
         """예시 자료용: 받아 온 것처럼 제목·본문을 넣고 분류·색인만 돌림."""
@@ -202,6 +211,13 @@ class Ingest:
     def _extract(self, it: dict) -> tuple[Extracted, str | None]:
         if it["kind"] == KIND_LINK and self.social and self.social.handles(it["source_url"]):
             return self._extract_social(it), None
+        if it["kind"] == KIND_LINK and self.notion and self.notion.handles(it["source_url"]):
+            try:
+                title, text = self.notion.read(it["source_url"])
+                if text.strip():
+                    return Extracted(title, text, "notion"), None
+            except FetchError:
+                pass                                  # 노션이 주소를 바꿨거나 비공개: 보통 웹페이지로
         if it["kind"] == KIND_LINK:
             try:
                 ctype, body = self.fetcher.fetch(it["source_url"])

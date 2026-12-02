@@ -90,6 +90,7 @@
     {% if opener %}
     <div class="it-foot">
       {% if it.kind == 'link' %}<a class="btn-main" href="{{ it.source_url }}" target="_blank" rel="noopener noreferrer">원문 열기 <span aria-hidden="true">↗</span></a>
+      <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/refetch" hx-target="#drawer-body" title="원문에서 본문을 다시 받아 다시 정리해요">본문 다시 받기</button>
       {% else %}<a class="btn-main" href="/items/{{ it.id }}/original" target="_blank" rel="noopener">열기 <span aria-hidden="true">↗</span></a>
       <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/reveal" hx-swap="none">파일 위치</button>{% endif %}
     </div>

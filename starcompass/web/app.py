@@ -29,6 +29,7 @@ from ..adapters.mac_calendar import MacCalendar
 from ..adapters.mac_notify import MacNotifier
 from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
+from ..adapters.notion import NotionReader
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
 from ..lms_status import LmsSubmissions
@@ -116,6 +117,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         extractor = IsolatedExtractor(extractor, os.path.join(data_dir, "bin"))
     ingest = Ingest(store, fetcher or UrllibFetcher(), extractor, enricher, clock, os.path.join(data_dir, "files"),
                     fallback=None if isinstance(enricher, RuleEnricher) else RuleEnricher())
+    if hasattr(ingest.fetcher, "post_json"):   # 노션 공개 페이지는 화면용 데이터 주소로 본문을 받음
+        ingest.notion = NotionReader(ingest.fetcher.post_json)
     gdl = os.path.join(os.path.dirname(sys.executable), "gallery-dl")
     if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
         ingest.social = InstagramGalleryDl(gdl)
@@ -1113,6 +1116,17 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         store.set_private(iid, bool(on), clock.now())
         if not on:
             queue.put(iid, P_RETRY) if pool else safe_process(iid)
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/items/{iid}/refetch", response_class=HTMLResponse)
+    def refetch(request: Request, iid: int):
+        """링크 본문 다시 받기 → 다시 정리(뒤에서)."""
+        try:
+            ingest.refetch(iid)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         r = drawer(request, iid)
         r.headers["HX-Trigger"] = "sc-changed"
         return r

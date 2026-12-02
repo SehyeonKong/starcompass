@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import json
 import socket
 import urllib.request
 from urllib.parse import urlparse
@@ -119,3 +120,20 @@ class UrllibFetcher:
             return ctype, raw.decode(charset, "replace")
         except LookupError:
             return ctype, raw.decode("utf-8", "replace")
+
+    def post_json(self, url: str, payload: dict) -> dict:
+        """JSON을 보내고 JSON을 받음(노션 공개 페이지 데이터처럼). 같은 검사하는 연결, 같은 크기 상한."""
+        assert_public(url)
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh) starcompass-proto", "Content-Type": "application/json"})
+        try:
+            with self.opener.open(req, timeout=self.timeout) as r:
+                raw = r.read(MAX_BYTES * 4)
+        except FetchError:
+            raise
+        except Exception as e:
+            raise FetchError(f"받지 못함: {type(e).__name__}") from e
+        try:
+            return json.loads(raw)
+        except ValueError as e:
+            raise FetchError("JSON이 아니에요") from e
