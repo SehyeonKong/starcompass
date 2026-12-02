@@ -85,6 +85,21 @@ def service_cmd(a) -> int:
     return 1
 
 
+def restore_cmd(a) -> int:
+    """백업 되살리기(빈 폴더로): 맥 안 백업 폴더 또는 iCloud의 .dmg(암호를 물음)."""
+    import getpass
+    from .backup import restore
+    pw = getpass.getpass("백업 암호: ") if a.src.endswith(".dmg") else None
+    try:
+        r = restore(os.path.expanduser(a.src), os.path.abspath(os.path.expanduser(a.to)), pw)
+    except RuntimeError as e:
+        print("되살리지 못했어요:", e, file=sys.stderr)
+        return 1
+    print(f"되살림: {r['dst']} · 자료 {r['items']}개 · 파일 {r['files']}개 · DB 검사 {'통과' if r['ok'] else '실패'}")
+    print(f"  이 폴더로 켜기: .venv/bin/python -m starcompass --data {r['dst']}")
+    return 0 if r["ok"] else 1
+
+
 def doctor(a) -> int:
     from . import service
     for ok, msg in service.checks():
@@ -115,6 +130,9 @@ def main(argv=None) -> int:
     pr.add_argument("--out", required=True)
     pr.add_argument("--claude", action="store_true")
     sub.add_parser("doctor", help="켤 수 있는지 점검", parents=[common])
+    rs = sub.add_parser("restore", help="백업 되살리기(빈 폴더로)")
+    rs.add_argument("src", help="backups/날짜 폴더 또는 iCloud의 Starcompass-….dmg")
+    rs.add_argument("--to", required=True, help="되살릴 빈 폴더")
     a = ap.parse_args(argv)
     a.data = os.path.abspath(os.path.expanduser(a.data))
     if a.cmd == "migrate-data":
@@ -127,6 +145,8 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "doctor":
         return doctor(a)
+    if a.cmd == "restore":
+        return restore_cmd(a)
     return serve(a)
 
 

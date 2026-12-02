@@ -160,6 +160,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         except Exception:
             log.warning("키체인을 쓸 수 없어 비밀값을 DB에 둠", exc_info=True)
     lms = LmsSync(store, ingest.fetcher, clock, secrets)
+    from ..adapters.keychain import SettingsSecrets
+    bk_secrets = secrets or SettingsSecrets(store, "secret:")      # 백업 암호(키체인, 시험에선 DB)
+    offsite_dir = os.environ.get("STARCOMPASS_OFFSITE_DIR") or (None if background and not quiet else os.path.join(data_dir, "offsite-test"))
     if lms.migrate_from_db():
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
@@ -227,6 +230,20 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
         Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
+    def job_backup() -> str:
+        """매일 3:00(놓치면 바로): 맥 안 백업 + (암호를 적어 둔 뒤면) 암호 건 바깥 사본."""
+        from ..backup import local_backup, offsite_backup, password
+        r = local_backup(data_dir, clock.now())
+        note = f"맥 안 · 자료 {r['items']}개"
+        if store.get_setting("backup_offsite") == "1" and not quiet:
+            pw, _ = password(bk_secrets, create=False)
+            if pw:
+                o = offsite_backup(r["path"], pw, offsite_dir)
+                note += f" · iCloud 사본 {o['size'] // 1024}KB"
+                store.set_setting("backup_offsite_at", str(clock.now()))
+        store.set_setting("backup_at", str(clock.now()))
+        return note
+    jobs.append(Job("backup", "백업", job_backup, at=(3, 0), late=None))
     jobs.append(Job("cleanup", "정해진 청소(휴지통 30일)", lambda: (f"{n}개 영구 삭제" if (n := ingest.purge_trash()) else "지울 것 없음"),
                     at=(3, 30), late=None))
     if background:
@@ -683,6 +700,45 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         deadlines.approve(pid)
         phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    def backup_ctx(show_pw: bool = False) -> dict:
+        from ..backup import backups, password
+        lst = backups(data_dir)
+        last = float(store.get_setting("backup_at", "0") or 0)
+        pw = password(bk_secrets, create=False)[0] if show_pw else None
+        return dict(n=len(lst), last=ago(last, clock.now()) if last else "아직 안 함", offsite=store.get_setting("backup_offsite") == "1",
+                    off_last=ago(float(store.get_setting("backup_offsite_at", "0") or 0), clock.now()) if store.get_setting("backup_offsite_at") else "",
+                    pw=pw)
+
+    @app.get("/f/backup", response_class=HTMLResponse)
+    def backup_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_backup.html", ctx(request, bk=backup_ctx()))
+
+    @app.post("/api/backups/run", response_class=HTMLResponse)
+    def backup_run(request: Request):
+        try:
+            sched.note("backup", "ok", job_backup())
+        except Exception as e:
+            sched.note("backup", "failed", str(e)[:120])
+            raise HTTPException(500, f"백업 실패: {e}")
+        return backup_fragment(request)
+
+    @app.post("/api/backups/password", response_class=HTMLResponse)
+    def backup_password(request: Request):
+        """바깥 사본용 암호 만들기(이미 있으면 그대로) → 한 번 보여 줌. 사용자가 적어 둔 뒤 [적어 뒀어요]로 켬."""
+        from ..backup import password
+        if store.get_setting("backup_offsite") == "1":
+            raise HTTPException(400, "이미 켜져 있어요. 암호는 키체인 접근에서 볼 수 있어요")
+        password(bk_secrets, create=True)
+        return tpl.TemplateResponse(request, "_backup.html", ctx(request, bk=backup_ctx(show_pw=True)))
+
+    @app.post("/api/backups/offsite", response_class=HTMLResponse)
+    def backup_offsite(request: Request, on: int = Form(1)):
+        from ..backup import password
+        if on and not password(bk_secrets, create=False)[0]:
+            raise HTTPException(400, "암호를 먼저 만들어요")
+        store.set_setting("backup_offsite", "1" if on else "0")
+        return backup_fragment(request)
 
     @app.get("/f/autoallow", response_class=HTMLResponse)
     def autoallow_fragment(request: Request):

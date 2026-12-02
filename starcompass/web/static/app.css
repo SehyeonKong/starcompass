@@ -589,3 +589,7 @@ details.low > summary::-webkit-details-marker { display: none; }
 .ok.auto { width: auto; padding: 0 10px; font-size: calc(11px * var(--fs)); color: var(--t3); }
 .job.off .job-name { color: var(--t3); text-decoration: line-through; }
 .warn-line { color: var(--warn); }
+
+/* 백업 암호 한 번 보여 주기 */
+.pw-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(242,196,109,0.35); }
+.pw-box .pw { margin: 0; font-size: calc(17px * var(--fs)); letter-spacing: .04em; color: var(--t1); user-select: all; }
