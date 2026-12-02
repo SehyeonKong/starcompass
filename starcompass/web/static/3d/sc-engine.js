@@ -1463,7 +1463,7 @@
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false, firstDrawn = false;
     var hoverReq = null, hovered = -1, hoverCat = -1;
-    var newcomer = null, nextNew = 14, background = !!opts.background, skipped = 0;
+    var newcomer = null, nextNew = 14, background = !!opts.background, skipped = 0, selfSpin = 0;
     var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3(), labelsOn = opts.labels !== false;
 
     function setPositions(m) {
@@ -1869,6 +1869,7 @@
       if (every > 1 && frameNo % every) { skipped += dt; return; }
       dt = Math.min(0.4, dt + skipped); skipped = 0;
       t += dt;
+      if (!firstDrawn && opts.follow) adopt(opts.follow(), true);   // 다시 그릴 때: 예전 지도의 바로 지금 모습에서 이어서
 
       if (anim) {
         var k = clamp((t - anim.t0) / anim.dur, 0, 1), e = (anim.ease || easeGlide)(k);
@@ -1927,7 +1928,7 @@
         if (o.userData.breath === 'scale') o.scale.setScalar((o.userData.grow == null ? 1 : Math.max(1e-4, o.userData.grow)) * (1 + 0.012 * br));
         else o.material.opacity = o.userData.base + 0.04 * br;
       });
-      if (!reduced && (glow || isSolar)) planets.concat(moons).forEach(function (p) { p.rotation.y += dt * 0.05; });
+      if (!reduced && (glow || isSolar)) { selfSpin += dt * 0.05; planets.concat(moons).forEach(function (p) { p.rotation.y += dt * 0.05; }); }
 
       scene.updateMatrixWorld();
       camera.updateMatrixWorld();
@@ -2009,7 +2010,7 @@
     var fx = [];
     function addFx(dur, step, done, delay) {
       var f = { t0: t + (delay || 0), dur: reduced ? 1e-3 : dur, step: step, done: done };
-      fx.push(f); touch(); return f;
+      fx.push(f); return f;   // 배경 회전은 그대로(예전엔 여기서 멈춰서 새 자료가 들어올 때 뚝 섰음)
     }
     function runFx() {
       for (var q = fx.length - 1; q >= 0; q--) {
@@ -2084,8 +2085,38 @@
       }, function () { setPositions(mix); if (done) done(); }, delay);
     }
 
-    // 다시 그린 지도: 예전 자리에서 이어서(태양계 모양)
+    // 다시 그린 지도: 예전 지도의 시계·회전·카메라를 그대로 이어 받음(새 자료가 들어와 다시 그릴 때 뚝 끊기지 않게, 12/02)
+    function adopt(sv, live) {
+      if (!sv || !sv.clock) return;
+      var dT = sv.clock.t - t;
+      t = sv.clock.t; lastInteract = sv.clock.lastInteract; spinF = sv.clock.spinF; nextNew += dT;
+      if (live) {   // 만드는 동안 이미 잡아 둔 움직임은 같은 만큼 미룸(새 자료는 보이는 첫 장면부터 날아옴)
+        if (newcomer) newcomer.t0 += dT;
+        if (anim) anim.t0 += dT;
+        if (mixAnim) mixAnim.t0 += dT;
+        fx.forEach(function (f) { f.t0 += dT; });
+      }
+      if (sv.clock.revF != null && !focused) { revF = sv.clock.revF; moonF = sv.clock.moonF; }
+      if (sv.view && !anim && !drag && !focused && !sv.view.focused) { cam.yaw = sv.view.yaw; cam.pitch = sv.view.pitch; cam.dist = clamp(sv.view.dist, V.minDist, V.maxDist); }
+      if (sv.rot) {
+        if (belt) belt.rotation.y = sv.rot.belt;
+        if (sunMesh) sunMesh.rotation.y = sv.rot.sun;
+        var dS = sv.rot.self - selfSpin; selfSpin = sv.rot.self;
+        planets.concat(moons).forEach(function (p) { p.rotation.y += dS; });
+      }
+      if (live && sv.solar === isSolar) {
+        M.cats.forEach(function (c) { var p0 = sv.cats && sv.cats[c.id]; if (p0) c.ang = p0.ang; });
+        M.subs.forEach(function (sb) {
+          if (sb.ref == null) return;
+          if (sv.subs && sv.subs[sb.ref] != null) sb.ang = sv.subs[sb.ref];
+          if (sb.orb && sv.orbs && sv.orbs[sb.ref] != null) sb.orb.a = sv.orbs[sb.ref];
+        });
+      }
+      if (live) applyCamera();
+    }
     var pv = opts.prev;
+    adopt(pv, false);
+    if (pv && pv.orbs && !isSolar) M.subs.forEach(function (sb) { if (sb.orb && sb.ref != null && pv.orbs[sb.ref] != null) sb.orb.a = pv.orbs[sb.ref]; });
     if (pv && pv.solar && isSolar) {
       M.cats.forEach(function (c) {
         var p0 = pv.cats && pv.cats[c.id];
@@ -2159,8 +2190,12 @@
       snapshot: function () {   // 다시 그리기 전 자리(새 지도가 여기서 이어서 움직임)
         var cs = {}, ss = {};
         M.cats.forEach(function (c) { if (c.id != null) cs[c.id] = { orbitR: c.morph ? c.morph.r1 : c.orbitR, ang: c.ang }; });
-        M.subs.forEach(function (sb) { if (sb.ref != null) ss[sb.ref] = sb.ang; });
-        return { solar: isSolar, cats: cs, subs: ss, belt: M.belt ? (M.belt.a + M.belt.b) / 2 : null };
+        var os = {};
+        M.subs.forEach(function (sb) { if (sb.ref != null) { ss[sb.ref] = sb.ang; if (sb.orb) os[sb.ref] = sb.orb.a; } });
+        return { solar: isSolar, cats: cs, subs: ss, orbs: os, belt: M.belt ? (M.belt.a + M.belt.b) / 2 : null,
+                 clock: { t: t, lastInteract: lastInteract, spinF: spinF, revF: revF, moonF: moonF },
+                 view: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, focused: focused },
+                 rot: { belt: belt ? belt.rotation.y : 0, sun: sunMesh ? sunMesh.rotation.y : 0, self: selfSpin } };
       },
       vanish: function (what, dest) {   // 지운 분류가 사그라드는 동안 기다렸다가 끝나면 알려 줌
         return new Promise(function (resolve) {

@@ -677,7 +677,7 @@
       if (graphVersion !== null && c.version !== graphVersion) {
         fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
         if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
-        if (!c.working) loadGraph(true);
+        if (!c.working) loadGraph(true, { carry: true });   // 새 자료·옮김: 예전 지도 위에서 이어서 다시 그림(뚝 끊기지 않게)
       }
       if (graphVersion === null) graphVersion = c.version;
       if (!c.working) graphVersion = c.version;
@@ -723,6 +723,7 @@
         variant: variant(), data: graphData, density: devDensity(), quality: QUALITY[prefs.quality] || '보통',
         rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map', background: body.dataset.tab !== 'map',
         prev: extra && extra.prev, enter: extra && extra.enter, arrive: extra && extra.arrive,   // 분류가 생기고 없어질 때 이어지는 움직임
+        follow: old ? function () { return old && old.snapshot ? old.snapshot() : null; } : null,   // 첫 장면 직전 예전 지도의 바로 지금 모습
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에

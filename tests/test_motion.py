@@ -37,3 +37,12 @@ def test_reduced_motion_still_respected():
 def test_camera_glides():
     assert "(anim.ease || easeGlide)" in ENGINE
     assert not re.search(r"animateTo\([^;]*,\s*0\.[0-9]\)", ENGINE)   # 카메라 이동은 1초 넘게
+
+
+def test_new_item_reload_continues_old_map():
+    """넣은 자료가 정리돼 지도를 다시 그릴 때: 예전 지도를 지우지 않고 그 위에서 이어서(12/02 '뚝 끊긴 뒤 소행성이 들어옴')."""
+    assert "if (!c.working) loadGraph(true, { carry: true });" in JS
+    assert "follow: old ?" in JS
+    assert "clock: { t: t, lastInteract: lastInteract" in ENGINE           # 시계·회전·카메라까지 이어 받음
+    assert "if (!firstDrawn && opts.follow) adopt(opts.follow(), true);" in ENGINE
+    assert "fx.push(f); touch(); return f;" not in ENGINE                   # 효과가 배경 회전을 멈추지 않음
