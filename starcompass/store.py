@@ -536,6 +536,9 @@ class Store:
                    (cur["id"], entity, eid, field, _enc(before), _enc(after), cur["at"]))
 
     def _get(self, db, entity: str, eid: int, field: str):
+        if entity == "content":            # 직접 쓴 문서의 제목·본문(field = 칸 이름)
+            r = db.execute(f"SELECT {'title' if field == 'title' else 'text'} FROM contents WHERE item_id = ?", (eid,)).fetchone()
+            return r[0] if r else ABSENT
         if entity in SPECIAL:
             table, key, col = SPECIAL[entity]
             extra = " AND field = ?" if entity == "override" else ""
@@ -549,6 +552,9 @@ class Store:
         return r[0] if r else ABSENT
 
     def _set(self, db, entity: str, eid: int, field: str, value, now: float) -> None:
+        if entity == "content":
+            db.execute(f"UPDATE contents SET {'title' if field == 'title' else 'text'} = ? WHERE item_id = ?", (value, eid))
+            return
         if entity == "override":
             if value is ABSENT:
                 db.execute("DELETE FROM field_overrides WHERE item_id = ? AND field = ?", (eid, field))
@@ -627,7 +633,7 @@ class Store:
                         self._change(db, "events", r["entity_id"], "deleted_at", now)   # 일정은 지운 표시만(아이폰 사본도 지워지게)
                     else:
                         self._change(db, r["entity"], r["entity_id"], r["field"], before)
-                    if r["entity"] in ("override", "note"):
+                    if r["entity"] in ("override", "note", "content"):
                         touched.add(r["entity_id"])
                 db.execute("UPDATE ops SET reverted_by_op_id = ? WHERE id = ?", (cur["id"], op_id))
         touched |= set(meta.get("items", []))
@@ -642,7 +648,7 @@ class Store:
                 rows = db.execute("SELECT * FROM ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             else:
                 rows = db.execute("""SELECT DISTINCT o.* FROM ops o JOIN history h ON h.op_id = o.id
-                                     WHERE h.entity IN ('override', 'note', 'review', 'items') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
+                                     WHERE h.entity IN ('override', 'note', 'review', 'items', 'content') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
                                   (item_id, limit)).fetchall()
             out = []
             for r in rows:
@@ -682,6 +688,21 @@ class Store:
         with self.conn() as db:
             db.execute(f"UPDATE items SET {cols}{', ' if cols else ''}error = COALESCE(?, error), updated_at = ? WHERE id = ?",
                        (*states.values(), error, now, iid))
+
+    def set_doc(self, iid: int, title: str, body: str, now: float) -> None:
+        """직접 쓴 문서 고치기(이력에 남아 되돌릴 수 있음). 다시 정리는 부르는 쪽이."""
+        with self.op("user", "doc_edit", f"문서 고침: {title[:40]}", now=now), self.conn() as db:
+            self._change(db, "content", iid, "title", title)
+            self._change(db, "content", iid, "text", body)
+            db.execute("UPDATE items SET ai_state = 'pending', updated_at = ? WHERE id = ?", (now, iid))
+
+    def tag_counts(self, limit: int = 40) -> list[tuple[str, int]]:
+        n: dict[str, int] = {}
+        with self.conn() as db:
+            for (tj,) in db.execute("SELECT tags_json FROM item_view WHERE private = 0"):
+                for t in json.loads(tj or "[]"):
+                    n[t] = n.get(t, 0) + 1
+        return sorted(n.items(), key=lambda x: (-x[1], x[0]))[:limit]
 
     def set_has_secret(self, iid: int, on: bool) -> None:
         with self.conn() as db:

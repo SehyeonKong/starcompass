@@ -593,3 +593,14 @@ details.low > summary::-webkit-details-marker { display: none; }
 /* 백업 암호 한 번 보여 주기 */
 .pw-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(242,196,109,0.35); }
 .pw-box .pw { margin: 0; font-size: calc(17px * var(--fs)); letter-spacing: .04em; color: var(--t1); user-select: all; }
+
+/* 새 문서·문서 고치기·태그 모음 */
+.add-more { margin: 10px 4px 0; text-align: right; }
+.doc-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.doc-title { height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); outline: none; }
+.doc-body { min-height: 320px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: calc(15px * var(--fs)); line-height: 1.7; resize: vertical; outline: none; }
+.doc-title:focus, .doc-body:focus { border-color: var(--line2); }
+.doc-edit-btn { margin-top: 14px; }
+.tag-cloud { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; }
+.doc-form .opt-row { display: flex; align-items: center; gap: 12px; } .doc-form .opt-row .fine { flex: 1; margin: 0; }
+.tag-cloud .chip { background: var(--surface); }

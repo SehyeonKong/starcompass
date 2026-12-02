@@ -523,7 +523,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if title:
             key, num = parse_view(view)
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, light=True, **{key: num}), title=title, view=view))
-        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None))
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None,
+                                                                 tags=store.tag_counts(24)))
 
     @app.post("/api/ask")
     def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
@@ -928,6 +929,28 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"id": iid, "dup": dup}
+
+    @app.post("/api/docs")
+    def new_doc(title: str = Form(""), body: str = Form(""), private: int = Form(0)):
+        """새 문서(D36): 직접 쓴 마크다운."""
+        try:
+            return {"id": ingest.write_doc(title, body, private=bool(private))}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/f/newdoc", response_class=HTMLResponse)
+    def newdoc_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_newdoc.html", ctx(request))
+
+    @app.post("/items/{iid}/doc", response_class=HTMLResponse)
+    def doc_edit(request: Request, iid: int, title: str = Form(""), body: str = Form("")):
+        try:
+            ingest.edit_doc(iid, title, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
 
     @app.post("/api/files")
     async def add_files(files: list[UploadFile] = File(...), private: int = Form(0)):

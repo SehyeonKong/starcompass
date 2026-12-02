@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
-from .domain import (DEFAULT_TREE, DONE, FAILED, KIND_FILE, KIND_LINK, KIND_NOTE, PENDING, SKIPPED,
+from .domain import (DEFAULT_TREE, DONE, FAILED, KIND_DOC, KIND_FILE, KIND_LINK, KIND_NOTE, PENDING, SKIPPED,
                      Enrichment, Extracted, type_code)
 from .adapters.rule_enricher import RuleEnricher, normalize
 from .ports import Answerer, AnswerError, Clock, ContentExtractor, Enricher, FetchError, LLMError, PageFetcher, RateLimited
@@ -99,6 +99,28 @@ class Ingest:
         self.store.set_hash(iid, h)
         self.run(self.process, iid)
         return iid, False
+
+    def write_doc(self, title: str, body: str, private: bool = False) -> int:
+        """새 문서(D36): 스타컴퍼스에서 직접 쓴 마크다운. 검색·정리되고 나중에 고칠 수 있음."""
+        title = " ".join((title or "").split())[:120]
+        body = (body or "").strip()
+        if not title and not body:
+            raise ValueError("빈 문서는 저장하지 않아요")
+        if len(body) > 200_000:
+            raise ValueError("문서가 너무 길어요(20만 자까지)")
+        now = self.clock.now()
+        iid = self.store.create_item(KIND_DOC, now, "write", raw=(title or body.splitlines()[0][:60]) + "\n" + body, private=private)
+        self.run(self.process, iid)
+        return iid
+
+    def edit_doc(self, iid: int, title: str, body: str) -> None:
+        it = self.store.get(iid)
+        if not it or it["kind"] != KIND_DOC:
+            raise ValueError("직접 쓴 문서만 고칠 수 있어요")
+        title = " ".join((title or "").split())[:120] or it["title"]
+        self.store.set_doc(iid, title, (body or "").strip()[:200_000], self.clock.now())
+        self.store.reindex(iid)
+        self.run(self.process, iid)          # 다시 정리(비공개면 건너뜀)
 
     def add_prefetched(self, url: str, title: str, text: str, channel: str = "seed") -> int:
         """예시 자료용: 받아 온 것처럼 제목·본문을 넣고 분류·색인만 돌림."""
@@ -188,6 +210,10 @@ class Ingest:
             if "html" in ctype or body.lstrip().startswith("<"):
                 return self.extractor.extract_html(body, it["source_url"]), None
             return Extracted(it["source_url"], body[:200_000], "text"), None
+        if it["kind"] == KIND_DOC:
+            raw = self.store_raw(it["id"])
+            title, _, body = raw.partition("\n")
+            return Extracted(title.strip() or "새 문서", body.strip(), "doc"), None
         if it["kind"] == KIND_NOTE:
             raw = self.store_raw(it["id"])
             first = raw.strip().splitlines()[0].strip() if raw.strip() else ""
@@ -439,7 +465,7 @@ def passes(it: dict, f: dict, now: float) -> bool:
         if fmt == "memo":
             return it["kind"] == KIND_NOTE
         if fmt == "doc":
-            return it["kind"] == KIND_FILE and not name.endswith(FMT_GROUPS["photo"])
+            return it["kind"] == KIND_DOC or (it["kind"] == KIND_FILE and not name.endswith(FMT_GROUPS["photo"]))
         return name.endswith(FMT_GROUPS[fmt])
     return True
 

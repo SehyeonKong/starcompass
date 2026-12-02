@@ -308,6 +308,25 @@
       });
     } } : null);
   });
+  // 새 문서(D36): 서랍에 빈 편집기 → 저장하면 그 문서 서랍으로
+  $('new-doc').addEventListener('click', function () {
+    $('drawer').hidden = false; body.classList.add('drawer-open'); $('drawer-back').hidden = true;
+    htmx.ajax('GET', '/f/newdoc', { target: '#drawer-body', swap: 'innerHTML' }).then(function () { var t = $('nd-title'); if (t) t.focus(); });
+  });
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'newdoc-form') return;
+    e.preventDefault();
+    var fd = new FormData(e.target); if (locked()) fd.append('private', '1');
+    fetch('/api/docs', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
+    }).then(function (d) { toast('문서 저장됨'); openDrawer(d.id); changed(); }).catch(function (e2) { toast(e2.message); });
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-doc-edit]');
+    if (b) { var f = b.parentNode.querySelector('[data-doc-form]'); if (f) { f.hidden = !f.hidden; b.textContent = f.hidden ? '문서 고치기' : '닫기'; } return; }
+    var t = e.target.closest('[data-tag]');   // 태그 모음 → 그 태그로 찾기
+    if (t) { find.value = t.dataset.tag; runSearch(t.dataset.tag); homeBtn(); }
+  });
   document.addEventListener('click', function (e) {   // 찾기 첫 화면 → 휴지통
     if (!e.target.closest('[data-trash]')) return;
     htmx.ajax('GET', '/f/trash', { target: '#results', swap: 'innerHTML' });
