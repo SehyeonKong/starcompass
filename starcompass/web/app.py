@@ -1023,7 +1023,30 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                     subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False,
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
             groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs))
-        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups))
+        tree = store.tree()
+        tops = [dict(id=c["id"], name=c["name"]) for c in tree]
+        allsubs = [dict(id=sb["id"], label=f"{c['name']} › {sb['name']}", parent=c["id"]) for c in tree for sb in c["subs"]]
+        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups, tops=tops, allsubs=allsubs))
+
+    def cat_edit(fn, *a):
+        try:
+            r = fn(*a, clock.now())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        sync_rules()
+        return r
+
+    @app.post("/api/categories/{cid}/rename")
+    def cat_rename(cid: int, name: str = Form(...)):
+        return cat_edit(store.rename_category, cid, name)
+
+    @app.post("/api/categories/{cid}/move")
+    def cat_move(cid: int, parent_id: int = Form(...)):
+        return cat_edit(store.move_category, cid, parent_id)
+
+    @app.post("/api/categories/{cid}/merge")
+    def cat_merge(cid: int, into: int = Form(...)):
+        return cat_edit(store.merge_category, cid, into)
 
     @app.post("/api/seed")
     def seed_examples():

@@ -483,6 +483,33 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
+  // 분류 고치기(FR-K2): 이름 바꾸기·합치기·옮기기 → 알림에 되돌리기, 지도·목록 다시 그림
+  document.addEventListener('click', function (e) {
+    var eb = e.target.closest('[data-cat-edit]');
+    if (eb) {
+      e.preventDefault(); e.stopPropagation();
+      var f = document.querySelector('[data-cat-form="' + eb.dataset.catEdit + '"]'); if (f) f.hidden = !f.hidden;
+      return;
+    }
+    var ab = e.target.closest('.cl-edit [data-act]'); if (!ab) return;
+    e.preventDefault();
+    var form = ab.closest('.cl-edit'), id = form.dataset.catForm, act = ab.dataset.act, fd = new FormData();
+    if (act === 'rename') fd.append('name', form.querySelector('[name="name"]').value);
+    if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
+    if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
+    fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
+    }).then(function (d) {
+      toast({ rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+            d.op_id ? { label: '되돌리기', run: function () {
+              fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
+            } } : null);
+      reloadCats();
+    }).catch(function (e2) { toast(e2.message); });
+  });
+  function reloadCats() {
+    loadGraph(true, { carry: true }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
+  }
   function undoCatDelete(opId) {   // 방금 지운 분류 되살리기: 행성이 다시 자라나고 자료도 제자리로(이력 op 하나를 통째로)
     fetch('/api/ops/' + opId + '/revert', { method: 'POST' }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '되돌리지 못했어요'); return d; });

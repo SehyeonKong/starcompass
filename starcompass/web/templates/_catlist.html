@@ -1,14 +1,23 @@
 {# + 팝업 아래: 분류 목록과 지우기(두 번 눌러야 지움, 자료는 옮김). 소분류는 접어 둠 #}
+{% macro edit(r) %}{% if r.can %}<button type="button" class="cl-del" data-cat-edit="{{ r.id }}" aria-label="{{ r.name }} 고치기">고치기</button>{% endif %}{% endmacro %}
+{% macro form(r) %}{% if r.can %}
+<form class="cl-edit" data-cat-form="{{ r.id }}" hidden>
+  <div class="cl-edit-row"><input name="name" value="{{ r.name }}" maxlength="20" aria-label="새 이름"><button class="pill" type="button" data-act="rename">이름 바꾸기</button></div>
+  <div class="cl-edit-row"><select name="into" aria-label="합칠 곳">{% if r.top %}{% for t in tops if t.id != r.id %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}{% else %}{% for t in allsubs if t.id != r.id %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}{% endif %}</select><button class="pill" type="button" data-act="merge">로 합치기</button></div>
+  {% if not r.top %}<div class="cl-edit-row"><select name="parent_id" aria-label="옮길 대분류">{% for t in tops if t.id != r.parent %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select><button class="pill" type="button" data-act="move">안으로 옮기기</button></div>{% endif %}
+</form>{% endif %}{% endmacro %}
 {% macro del(r) %}{% if r.can %}<button type="button" class="cl-del" data-cat-del="{{ r.id }}" data-cat-name="{{ r.name }}" data-cat-n="{{ r.n }}" data-cat-to="{{ r.to }}" data-cat-top="{{ 1 if r.top else 0 }}" aria-label="{{ r.name }} 지우기">지우기</button>{% endif %}{% endmacro %}
 <div class="cat-list">
   {% for g in groups %}
   {% if g.subs %}
   <details class="cl-group">
-    <summary class="cl-row"><span class="cl-caret" aria-hidden="true">›</span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ del(g) }}</summary>
-    {% for s in g.subs %}<div class="cl-row sub"><span class="cl-name">{{ s.name }}</span><span class="cl-n num">{{ s.n }}</span>{{ del(s) }}</div>{% endfor %}
+    <summary class="cl-row"><span class="cl-caret" aria-hidden="true">›</span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ edit(g) }}{{ del(g) }}</summary>
+    {{ form(g) }}
+    {% for s in g.subs %}<div class="cl-row sub"><span class="cl-name">{{ s.name }}</span><span class="cl-n num">{{ s.n }}</span>{{ edit(s) }}{{ del(s) }}</div>{{ form(dict(s, parent=g.id)) }}{% endfor %}
   </details>
   {% else %}
-  <div class="cl-row"><span class="cl-caret" aria-hidden="true"></span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ del(g) }}</div>
+  <div class="cl-row"><span class="cl-caret" aria-hidden="true"></span><span class="cl-name">{{ g.name }}</span><span class="cl-n num">{{ g.n }}</span>{{ edit(g) }}{{ del(g) }}</div>
+  {{ form(g) }}
   {% endif %}
   {% endfor %}
 </div>

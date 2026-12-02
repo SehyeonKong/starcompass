@@ -347,7 +347,7 @@ class Store:
         self._rec(db, "categories", cid, "*", ABSENT, self._get(db, "categories", cid, "*"))
         return cid
 
-    def delete_category(self, cid: int, now: float) -> dict:
+    def delete_category(self, cid: int, now: float, into: int | None = None) -> dict:
         """분류 지우기. 자료는 지우지 않고 옮김: 대분류 → '기타 › 모음', 소분류 → 같은 대분류의 '모음'(없으면 첫 소분류).
         '기타 › 모음'(갈 곳 없는 자료가 모이는 곳)과 대분류의 마지막 소분류는 지우지 않음. 한 op로 남아 한 번에 되돌림."""
         with self.conn() as db:
@@ -355,6 +355,7 @@ class Store:
             if not row:
                 raise ValueError("없는 분류예요")
         with self.op("user", "category_delete", f"분류 지움: {row['name']}", now=now) as op, self.conn() as db:
+            # into = 합치기(소분류 → 다른 소분류): 자료가 그리로 감
             fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
                             "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             top = row["parent_id"] is None
@@ -363,6 +364,13 @@ class Store:
             if top:
                 subs = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id = ? ORDER BY sort, id", (cid,))]
                 target, to = fb["id"], FALLBACK[0]
+            elif into is not None:
+                d = db.execute("SELECT s.id, s.name, p.name pn FROM categories s JOIN categories p ON p.id = s.parent_id WHERE s.id = ?",
+                               (into,)).fetchone()
+                if not d or into == cid:
+                    raise ValueError("합칠 소분류가 없어요")
+                parent = db.execute("SELECT name FROM categories WHERE id = ?", (row["parent_id"],)).fetchone()["name"]
+                subs, target, to = [cid], d["id"], f"{d['pn']} › {d['name']}"
             else:
                 sib = db.execute("SELECT id, name FROM categories WHERE parent_id = ? AND id != ? ORDER BY sort, id",
                                  (row["parent_id"], cid)).fetchall()
@@ -394,6 +402,97 @@ class Store:
             self.reindex(iid)    # 검색 색인의 분류 경로도 바꿈
         return dict(name=row["name"], top=top, moved=len(moved), to=to, pairs=pairs, items=moved,
                     target_sub=target, target_cat=target_cat, op_id=op["id"])   # 화면: 자료가 날아갈 곳
+
+    # ---- 분류 손보기(FR-K2): 이름 바꾸기·옮기기·합치기. 모두 op 하나로 되돌림 ----
+    def _cat(self, db, cid: int):
+        r = db.execute("SELECT * FROM categories WHERE id = ?", (cid,)).fetchone()
+        if not r:
+            raise ValueError("없는 분류예요")
+        return r
+
+    def _is_fallback(self, db, cid: int) -> bool:
+        fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
+                        "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
+        return bool(fb) and cid in (fb["id"], fb["parent_id"])
+
+    def _items_under(self, db, cid: int) -> list[int]:
+        return [r[0] for r in db.execute("""SELECT v.id FROM item_view v JOIN categories s ON s.id = v.sub_id
+                                            WHERE s.id = ? OR s.parent_id = ?""", (cid, cid))]
+
+    def rename_category(self, cid: int, name: str, now: float) -> dict:
+        name = " ".join((name or "").split())
+        if not name or len(name) > 20:
+            raise ValueError("이름은 1~20자로 써 주세요")
+        with self.conn() as db:
+            row = self._cat(db, cid)
+        with self.op("user", "category_rename", f"분류 이름: {row['name']} → {name}", now=now) as op, self.conn() as db:
+            if self._is_fallback(db, cid):
+                raise ValueError(f"‘{FALLBACK[0]} › {FALLBACK[1]}’는 갈 곳 없는 자료가 모이는 곳이라 이름을 못 바꿔요")
+            if db.execute("SELECT 1 FROM categories WHERE parent_id IS ? AND name = ? AND id != ?", (row["parent_id"], name, cid)).fetchone():
+                raise ValueError("같은 이름이 이미 있어요(합치기를 써 주세요)")
+            self._change(db, "categories", cid, "name", name)
+            items = self._items_under(db, cid)
+            op["meta"] = dict(id=cid, items=items)
+        for iid in items:
+            self.reindex(iid)        # 색인의 분류 경로
+        return dict(id=cid, name=name, op_id=op["id"])
+
+    def move_category(self, cid: int, parent_id: int, now: float) -> dict:
+        """소분류를 다른 대분류로(대분류는 옮기지 않음: 2단계를 넘지 않게)."""
+        with self.conn() as db:
+            row = self._cat(db, cid)
+            dest = self._cat(db, parent_id)
+        if row["parent_id"] is None:
+            raise ValueError("대분류는 옮길 수 없어요(합치기를 써 주세요)")
+        if dest["parent_id"] is not None:
+            raise ValueError("소분류는 대분류 안으로만 옮겨요")
+        with self.op("user", "category_move", f"분류 옮김: {row['name']} → {dest['name']}", now=now) as op, self.conn() as db:
+            if self._is_fallback(db, cid):
+                raise ValueError("‘기타 › 모음’은 옮길 수 없어요")
+            if db.execute("SELECT 1 FROM categories WHERE parent_id = ? AND name = ?", (parent_id, row["name"])).fetchone():
+                raise ValueError(f"‘{dest['name']}’ 안에 같은 이름이 있어요(합치기를 써 주세요)")
+            if not db.execute("SELECT 1 FROM categories WHERE parent_id = ? AND id != ?", (row["parent_id"], cid)).fetchone():
+                raise ValueError("대분류의 마지막 소분류라 옮길 수 없어요")
+            self._change(db, "categories", cid, "parent_id", parent_id)
+            items = self._items_under(db, cid)
+            op["meta"] = dict(id=cid, items=items)
+        for iid in items:
+            self.reindex(iid)
+        return dict(id=cid, parent_id=parent_id, op_id=op["id"])
+
+    def merge_category(self, cid: int, into: int, now: float) -> dict:
+        """합치기: 소분류 → 소분류(자료를 옮기고 지움), 대분류 → 대분류(소분류를 옮기되 같은 이름은 합침). op 하나."""
+        with self.conn() as db:
+            a, b = self._cat(db, cid), self._cat(db, into)
+            if cid == into:
+                raise ValueError("같은 분류예요")
+            if (a["parent_id"] is None) != (b["parent_id"] is None):
+                raise ValueError("대분류는 대분류끼리, 소분류는 소분류끼리 합쳐요")
+            if self._is_fallback(db, cid):
+                raise ValueError("‘기타’는 다른 곳에 합칠 수 없어요")
+        with self.op("user", "category_merge", f"분류 합침: {a['name']} → {b['name']}", now=now) as op:
+            if a["parent_id"] is not None:
+                r = self.delete_category(cid, now, into=into)
+                moved = r["items"]
+            else:
+                with self.conn() as db:
+                    subs = db.execute("SELECT id, name FROM categories WHERE parent_id = ? ORDER BY sort, id", (cid,)).fetchall()
+                    there = {r["name"]: r["id"] for r in db.execute("SELECT id, name FROM categories WHERE parent_id = ?", (into,))}
+                moved = []
+                for s in subs:
+                    if s["name"] in there:
+                        moved += self.delete_category(s["id"], now, into=there[s["name"]])["items"]
+                    else:
+                        with self.conn() as db:
+                            self._change(db, "categories", s["id"], "parent_id", into)
+                            moved += self._items_under(db, s["id"])
+                with self.conn() as db:
+                    self._change(db, "categories", cid, "*", ABSENT)          # 빈 대분류 지움
+            op["kind"] = "category_merge"
+            op["meta"] = dict(id=cid, into=into, items=moved)
+        for iid in moved:
+            self.reindex(iid)
+        return dict(id=cid, into=into, moved=len(moved), op_id=op["id"])
 
     # ---- 이력(ops·history)과 되돌리기 (FR-E4) ----
     @contextmanager

@@ -578,3 +578,9 @@ details.low > summary::-webkit-details-marker { display: none; }
 .trash-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 16px; border-radius: 14px; background: var(--surface); margin-bottom: 8px; }
 .trash-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: calc(14px * var(--fs)); }
 .pill.danger { color: var(--warn); }
+
+/* 분류 고치기 */
+.cl-edit { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 10px 22px; }
+.cl-edit-row { display: flex; gap: 6px; align-items: center; }
+.cl-edit-row input, .cl-edit-row select { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: calc(13px * var(--fs)); }
+.cl-edit-row .pill { height: 32px; padding: 0 12px; font-size: calc(12px * var(--fs)); white-space: nowrap; }
