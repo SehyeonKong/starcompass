@@ -1,0 +1,5 @@
+<div class="lms-row">
+  <span class="fine">오늘 Claude <span class="num">{{ total }}</span>번{% if total %} · 정리 {{ by.get('bg', 0) }} · 검색 {{ by.get('search', 0) }} · 답 {{ by.get('ask', 0) }}{% endif %}</span>
+  {% if claude %}<button class="pill" type="button" hx-post="/api/queue/toggle" hx-target="#usage" hx-swap="innerHTML">{{ '다시 정리' if st.paused else '정리 멈추기' }}</button>{% endif %}
+</div>
+{% if claude %}<p class="fine">정리 예산 5시간에 {{ left }}/{{ limit }}번 남음{% if st.queued %} · 대기 {{ st.queued }}개{% endif %}{% if st.waiting %} · 미룬 것 {{ st.waiting }}개{% endif %}{% if st.paused %} · 멈춤{% elif st.hold %} · {{ st.hold }}{% endif %}</p>{% endif %}

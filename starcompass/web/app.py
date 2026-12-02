@@ -167,7 +167,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
     # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
-    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store)), clock)
+    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store),
+                                             on_call=lambda c: store.record_ai_call(clock.now(), "answer", None, "ask", c.get("sec"), ok=c.get("ok", True))),
+              clock)
     ask.smart = smart
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
@@ -476,6 +478,22 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         """Claude 정리 일시정지·재개(FR-M2). 멈춰도 저장·글 꺼내기·단어 검색은 됨."""
         queue.pause(bool(on))
         return queue.status()
+
+    @app.get("/f/usage", response_class=HTMLResponse)
+    def usage_fragment(request: Request):
+        """⚙ Claude 사용량(FR-M1·P17): 오늘 호출 수(정리·검색·답), 5시간 예산, 대기·쉬는 중, 멈추기(FR-M2)."""
+        d = _dt.fromtimestamp(clock.now())
+        today = _dt(d.year, d.month, d.day).timestamp()
+        by = store.ai_calls_by_lane(today)
+        st = queue.status()
+        return tpl.TemplateResponse(request, "_usage.html", ctx(request, by=by, total=sum(by.values()), st=st, claude=claude_on,
+                                                                left=budget.left(), limit=budget.limit(),
+                                                                rest=ago(st["rest_until"], clock.now()).replace(" 전", "") if st["rest_until"] else ""))
+
+    @app.post("/api/queue/toggle", response_class=HTMLResponse)
+    def queue_toggle(request: Request):
+        queue.pause(not queue.paused)
+        return usage_fragment(request)
 
     @app.get("/f/jobs", response_class=HTMLResponse)
     def jobs_fragment(request: Request):

@@ -1068,6 +1068,10 @@ class Store:
                           VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (task, model, lane, at, sec, u.get("input"), u.get("output"), u.get("cache_read"),
                                                             cost, int(ok), error_kind))
 
+    def ai_calls_by_lane(self, since: float) -> dict[str, int]:
+        with self.conn() as db:
+            return {r[0]: r[1] for r in db.execute("SELECT lane, COUNT(*) FROM ai_calls WHERE at >= ? GROUP BY lane", (since,))}
+
     def ai_calls_since(self, since: float, lane: str | None = None) -> int:
         with self.conn() as db:
             q, a = "SELECT COUNT(*) FROM ai_calls WHERE at >= ?", [since]
