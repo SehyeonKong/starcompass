@@ -73,14 +73,15 @@ class SmartSearch:
         self._lock = threading.Lock()
         self._gen = 0
 
-    def run(self, q: str, view: str = "") -> dict:
+    def run(self, q: str, view: str = "", filt: dict | None = None) -> dict:
         q = " ".join(q.split())[:300]
-        key = (q, view)
+        filt = filt or {}
+        key = (q, view, tuple(sorted(filt.items())))
         now = self.clock.now()
         hit = self._cache.get(key)
         if hit and now - hit[0] < CACHE_SEC:
             return dict(hit[1], cached=True)
-        word = self.search.run(q, limit=CAND_MAX, view=view)
+        word = self.search.run(q, limit=CAND_MAX, view=view, filt=filt)
         if not (self.lane and self.lane.available()):
             return dict(word, mode="word", note="지금은 단어 검색만(Claude 쉬는 중)", low=[], private=[])
         with self._lock:                       # 앞 검색의 Claude는 닫음
@@ -90,7 +91,7 @@ class SmartSearch:
                 self._current.close()
             sess = self._current = self.lane.session()
         try:
-            out = self._run(q, view, word, sess, gen)
+            out = self._run(q, view, word, sess, gen, filt)
         except RateLimited as e:
             self.lane.rest(e.until)
             return dict(word, mode="word", note="Claude 한도라 단어 검색 결과예요", low=[], private=[])
@@ -108,7 +109,7 @@ class SmartSearch:
     def _clean(self, prompt: str) -> str:
         return self.outbound.clean(prompt)[0] if self.outbound else prompt
 
-    def _run(self, q: str, view: str, word: dict, sess, gen: int) -> dict:
+    def _run(self, q: str, view: str, word: dict, sess, gen: int, filt: dict) -> dict:
         today = _dt.fromtimestamp(self.clock.now())
         cats = ", ".join(c["name"] for c in self.store.tree())
         cond: dict = {}
@@ -124,7 +125,7 @@ class SmartSearch:
         for r in word["results"]:
             rows.append(r); seen.add(r["item"]["id"])
         for k in keywords:
-            for r in self.search.run(k, limit=12, view=view)["results"]:
+            for r in self.search.run(k, limit=12, view=view, filt=filt)["results"]:
                 if r["item"]["id"] not in seen and len(rows) < CAND_MAX * 2:
                     rows.append(r); seen.add(r["item"]["id"])
         rows = [r for r in rows if keep(r["item"], cond)]

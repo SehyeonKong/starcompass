@@ -1,4 +1,5 @@
 <div class="result-wrap" data-hits="{{ res.results|map(attribute='item.id')|join(',') }}">
+{% if flabels is defined and flabels %}<p class="filt-h">거른 것 · {{ flabels|join(' · ') }} <button type="button" class="textbtn link" data-filt-clear>풀기</button></p>{% endif %}
 {% if when %}
 <div class="when">
   <p class="when-h">{{ when.label }} {{ '마감' if when.due_only else '일정' }} <span class="num">{{ when.span }}</span></p>

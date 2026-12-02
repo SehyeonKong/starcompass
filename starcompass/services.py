@@ -316,8 +316,8 @@ def parse_view(view: str) -> tuple[str, int] | None:
 class Search:
     store: Store
 
-    def run(self, q: str, limit: int = 40, view: str = "") -> dict:
-        """view('cat:N'·'sub:N')를 주면 그 대분류·소분류 안에서만 찾음."""
+    def run(self, q: str, limit: int = 40, view: str = "", filt: dict | None = None) -> dict:
+        """view('cat:N'·'sub:N')를 주면 그 대분류·소분류 안에서만 찾음. filt: 기간·형식·메모 있음(FR-S6)."""
         scope = parse_view(view)
         terms = terms_of(q)
         if not terms:
@@ -343,6 +343,9 @@ class Search:
                 seen = {it["id"] for it in items}
         if scope:
             items = [it for it in items if it[scope[0]] == scope[1]]
+        if filt:
+            now = time.time()
+            items = [it for it in items if passes(it, filt, now)]
         scored = []
         for it in items:
             fields = [(normalize(it["title"]), W_TITLE), (normalize(" ".join(it["tags"])), W_TAGS), (normalize(it["summary"] or ""), W_SUMMARY),
@@ -376,6 +379,54 @@ class Search:
             c, s = self.store.sub_path(sid)
             subs.append(f"{c} › {s}")
         return dict(q=q, terms=terms, results=results, related_subs=subs)
+
+
+FMT_GROUPS = {   # 거르기(FR-S6·S15): 화면의 형식 버튼 → 파일 끝
+    "pdf": (".pdf",), "hwp": (".hwp", ".hwpx"), "ppt": (".pptx", ".ppt", ".key"), "xls": (".xlsx", ".xlsm", ".xls", ".csv", ".numbers"),
+    "photo": (".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp", ".tif", ".tiff"),
+}
+FMT_LABEL = {"doc": "문서", "pdf": "PDF", "hwp": "한글", "ppt": "PPT", "xls": "엑셀", "photo": "사진", "link": "링크", "memo": "메모"}
+SINCE_LABEL = {"7": "1주", "30": "1달", "365": "1년"}
+
+
+def parse_filt(since: str = "", fmt: str = "", memo: str = "") -> dict:
+    f = {}
+    if since in SINCE_LABEL:
+        f["since_days"] = int(since)
+    if fmt in FMT_LABEL:
+        f["fmt"] = fmt
+    if memo in ("1", "true"):
+        f["memo"] = True
+    return f
+
+
+def filt_labels(f: dict) -> list[str]:
+    out = []
+    if f.get("since_days"):
+        out.append("최근 " + SINCE_LABEL[str(f["since_days"])])
+    if f.get("fmt"):
+        out.append(FMT_LABEL[f["fmt"]])
+    if f.get("memo"):
+        out.append("메모 있음")
+    return out
+
+
+def passes(it: dict, f: dict, now: float) -> bool:
+    if f.get("since_days") and it["created_at"] < now - f["since_days"] * 86400:
+        return False
+    if f.get("memo") and not (it.get("note") or "").strip():
+        return False
+    fmt = f.get("fmt")
+    if fmt:
+        name = (it.get("file_name") or "").lower()
+        if fmt == "link":
+            return it["kind"] == KIND_LINK
+        if fmt == "memo":
+            return it["kind"] == KIND_NOTE
+        if fmt == "doc":
+            return it["kind"] == KIND_FILE and not name.endswith(FMT_GROUPS["photo"])
+        return name.endswith(FMT_GROUPS[fmt])
+    return True
 
 
 def locate(it: dict, terms: list[str]) -> int | None:

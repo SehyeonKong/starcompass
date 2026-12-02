@@ -35,6 +35,7 @@ from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat
 from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
+from ..services import parse_filt, filt_labels, passes
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..ports import RateLimited
@@ -142,7 +143,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ingest.run = (lambda fn, iid: queue.put(iid, P_NEW)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
     lane = None
-    if background and not quiet and not isinstance(enricher, RuleEnricher):   # 검색 줄: 미리 띄운 Claude(AI-12)
+    if background and not isinstance(enricher, RuleEnricher):   # 검색 줄: 미리 띄운 Claude(AI-12), 시험 서버에서도
         from ..adapters.claude_lane import ClaudeLane
         lane = ClaudeLane(os.path.join(data_dir, "search"), model=store.get_setting("ai_model_search", "haiku"),
                           on_call=lambda c: store.record_ai_call(clock.now(), "search", "haiku", "search", c.get("sec"), c.get("usage"),
@@ -468,24 +469,31 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return next((c["name"] for c in store.tree() if c["id"] == sc[1]), "")
 
     @app.get("/f/search/smart", response_class=HTMLResponse)
-    def smart_fragment(request: Request, q: str = "", view: str = ""):
+    def smart_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = ""):
         """Enter를 누른 문장 질문: Claude가 풀고 고른 결과로 바꿔 끼울 조각. 짧은 단어 검색·버려진 검색은 빈 응답(204)."""
         if not wants_claude(q) or smart.lane is None:
             return HTMLResponse("", status_code=204)
         title = scope_title(view)
         try:
-            res = smart.run(q, view=view if title else "")
+            res = smart.run(q, view=view if title else "", filt=parse_filt(since, fmt, memo))
         except Superseded:
             return HTMLResponse("", status_code=204)
-        return tpl.TemplateResponse(request, "_results.html", ctx(request, res=res, q=q, scope=title, when=None, smart=True))
+        return tpl.TemplateResponse(request, "_results.html", ctx(request, res=res, q=q, scope=title, when=None, smart=True,
+                                                                 flabels=filt_labels(parse_filt(since, fmt, memo))))
 
     @app.get("/f/search", response_class=HTMLResponse)
-    def search_fragment(request: Request, q: str = "", view: str = ""):
+    def search_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = ""):
         title = scope_title(view)
+        filt = parse_filt(since, fmt, memo)
+        if filt and not q.strip():   # 거르기만: 최근 자료 중 조건에 맞는 것
+            items = [it for it in store.list(limit=400, light=True) if passes(it, filt, time.time())][:60]
+            res = dict(results=[dict(item=it, snippet=[], loc=None, loc_i=None) for it in items], terms=[])
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=res, q="", scope=title, when=None, flabels=filt_labels(filt)))
         if q.strip():   # 대분류·소분류를 열어 둔 채 찾으면 그 안에서만
             ds = date_scope(q, clock.now())   # '이번 주 과제' → 그 기간 일정을 맨 위에(Claude 없이 바로)
             when = dict(ds, events=cal.in_scope(ds)) if ds else None
-            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else ""), q=q, scope=title, when=when))
+            return tpl.TemplateResponse(request, "_results.html", ctx(request, res=search.run(q, view=view if title else "", filt=filt), q=q,
+                                                                     scope=title, when=when, flabels=filt_labels(filt)))
         if title:
             key, num = parse_view(view)
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, light=True, **{key: num}), title=title, view=view))
