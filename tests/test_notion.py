@@ -119,3 +119,18 @@ def test_refetch_endpoint_and_button(tmp_path):
         assert "본문 다시 받기" in c.get(f"/f/item/{iid}").text
         r = c.post(f"/items/{iid}/refetch")
         assert r.status_code == 200 and r.headers.get("HX-Trigger") == "sc-changed"
+
+
+def test_item_drawer_order_memo_and_ask_before_body(tmp_path):
+    """자료 창: 요약 → 내 메모 → 묻기(요약·쉽게 설명·할 일) → 본문 순(긴 본문 밑으로 묻기 답이 밀리지 않게)."""
+    url = "https://example.com/long"
+    body = "".join(f"<p>본문 {i}번째 문단</p>" for i in range(30))
+    app = create_app(str(tmp_path / "d"), fetcher=FakeFetcher({url: f"<html><head><title>긴 글</title></head><body>{body}</body></html>"}),
+                     clock=FakeClock(), background=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        iid = c.post("/api/text", data={"text": url}).json()["id"]
+        c.post(f"/items/{iid}/note", data={"body": "내 메모 한 줄"})
+        h = c.get(f"/f/item/{iid}").text
+        css = c.get("/static/app.css").text
+    assert h.index('class="memo-view"') < h.index('class="ask-box"') < h.index('id="item-ask"') < h.index('class="read"')
+    assert "white-space: nowrap" in css.split(".btn-main, .btn-sub {", 1)[1].split("}", 1)[0]   # '아직 유효'가 세로로 깨지지 않게

@@ -49,6 +49,23 @@
     <div class="ai-sum" aria-label="요약">{% for ln in it.summary_long.split('\n') if ln.strip() %}<p>{{ ln.strip().lstrip('-• ').strip() }}</p>{% endfor %}</div>
     {% endif %}
 
+    {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
+
+    {% if can_ask %}
+    <div class="ask-box">
+      <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+        <label for="d-ask" class="sr">이 자료에 묻기</label>
+        <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
+      </form>
+      <div class="ask-chips">
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">요약</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "쉽게 설명해줘"}' hx-target="#item-ask" hx-swap="innerHTML">쉽게 설명</button>
+        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "여기서 내가 할 일이나 기억할 것만 뽑아줘"}' hx-target="#item-ask" hx-swap="innerHTML">할 일</button>
+      </div>
+    </div>
+    {% endif %}
+    <div id="item-ask"></div>
+
     {% if it.locs and it.locs|length > 1 and it.text %}
     <div class="read" data-clamp>
       <div class="read-txt">{% for part in it.text.split('\f') %}{% if part.strip() %}<h4 class="loc-h" id="loc-{{ loop.index0 }}">{{ it.locs[loop.index0] if loop.index0 < it.locs|length else loop.index }}</h4>{{ part|mdtext }}{% endif %}{% endfor %}</div>
@@ -70,22 +87,6 @@
     </form>
     {% endif %}
 
-    {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
-
-    {% if can_ask %}
-    <div class="ask-box">
-      <form class="ask-item" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML" hx-on::after-request="this.reset()">
-        <label for="d-ask" class="sr">이 자료에 묻기</label>
-        <input id="d-ask" name="q" autocomplete="off" placeholder="이 자료에 묻기" maxlength="500" required>
-      </form>
-      <div class="ask-chips">
-        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-target="#item-ask" hx-swap="innerHTML">요약</button>
-        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "쉽게 설명해줘"}' hx-target="#item-ask" hx-swap="innerHTML">쉽게 설명</button>
-        <button type="button" class="chip" hx-post="/items/{{ it.id }}/ask" hx-vals='{"q": "여기서 내가 할 일이나 기억할 것만 뽑아줘"}' hx-target="#item-ask" hx-swap="innerHTML">할 일</button>
-      </div>
-    </div>
-    {% endif %}
-    <div id="item-ask"></div>
 
     {% if opener %}
     <div class="it-foot">
