@@ -54,3 +54,20 @@ def test_new_item_is_absorbed_without_rebuilding_the_map():
     assert "absorb: absorb," in ENGINE and "CAP = N + 48" in ENGINE and "geom.setDrawRange(0, N);" in ENGINE
     assert "sort(bySize)" not in ENGINE                     # 행성 순서를 자료 수로 다시 정하지 않음
     assert "rng(hstr('i' + it.ref))" in ENGINE              # 자료 자리는 자기 번호로(다른 자료가 늘어도 안 움직임)
+
+
+def test_recent_list_is_folded_behind_a_button(client=None):
+    """넣기 아래 '최근 넣은 것'은 버튼을 눌러야 펼쳐짐, 정리 중이면 버튼 옆에 표시(12/02 사용자 요청)."""
+    html = (STATIC.parent / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'id="recent-toggle" aria-expanded="false" aria-controls="recent"' in html
+    assert re.search(r'<div id="recent" class="card-list" hidden ', html)
+    assert "localStorage.setItem('sc.recentOpen'" in JS and "$('recent-live')" in JS
+
+
+def test_saved_text_flies_away_like_asteroids():
+    """메모를 넣으면 글자가 점이 되어 날아감(그게 '저장됨' 표시), 움직임 줄이기면 안 함·비공개는 알림 유지."""
+    assert "var flew = flyText(add);" in JS
+    assert "if (locked() || !flew) toast(" in JS
+    assert "prefers-reduced-motion: reduce)').matches) return false;" in JS
+    for sel in (".fly-layer", ".fly-g", ".fly-dot", "textarea.launching::placeholder"):
+        assert sel in CSS, sel

@@ -65,12 +65,67 @@
     fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
     }).then(function (d) {
+      if (d.dup) { add.value = ''; grow(add); toast('이미 저장한 링크예요', { label: '열기', run: function () { openDrawer(d.id); } }); changed(); return; }
+      var flew = flyText(add);   // 넣은 글자가 소행성처럼 날아감(정리가 끝나면 지도에서 자기 행성으로 들어옴)
       add.value = ''; grow(add);
-      if (d.dup) { toast('이미 저장한 링크예요', { label: '열기', run: function () { openDrawer(d.id); } }); changed(); return; }
       pendingFly.push(d.id);
-      toast(locked() ? '비공개로 저장됨' : '저장됨');
+      if (locked() || !flew) toast(locked() ? '비공개로 저장됨' : '저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
+  }
+  /* 넣은 글자 날려 보내기(12/02 사용자 요청): 입력칸 글자 하나하나가 살짝 떠올라 작은 점이 되고,
+     저마다 조금씩 다른 곡선으로 하늘 너머(오른쪽 위)로 날아감. 움직임 줄이기면 안 함 */
+  var FLY_MAX = 220;
+  function flyText(ta) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (!ta.value.trim() || !document.body.animate) return false;
+    var r = ta.getBoundingClientRect(), cs = getComputedStyle(ta);
+    var layer = document.createElement('div'); layer.className = 'fly-layer'; layer.setAttribute('aria-hidden', 'true');
+    var m = document.createElement('div');   // 입력칸과 똑같이 줄바꿈되는 거울로 글자 자리를 잼
+    ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'wordBreak', 'color']
+      .forEach(function (k) { m.style[k] = cs[k]; });
+    m.style.cssText += ';position:absolute;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;visibility:hidden';
+    m.style.left = r.left + 'px'; m.style.top = r.top + 'px'; m.style.width = r.width + 'px'; m.style.height = r.height + 'px';
+    Array.from(ta.value).slice(0, 2000).forEach(function (ch) { var sp = document.createElement('span'); sp.textContent = ch; m.appendChild(sp); });
+    layer.appendChild(m); document.body.appendChild(layer);
+    m.scrollTop = ta.scrollTop;
+    var glyphs = [];
+    Array.prototype.some.call(m.children, function (sp) {
+      var b = sp.getBoundingClientRect();
+      if (sp.textContent.trim() && b.width && b.bottom > r.top && b.top < r.bottom) glyphs.push({ ch: sp.textContent, x: b.left, y: b.top, h: b.height });
+      return glyphs.length >= FLY_MAX;
+    });
+    m.remove();
+    if (!glyphs.length) { layer.remove(); return false; }
+    layer.style.font = cs.fontWeight + ' ' + cs.fontSize + '/' + cs.lineHeight + ' ' + cs.fontFamily; layer.style.color = cs.color;
+    var W = window.innerWidth, gap = Math.min(10, 700 / glyphs.length), end = 0;
+    glyphs.forEach(function (g, i) {
+      var el = document.createElement('span'); el.className = 'fly-g';
+      el.style.left = g.x + 'px'; el.style.top = g.y + 'px'; el.style.lineHeight = g.h + 'px';
+      var ch = document.createElement('span'); ch.className = 'fly-ch'; ch.textContent = g.ch;
+      var dot = document.createElement('span'); dot.className = 'fly-dot' + (Math.random() < 0.18 ? ' gold' : '');
+      el.append(ch, dot); layer.appendChild(el);
+      // 목표: 화면 오른쪽 위 하늘 너머(저마다 조금씩 다르게), 가운데쯤에서 옆으로 휘었다가 빨라지며 멀어짐
+      var tx = W * (0.62 + Math.random() * 0.34) - g.x, ty = -60 - Math.random() * 140 - g.y;
+      var len = Math.hypot(tx, ty) || 1, px = -ty / len, py = tx / len;
+      var bend = (0.15 + Math.random() * 0.35) * (Math.random() < 0.5 ? -1 : 1) * Math.min(220, len * 0.35);
+      var mx = tx * 0.32 + px * bend, my = ty * 0.32 + py * bend - 6;
+      var dur = 1500 + Math.random() * 600, delay = i * gap;
+      var o = { duration: dur, delay: delay, fill: 'both' };
+      el.animate([
+        { transform: 'translate(0,0) scale(1)', easing: 'cubic-bezier(.22,1,.36,1)' },
+        { transform: 'translate(0,-9px) scale(1.05)', offset: 0.16, easing: 'cubic-bezier(.45,0,.55,1)' },
+        { transform: 'translate(' + mx + 'px,' + my + 'px) scale(.6)', offset: 0.52, easing: 'cubic-bezier(.55,0,.85,.35)' },
+        { transform: 'translate(' + tx + 'px,' + ty + 'px) scale(.25)' }
+      ], o);
+      ch.animate([{ opacity: 1 }, { opacity: 1, offset: 0.2 }, { opacity: 0, offset: 0.46 }, { opacity: 0 }], o);
+      dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.24 }, { opacity: 0.95, offset: 0.44 }, { opacity: 0.8, offset: 0.82 }, { opacity: 0 }], o);
+      end = Math.max(end, delay + dur);
+    });
+    ta.classList.add('launching');   // 글자가 떠나는 동안 안내 글은 비워 둠
+    setTimeout(function () { ta.classList.remove('launching'); }, 700);
+    setTimeout(function () { layer.remove(); }, end + 120);
+    return true;
   }
   add.addEventListener('input', function () { grow(add); });
   add.addEventListener('keydown', function (e) {
@@ -78,6 +133,16 @@
     e.preventDefault(); save();
   });
   $('add-send').addEventListener('click', save);
+  (function () {
+    var tg = $('recent-toggle'), list = $('recent');
+    function setOpen(open) {
+      list.hidden = !open; tg.setAttribute('aria-expanded', String(open));
+      try { localStorage.setItem('sc.recentOpen', open ? '1' : '0'); } catch (e) {}
+    }
+    var saved = null; try { saved = localStorage.getItem('sc.recentOpen'); } catch (e) {}
+    if (saved === '1') setOpen(true);
+    tg.addEventListener('click', function () { setOpen(list.hidden); });
+  })();
 
   function upload(files, priv) {
     if (!files || !files.length) return;
@@ -671,6 +736,7 @@
     clearTimeout(pollT);
     fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
       var rc = $('review-count'); rc.textContent = c.check; rc.hidden = !c.check;
+      var rl = $('recent-live'); rl.hidden = !c.working; $('recent-live-t').textContent = c.working ? '정리 중' + (c.working > 1 ? ' ' + c.working : '') : '';
       if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
       calVersion = c.cal_version;
       if (c.total) $('seed').hidden = true;

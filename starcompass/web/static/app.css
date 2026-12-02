@@ -60,12 +60,27 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 .field { position: relative; display: flex; align-items: center; border-radius: 20px; background: var(--surface); border: 1px solid var(--line2); transition: border-color var(--t-quick) var(--ease); }
 .field:focus-within { border-color: rgba(242,196,109,0.45); }
 .field textarea, .field input { flex: 1; min-height: 60px; padding: 18px 22px; border: 0; background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); line-height: 1.5; resize: none; outline: none; }
-.field textarea::placeholder, .field input::placeholder { color: var(--t3); }
+.field textarea::placeholder, .field input::placeholder { color: var(--t3); transition: color var(--t-slow) var(--ease); }
 .field input::-webkit-search-cancel-button { display: none; }
 .clip { width: 40px; height: 40px; margin-right: 2px; border-radius: 50%; border: 0; background: transparent; color: var(--t3); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .clip:hover { color: var(--t1); }
 .send { width: 40px; height: 40px; margin-right: 10px; border-radius: 50%; border: 0; background: var(--accent); color: #1A1408; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-#recent { margin-top: 28px; }
+/* 최근 넣은 것: 버튼을 눌러야 펼쳐짐(12/02 사용자 요청) */
+.recent-toggle { display: inline-flex; align-items: center; gap: 10px; margin: 22px 4px 0; padding: 6px 2px; border: 0; background: transparent;
+  color: var(--t2); font-size: calc(13px * var(--fs)); cursor: pointer; }
+.recent-toggle:hover { color: var(--t1); }
+.recent-toggle .live { font-size: calc(12px * var(--fs)); }
+.recent-toggle .caret { color: var(--t3); transition: transform var(--t-calm) var(--ease); }
+.recent-toggle[aria-expanded="true"] .caret { transform: rotate(90deg); }
+#recent { margin-top: 10px; }
+#recent:not([hidden]) { animation: unfold var(--t-calm) var(--ease); }
+/* 넣은 글자가 소행성처럼 날아감(app.js flyText, 12/02 사용자 요청): 글자 → 작은 점 → 하늘 너머로 */
+.fly-layer { position: fixed; inset: 0; z-index: 19; pointer-events: none; overflow: hidden; }
+.fly-g { position: absolute; white-space: pre; will-change: transform; }
+.fly-ch { display: block; will-change: opacity; }
+.fly-dot { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--t1); opacity: 0; will-change: opacity; }
+.fly-dot.gold { background: var(--accent); }
+.field textarea.launching::placeholder { color: transparent; }
 .textbtn { border: 0; background: transparent; padding: 0; color: var(--t2); cursor: pointer; font-size: calc(13px * var(--fs)); }
 .textbtn:hover { color: var(--t1); }
 .textbtn.danger { color: #D98A78; }
