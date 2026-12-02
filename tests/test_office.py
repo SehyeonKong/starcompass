@@ -74,3 +74,26 @@ def test_search_points_to_slide_and_drawer_has_anchors(tmp_path):
         assert 'data-loc="1"' in html and ">슬라이드 2<" in html
         d = c.get(f"/f/item/{iid}").text
         assert 'id="loc-0"' in d and 'id="loc-1"' in d and "슬라이드 2</h4>" in d
+
+
+def test_ask_sends_matched_slide_and_cites_location(tmp_path):
+    from fastapi.testclient import TestClient
+    from starcompass.web.app import create_app
+    from tests.conftest import FakeClock, FakeFetcher
+
+    class Ans:
+        prompts = []
+
+        def answer(self, system, prompt, on_text):
+            Ans.prompts.append(prompt)
+            on_text("데모 영상은 1분이에요 [1]")
+            return "데모 영상은 1분이에요 [1]"
+    p = tmp_path / "발표.pptx"
+    make_pptx(p)
+    app = create_app(str(tmp_path / "d"), fetcher=FakeFetcher(), clock=FakeClock(), background=False, answerer=Ans())
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        c.post("/api/files", files=[("files", ("발표.pptx", p.read_bytes(), "application/octet-stream"))])
+        jid = c.post("/api/ask", data={"q": "데모 영상 몇 분짜리로 준비해야 해?", "force": 1}).json()["id"]
+        html = c.get(f"/f/answer/{jid}").text
+    assert '위치="슬라이드 2"' in Ans.prompts[-1] and "데모 영상 1분 준비" in Ans.prompts[-1]
+    assert 'data-loc="1"' in html and "· 슬라이드 2" in html

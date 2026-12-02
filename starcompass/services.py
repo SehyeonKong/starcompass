@@ -804,7 +804,10 @@ class Ask:
 
     # 근거 고르기: 자료(비공개 빼고) + 일정(LMS 과제 설명 포함)
     def gather(self, q: str, view: str = "") -> tuple[list[dict], list[dict]]:
-        items = [r["item"] for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"] if not r["item"]["private"]][:MAX_ITEMS]
+        items = []
+        for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
+            if not r["item"]["private"] and len(items) < MAX_ITEMS:
+                items.append(dict(r["item"], loc_i=r.get("loc_i"), loc=r.get("loc")))   # 쪽·슬라이드 위치(출처가 그리로 감)
         terms = terms_of(q)
         keys = set(t.replace(" ", "") for t in terms)
         keys |= {a + b for a, b in zip(terms, terms[1:])}   # '네트워크 프로그래밍' ↔ '네트워크프로그래밍'
@@ -832,8 +835,12 @@ class Ask:
         today = _dt.fromtimestamp(self.clock.now())
         out = [f"오늘: {today:%Y-%m-%d} ({WEEKDAY[today.weekday()]})", f"요청: {q}", ""]
         for i, it in enumerate(items, 1):
-            body = " ".join((it["text"] or "").split())[:ITEM_CHARS]
-            out.append(f'<자료 번호="{i}" 분류="{it["cat_name"]} › {it["sub_name"]}" 넣은날="{_dt.fromtimestamp(it["created_at"]):%Y-%m-%d}">')
+            text = it["text"] or ""
+            if it.get("loc_i") is not None:            # 긴 문서: 낱말이 걸린 쪽·슬라이드 글을 보냄
+                text = text.split("\f")[it["loc_i"]]
+            body = " ".join(text.split())[:ITEM_CHARS]
+            where = f' 위치="{it["loc"]}"' if it.get("loc") else ""
+            out.append(f'<자료 번호="{i}" 분류="{it["cat_name"]} › {it["sub_name"]}" 넣은날="{_dt.fromtimestamp(it["created_at"]):%Y-%m-%d}"{where}>')
             out.append(f'제목: {it["title"] or ""}')
             if it["source_url"]:
                 out.append(f'주소: {it["source_url"]}')

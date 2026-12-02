@@ -19,7 +19,7 @@
   {% if job.mode != 'item' and not run and (job.docs or job.evs) %}
   <div class="ans-src">
     {% for it in job.docs %}
-    <button type="button" class="src" data-item="{{ it.id }}"><span class="src-n num">{{ loop.index }}</span><span class="src-t">{{ it.title or '제목 없음' }}</span></button>
+    <button type="button" class="src" data-item="{{ it.id }}"{% if it.loc_i is not none and it.loc_i is defined %} data-loc="{{ it.loc_i }}"{% endif %}><span class="src-n num">{{ loop.index }}</span><span class="src-t">{{ it.title or '제목 없음' }}{% if it.loc %} <span class="dim">· {{ it.loc }}</span>{% endif %}</span></button>
     {% endfor %}
     {% for e in job.evs %}
     <button type="button" class="src" data-event="{{ e.id }}"><span class="src-n num">E{{ loop.index }}</span><span class="src-t">{{ e.title }}</span><span class="src-d num">{{ e.start_at|md }}</span></button>
