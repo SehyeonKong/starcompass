@@ -195,7 +195,7 @@ def test_active_originals_are_sandboxed(client):
     """HTML·SVG 원본은 스크립트가 스타컴퍼스 권한으로 못 돌게 sandbox. 다른 파일은 종류 추측만 막음."""
     up = lambda name, body, t: client.post("/api/files", files=[("files", (name, body, t))]).json()["ids"][0]  # noqa: E731
     for name, t in (("page.html", "text/html"), ("pic.svg", "image/svg+xml"), ("feed.xml", "application/xml")):
-        o = client.get(f"/items/{up(name, b'<script>fetch(1)</script>', t)}/original")
+        o = client.get(f"/items/{up(name, f'<script>fetch({name!r})</script>'.encode(), t)}/original")
         assert o.headers["content-security-policy"] == "sandbox", name
         assert o.headers["x-content-type-options"] == "nosniff"
     o = client.get(f"/items/{up('메모.md', '그냥 메모'.encode(), 'text/markdown')}/original")

@@ -49,7 +49,12 @@
     <div class="ai-sum" aria-label="요약">{% for ln in it.summary_long.split('\n') if ln.strip() %}<p>{{ ln.strip().lstrip('-• ').strip() }}</p>{% endfor %}</div>
     {% endif %}
 
-    {% if show_txt %}
+    {% if it.locs and it.locs|length > 1 and it.text %}
+    <div class="read" data-clamp>
+      <div class="read-txt">{% for part in it.text.split('\f') %}{% if part.strip() %}<h4 class="loc-h" id="loc-{{ loop.index0 }}">{{ it.locs[loop.index0] if loop.index0 < it.locs|length else loop.index }}</h4>{{ part|mdtext }}{% endif %}{% endfor %}</div>
+      <button type="button" class="read-more" data-more hidden>더 보기</button>
+    </div>
+    {% elif show_txt %}
     <div class="read" data-clamp>
       <div class="read-txt">{{ show_txt|mdtext }}</div>
       <button type="button" class="read-more" data-more hidden>더 보기</button>
@@ -123,6 +128,12 @@
     </details>
     {% endif %}
     {% if it.model %}<p class="fine by">{{ '낱말 규칙으로 임시 정리' if it.model.startswith('rule') else 'Claude가 정리' if it.model.startswith('claude') else '' }}</p>{% endif %}
+
+    <form class="opt" hx-post="/items/{{ it.id }}/private" hx-target="#drawer-body" hx-vals='{"on": {{ 0 if it.private else 1 }}}'>
+      <span class="opt-k">비공개</span>
+      <p class="fine">{{ '맥 안에서만 정리돼요. 풀면 Claude가 다시 정리해요.' if it.private else '바꾸면 Claude 정리 결과(요약·태그·찾을 말)를 지우고 앞으로 Claude에 안 보내요.' }}</p>
+      <button class="btn-sub small" type="submit">{{ '비공개 풀기' if it.private else '비공개로 바꾸기' }}</button>
+    </form>
 
     <div class="opt opt-row">
       <button class="btn-sub small" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>

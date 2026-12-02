@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import unicodedata
@@ -72,7 +73,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, ta
 VIEW = """
 CREATE VIEW item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at, i.has_secret,
-  c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note,
+  c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note, c.locs_json,
   COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title,
   COALESCE(fs.value, e.summary_short) AS summary, COALESCE(fg.value, e.tags_json) AS tags_json, e.category_confidence AS confidence, e.model,
   e.summary_long, e.phrases_json, e.item_type, e.lang, CASE WHEN fv.value = '1' THEN NULL ELSE e.stale END AS stale, e.has_code,
@@ -100,7 +101,7 @@ FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories 
 """
 # 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
 LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
-              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
+              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.locs_json, v.title, "
               "v.summary, v.tags_json, v.confidence, v.model, v.summary_long, v.phrases_json, v.item_type, v.lang, v.stale, v.has_code, "
               "v.alts_json, v.new_sub, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
@@ -112,6 +113,7 @@ TRACKED = {
     "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
+    "items": ("items", ("private",)),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
     "override": ("field_overrides", "item_id", "value"),
@@ -190,6 +192,16 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "canonical_url" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN canonical_url TEXT")      # 같은 링크 알아보기(FR-C5)
+                for iid, url in db.execute("SELECT id, source_url FROM items WHERE source_url IS NOT NULL").fetchall():
+                    db.execute("UPDATE items SET canonical_url = ? WHERE id = ?", (canonical_url(url), iid))
+            db.execute("CREATE INDEX IF NOT EXISTS items_canon ON items(canonical_url)")
+            if "content_hash" not in {r[1] for r in db.execute("PRAGMA table_info(contents)")}:
+                db.execute("ALTER TABLE contents ADD COLUMN content_hash TEXT")    # 같은 파일 알아보기(sha256)
+            db.execute("CREATE INDEX IF NOT EXISTS contents_hash ON contents(content_hash)")
+            if "locs_json" not in {r[1] for r in db.execute("PRAGMA table_info(contents)")}:
+                db.execute("ALTER TABLE contents ADD COLUMN locs_json TEXT")   # \f로 나눈 부분의 이름('3쪽'·'슬라이드 5')
             have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
             for col, ddl in ENRICH_COLS:
                 if col not in have:
@@ -519,7 +531,7 @@ class Store:
                 rows = db.execute("SELECT * FROM ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             else:
                 rows = db.execute("""SELECT DISTINCT o.* FROM ops o JOIN history h ON h.op_id = o.id
-                                     WHERE h.entity IN ('override', 'note', 'review') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
+                                     WHERE h.entity IN ('override', 'note', 'review', 'items') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
                                   (item_id, limit)).fetchall()
             out = []
             for r in rows:
@@ -549,8 +561,8 @@ class Store:
     # ---- 자료 ----
     def create_item(self, kind: str, now: float, channel: str, raw: str | None = None, source_url: str | None = None, private: bool = False) -> int:
         with self.conn() as db:
-            iid = db.execute("INSERT INTO items(kind, source_url, private, created_at, updated_at) VALUES(?,?,?,?,?)",
-                             (kind, source_url, int(private), now, now)).lastrowid
+            iid = db.execute("INSERT INTO items(kind, source_url, canonical_url, private, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+                             (kind, source_url, canonical_url(source_url) if source_url else None, int(private), now, now)).lastrowid
             db.execute("INSERT INTO captures(item_id, channel, raw_payload, captured_at) VALUES(?,?,?,?)", (iid, channel, raw, now))
             return iid
 
@@ -568,18 +580,60 @@ class Store:
         with self.conn() as db:
             db.execute("UPDATE items SET error = NULL, ai_tries = 0 WHERE id = ?", (iid,))
 
+    def find_same(self, url: str | None = None, content_hash: str | None = None) -> int | None:
+        """같은 링크(정규화한 주소) 또는 같은 파일(내용 해시)로 이미 저장한 자료."""
+        with self.conn() as db:
+            if url:
+                r = db.execute("SELECT id FROM items WHERE canonical_url = ? ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
+            else:
+                r = db.execute("SELECT item_id FROM contents WHERE content_hash = ? ORDER BY item_id LIMIT 1", (content_hash,)).fetchone()
+            return r[0] if r else None
+
+    def add_capture(self, iid: int, now: float, channel: str, raw: str | None = None) -> int:
+        """같은 자료를 또 저장: 새 자료 대신 저장 기록만 더함. 몇 번 저장했는지."""
+        with self.conn() as db:
+            db.execute("INSERT INTO captures(item_id, channel, raw_payload, captured_at) VALUES(?,?,?,?)", (iid, channel, raw, now))
+            return db.execute("SELECT COUNT(*) FROM captures WHERE item_id = ?", (iid,)).fetchone()[0]
+
+    def set_hash(self, iid: int, h: str) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE contents SET content_hash = ? WHERE item_id = ?", (h, iid))
+
+    def set_private(self, iid: int, on: bool, now: float) -> None:
+        """나중에 비공개로 바꾸기(D23): 분류는 그 자리에 고정하고 Claude 정리 결과(요약·태그·찾을 말)는 지움.
+        다시 풀면 ai_state=pending → 큐가 다시 정리. 비공개 여부와 분류 고정은 이력에 남음(지운 AI 결과는 되살리지 않음)."""
+        with self.op("user", "item_private" if on else "item_public", "비공개로 바꿈" if on else "비공개 풂", now=now), self.conn() as db:
+            cur = db.execute("SELECT private FROM items WHERE id = ?", (iid,)).fetchone()
+            if not cur or bool(cur[0]) == on:
+                return
+            self._change(db, "items", iid, "private", int(on))
+            if on:
+                sub = db.execute("SELECT sub_id FROM item_view WHERE id = ?", (iid,)).fetchone()[0]
+                if sub is not None:
+                    self._change(db, "override", iid, "category_id", str(sub))
+                db.execute("DELETE FROM enrichments WHERE item_id = ? AND model NOT LIKE 'rule%' AND model != 'private'", (iid,))
+                db.execute("""INSERT INTO enrichments(item_id, version, model, summary_short, category_id, category_confidence, tags_json, created_at)
+                              VALUES(?, (SELECT COALESCE(MAX(version), 0) + 1 FROM enrichments WHERE item_id = ?), 'private', '', ?, 0, '[]', ?)""",
+                           (iid, iid, sub, now))
+                db.execute("UPDATE items SET ai_state = 'skipped', has_secret = 0 WHERE id = ?", (iid,))
+            else:
+                db.execute("UPDATE items SET ai_state = 'pending', ai_tries = 0 WHERE id = ?", (iid,))
+        self.reindex(iid)
+
     def bump_ai_tries(self, iid: int) -> None:
         with self.conn() as db:
             db.execute("UPDATE items SET ai_tries = ai_tries + 1 WHERE id = ?", (iid,))
 
     def save_content(self, iid: int, ex: Extracted, now: float, file_path=None, file_name=None, mime=None, size=None) -> None:
         with self.conn() as db:
-            db.execute("""INSERT INTO contents(item_id, title, text, file_path, file_name, mime, size, extract_method, extract_note, extracted_at)
-                          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET title=excluded.title, text=excluded.text,
+            db.execute("""INSERT INTO contents(item_id, title, text, file_path, file_name, mime, size, extract_method, extract_note, extracted_at, locs_json)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET title=excluded.title, text=excluded.text,
                           extract_method=excluded.extract_method, extract_note=excluded.extract_note, extracted_at=excluded.extracted_at,
+                          locs_json=excluded.locs_json,
                           file_path=COALESCE(excluded.file_path, file_path), file_name=COALESCE(excluded.file_name, file_name),
                           mime=COALESCE(excluded.mime, mime), size=COALESCE(excluded.size, size)""",
-                       (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now))
+                       (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now,
+                        json.dumps(ex.locs, ensure_ascii=False) if ex.locs else None))
 
     def save_enrichment(self, iid: int, en: Enrichment, now: float, review_reason: str | None = None) -> int:
         """새 정리 결과를 새 버전으로(FR-P2). 사용자가 고친 칸(field_overrides)은 item_view에서 그대로 이김.
@@ -901,6 +955,24 @@ class Store:
             return {r[0] for r in rows}
 
 
+TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|igshid|igsh|si|mc_cid|mc_eid|ref_src|spm|from)$", re.I)
+
+
+def canonical_url(url: str) -> str:
+    """같은 링크 알아보기: 대소문자·www·끝 / ·#조각·추적 꼬리(utm_*·fbclid·igshid 등)를 무시."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        s = urlsplit((url or "").strip())
+    except ValueError:
+        return (url or "").strip()
+    host = (s.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    if s.port and s.port not in (80, 443):
+        host += f":{s.port}"
+    q = urlencode(sorted((k, v) for k, v in parse_qsl(s.query, keep_blank_values=True) if not TRACKING.match(k)))
+    path = s.path.rstrip("/") or ""
+    return urlunsplit(("https" if s.scheme in ("http", "https") else s.scheme.lower(), host, path, q, ""))
+
+
 def sub_key(name: str) -> str:
     """새 소분류 이름 비교용: 띄어쓰기·기호·대소문자 무시."""
     import re
@@ -930,6 +1002,7 @@ def _row(r: sqlite3.Row) -> dict:
     d = dict(r)
     d["tags"] = json.loads(d.pop("tags_json") or "[]")
     d["phrases"] = json.loads(d.pop("phrases_json", None) or "[]")          # 찾을 말
+    d["locs"] = json.loads(d.pop("locs_json", None) or "[]")                # 쪽·슬라이드·시트 이름
     d["alternatives"] = [tuple(a) for a in json.loads(d.pop("alts_json", None) or "[]")]
     d["has_code"] = bool(d.get("has_code"))
     d["has_secret"] = bool(d.get("has_secret"))

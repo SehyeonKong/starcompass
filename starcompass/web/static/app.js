@@ -51,12 +51,14 @@
   function save() {
     var text = add.value.trim();
     if (!text) return;
-    var fd = new FormData(); fd.append('text', text);
+    var fd = new FormData(); fd.append('text', text); if (locked()) fd.append('private', '1');
     fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
     }).then(function (d) {
-      add.value = ''; grow(add); pendingFly.push(d.id);
-      toast('저장됨');
+      add.value = ''; grow(add);
+      if (d.dup) { toast('이미 저장한 링크예요', { label: '열기', run: function () { openDrawer(d.id); } }); changed(); return; }
+      pendingFly.push(d.id);
+      toast(locked() ? '비공개로 저장됨' : '저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
   }
@@ -76,20 +78,45 @@
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
     }).then(function (d) {
       pendingFly = pendingFly.concat(d.ids);
-      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (d.events ? (d.ids.length ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''));
+      var dn = (d.dups || []).length;
+      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (dn ? (d.ids.length ? ' · ' : '') + '이미 있는 파일 ' + dn + '개' : '') +
+            (d.events ? (d.ids.length || dn ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''),
+            dn === 1 && !d.ids.length ? { label: '열기', run: function () { openDrawer(d.dups[0]); } } : null);
       if (d.events) htmx.trigger(document.body, 'sc-cal');
       if (body.dataset.tab !== 'add') show('add');
       changed();
     }).catch(function (e) { toast(e.message); });
   }
   $('pick').addEventListener('click', function () { $('file').click(); });
-  $('file').addEventListener('change', function () { upload($('file').files, false); $('file').value = ''; });
+  $('file').addEventListener('change', function () { upload($('file').files, locked()); $('file').value = ''; });
+  // 자물쇠: 켜 두면 글·파일·붙여넣기가 비공개로(맥 안에서만 정리, Claude에 안 보냄). 끌어다 놓을 땐 ⌥도 됨
+  function locked() { return $('lock').getAttribute('aria-pressed') === 'true'; }
+  $('lock').addEventListener('click', function () {
+    var on = !locked(); $('lock').setAttribute('aria-pressed', String(on));
+    add.placeholder = on ? '비공개로 넣기 · Claude에 안 보내요' : '링크, 메모, 무엇이든';
+    toast(on ? '비공개로 넣기 켬' : '비공개로 넣기 끔');
+  });
   var depth = 0, drop = $('drop');
   function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
   window.addEventListener('dragenter', function (e) { if (hasFiles(e)) { depth++; drop.hidden = false; } });
   window.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
   window.addEventListener('dragover', function (e) { if (hasFiles(e)) e.preventDefault(); });
-  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey); });
+  window.addEventListener('drop', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.hidden = true; upload(e.dataTransfer.files, e.altKey || locked()); });
+  // ⌘V 사진 붙여넣기(FR-C7): 넣기 칸에서 클립보드에 사진(스크린샷 등)이 있으면 파일로 저장. 글이면 평소대로
+  $('add-input').addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [], imgs = [];
+    Array.prototype.forEach.call(items, function (it) {
+      if (it.kind === 'file' && /^image\//.test(it.type)) { var f = it.getAsFile(); if (f) imgs.push(f); }
+    });
+    if (!imgs.length) return;
+    e.preventDefault();
+    var d = new Date(), pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + pad(d.getMinutes());
+    upload(imgs.map(function (f, i) {
+      var ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      return new File([f], '붙여넣은 사진 ' + stamp + (imgs.length > 1 ? ' ' + (i + 1) : '') + '.' + ext, { type: f.type });
+    }), locked());
+  });
 
   /* ---------- 검색 ---------- */
   var find = $('find-input'), findT;
@@ -174,6 +201,12 @@
     optsFor = open ? sheet.dataset.itemId : null;
     $('drawer').scrollTop = 0;
   }
+  function jumpToLoc(i) {   // 검색에서 연 자료: 낱말이 나온 쪽·슬라이드·시트로(FR-S13)
+    var h = document.getElementById('loc-' + i); if (!h) return;
+    var r = h.closest('[data-clamp]');
+    if (r && r.classList.contains('clamped')) { r.classList.remove('clamped'); var b = r.querySelector('[data-more]'); if (b) b.textContent = '접기'; }
+    h.classList.add('flash'); h.scrollIntoView({ block: 'start' });
+  }
   function clampRead(root) {   // 내용이 길면 접고 '더 보기'
     root.querySelectorAll('[data-clamp]').forEach(function (r) {
       var t = r.querySelector('.read-txt'), b = r.querySelector('[data-more]');
@@ -192,12 +225,13 @@
     var sh = e.detail.target.querySelector('.it');
     if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
   });
-  function openDrawer(id, sub) {
+  function openDrawer(id, sub, loc) {
     optsFor = null;
     fromSub = sub || null;
     $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
     $('drawer').hidden = false; body.classList.add('drawer-open');
-    htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    var req = htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+    if (loc !== null && loc !== undefined && req && req.then) req.then(function () { jumpToLoc(loc); });
     if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
   }
   function openSubDrawer(subId) {
@@ -232,7 +266,7 @@
         curSub = sub ? { ref: sub.id, name: sub.name } : null;
         if (ctrl.showRef(id)) return;
       }
-      openDrawer(id, sub);
+      openDrawer(id, sub, it.getAttribute('data-loc'));
       return;
     }
     if (e.target.closest('[data-scope-clear]')) { clearScope(); return; }

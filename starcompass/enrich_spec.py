@@ -67,6 +67,23 @@ class Spec:
     top_tags: list[str]
 
 
+def overview(text: str, locs: list[str], budget: int = MAX_INPUT) -> str:
+    """쪽·슬라이드·시트로 나뉜 문서(AI-8): 앞 4천 자만 보내면 뒤쪽 시트·슬라이드를 모르니, 부분마다 앞쪽을 고르게 담음."""
+    parts = (text or "").split("\f")
+    if len(parts) < 2:
+        return text
+    filled = [(locs[i] if i < len(locs) else f"{i + 1}", p.strip()) for i, p in enumerate(parts) if p.strip()]
+    if not filled:
+        return ""
+    each = max(150, budget // len(filled))
+    out = []
+    for name, p in filled:
+        out.append(f"[{name}]\n{p[:each]}")
+        if sum(len(x) for x in out) >= budget:
+            break
+    return "\n\n".join(out)
+
+
 def wrap(title: str, text: str, meta: str = "") -> tuple[str, int]:
     """자료를 감싸 보냄: 닫는 표시를 바꿔 넣어 빠져나오지 못하게(NFR-18), 앞부분 MAX_INPUT자까지. (글, 보낸 글자 수)"""
     body = (text or "").strip()

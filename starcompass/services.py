@@ -52,6 +52,10 @@ class Ingest:
 
     # ---- 받기 (접수와 처리를 나눔: 받는 즉시 저장하고, 정리는 뒤에서) ----
     def add_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> int:
+        return self.save_text(text, as_note, private, channel)[0]
+
+    def save_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> tuple[int, bool]:
+        """(자료 id, 이미 있던 것인지). 같은 링크면 새로 만들지 않고 저장 기록만 더함(FR-C5, PRD §6.1)."""
         t = (text or "").strip()
         if not t:
             raise ValueError("빈 글은 저장하지 않아요")
@@ -59,16 +63,28 @@ class Ingest:
             raise ValueError("글이 너무 길어요(10만 자까지)")
         now = self.clock.now()
         if URL_RE.match(t) and not as_note:
+            if (old := self.store.find_same(url=t)) is not None:
+                self.store.add_capture(old, now, channel, raw=t)
+                return old, True
             iid = self.store.create_item(KIND_LINK, now, channel, raw=t, source_url=t, private=private)
         else:
             iid = self.store.create_item(KIND_NOTE, now, channel, raw=t, private=private)
         self.run(self.process, iid)
-        return iid
+        return iid, False
 
     def add_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> int:
+        return self.save_file(file_name, data, private, channel)[0]
+
+    def save_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> tuple[int, bool]:
+        """(자료 id, 이미 있던 것인지). 내용이 똑같은 파일이면 새로 만들지 않고 저장 기록만 더함."""
         if len(data) > MAX_FILE:
             raise ValueError("파일이 너무 커요(200MB까지)")
+        import hashlib
+        h = hashlib.sha256(data).hexdigest()
         now = self.clock.now()
+        if (old := self.store.find_same(content_hash=h)) is not None:
+            self.store.add_capture(old, now, channel, raw=safe_name(file_name))
+            return old, True
         name = safe_name(file_name)
         lt = time.localtime(now)
         folder = os.path.join(self.files_dir, f"{lt.tm_year:04d}", f"{lt.tm_mon:02d}")
@@ -80,8 +96,9 @@ class Ingest:
         iid = self.store.create_item(KIND_FILE, now, channel, raw=name, private=private)
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         self.store.save_content(iid, Extracted(os.path.splitext(name)[0], "", "pending"), now, path, name, mime, len(data))
+        self.store.set_hash(iid, h)
         self.run(self.process, iid)
-        return iid
+        return iid, False
 
     def add_prefetched(self, url: str, title: str, text: str, channel: str = "seed") -> int:
         """예시 자료용: 받아 온 것처럼 제목·본문을 넣고 분류·색인만 돌림."""
@@ -133,11 +150,17 @@ class Ingest:
         secret = mask(f"{it['title']}\n{(it['text'] or '')[:MAX_INPUT]}")[1] > 0   # 보낼 범위에 비밀값 모양이 있었는지(카드에 표시)
         if secret != bool(it.get("has_secret")):
             self.store.set_has_secret(iid, secret)
+        raw = body = it["text"] or ""
+        if it.get("locs") and hasattr(self.enricher, "runner"):     # Claude에만 부분마다 고른 글(꼬리표 달린)
+            from .enrich_spec import overview
+            body = overview(body, it["locs"])
+            unit = "쪽" if it["locs"][0].endswith("쪽") else it["locs"][0].split()[0]     # 쪽·슬라이드·시트
+            meta += f" · {unit} {len(it['locs'])}개"
         try:
-            en = self.enricher.enrich(it["title"], it["text"] or "", meta)
+            en = self.enricher.enrich(it["title"], body, meta)
         except LLMError as e:
             if self.fallback and not it.get("model"):
-                fb = self.fallback.enrich(it["title"], it["text"] or "", meta)
+                fb = self.fallback.enrich(it["title"], raw.replace("\f", "\n"), meta)
                 self.store.save_enrichment(iid, fb, now(), review_reason=None)
             if isinstance(e, RateLimited):
                 self.store.set_state(iid, now(), error=f"Claude 한도: 쉬었다가 다시 정리해요")
@@ -342,11 +365,12 @@ class Search:
         scored.sort(key=lambda x: (-x[0], -x[1]["created_at"]))
         results = []
         for s, it in scored[:limit]:
-            snip = snippet(it, terms)
+            li = locate(it, terms)
+            snip = snippet(it, terms, part=it["text"].split("\f")[li] if li is not None else None)
             title_n = normalize(it["title"])
             if normalize("".join(t for t, _ in snip)).strip(" …") == title_n.strip() or any(t in title_n for t in terms):
                 snip = []   # 제목에 이미 보이면 요약 줄은 숨김(글자 적게)
-            results.append(dict(item=it, score=round(s, 1), snippet=snip))
+            results.append(dict(item=it, score=round(s, 1), snippet=snip, loc_i=li, loc=it["locs"][li] if li is not None else None))
         subs = []
         for sid in related:
             c, s = self.store.sub_path(sid)
@@ -354,9 +378,23 @@ class Search:
         return dict(q=q, terms=terms, results=results, related_subs=subs)
 
 
-def snippet(it: dict, terms: list[str], width: int = 70) -> list[tuple[str, bool]]:
-    """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>."""
-    src = " ".join((it["summary"] or (it["text"] or "")[:BODY_SCAN] or it["note"] or "").split())
+def locate(it: dict, terms: list[str]) -> int | None:
+    """쪽·슬라이드·시트로 나뉜 문서에서 낱말이 처음 나오는 부분의 번호(FR-S13). 본문 앞 2만 자 안에서만."""
+    locs = it.get("locs") or []
+    if len(locs) < 2 or not it.get("text"):
+        return None
+    low = normalize(it["text"][:BODY_SCAN])
+    pos = min((p for p in (low.find(t) for t in terms) if p >= 0), default=-1)
+    if pos < 0:
+        return None
+    i = low.count("\f", 0, pos)
+    return i if i < len(locs) else None
+
+
+def snippet(it: dict, terms: list[str], width: int = 70, part: str | None = None) -> list[tuple[str, bool]]:
+    """본문에서 낱말 둘레를 잘라 [(글, 강조 여부)]로. 화면에서 이스케이프하고 강조만 <mark>.
+    part를 주면(낱말이 걸린 쪽·슬라이드) 거기서 자름."""
+    src = " ".join((part or it["summary"] or (it["text"] or "")[:BODY_SCAN] or it["note"] or "").split())
     if not src:
         return []
     low = normalize(src)
@@ -783,7 +821,10 @@ class Ask:
 
     # 근거 고르기: 자료(비공개 빼고) + 일정(LMS 과제 설명 포함)
     def gather(self, q: str, view: str = "") -> tuple[list[dict], list[dict]]:
-        items = [r["item"] for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"] if not r["item"]["private"]][:MAX_ITEMS]
+        items = []
+        for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
+            if not r["item"]["private"] and len(items) < MAX_ITEMS:
+                items.append(dict(r["item"], loc_i=r.get("loc_i"), loc=r.get("loc")))   # 쪽·슬라이드 위치(출처가 그리로 감)
         terms = terms_of(q)
         keys = set(t.replace(" ", "") for t in terms)
         keys |= {a + b for a, b in zip(terms, terms[1:])}   # '네트워크 프로그래밍' ↔ '네트워크프로그래밍'
@@ -811,8 +852,12 @@ class Ask:
         today = _dt.fromtimestamp(self.clock.now())
         out = [f"오늘: {today:%Y-%m-%d} ({WEEKDAY[today.weekday()]})", f"요청: {q}", ""]
         for i, it in enumerate(items, 1):
-            body = " ".join((it["text"] or "").split())[:ITEM_CHARS]
-            out.append(f'<자료 번호="{i}" 분류="{it["cat_name"]} › {it["sub_name"]}" 넣은날="{_dt.fromtimestamp(it["created_at"]):%Y-%m-%d}">')
+            text = it["text"] or ""
+            if it.get("loc_i") is not None:            # 긴 문서: 낱말이 걸린 쪽·슬라이드 글을 보냄
+                text = text.split("\f")[it["loc_i"]]
+            body = " ".join(text.split())[:ITEM_CHARS]
+            where = f' 위치="{it["loc"]}"' if it.get("loc") else ""
+            out.append(f'<자료 번호="{i}" 분류="{it["cat_name"]} › {it["sub_name"]}" 넣은날="{_dt.fromtimestamp(it["created_at"]):%Y-%m-%d}"{where}>')
             out.append(f'제목: {it["title"] or ""}')
             if it["source_url"]:
                 out.append(f'주소: {it["source_url"]}')

@@ -45,6 +45,9 @@
     <div class="field hero">
       <label for="add-input" class="sr">넣을 것</label>
       <textarea id="add-input" rows="1" placeholder="링크, 메모, 무엇이든" spellcheck="false"></textarea>
+      <button class="clip lock" id="lock" type="button" aria-pressed="false" aria-label="비공개로 넣기" title="비공개로 넣기 (Claude에 안 보냄)">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path class="shackle" d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+      </button>
       <button class="clip" id="pick" type="button" aria-label="파일 넣기">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 8.6 9.1 14a3.6 3.6 0 0 1-5.1-5.1l5.6-5.6a2.4 2.4 0 0 1 3.4 3.4L7.4 12.3a1.2 1.2 0 0 1-1.7-1.7l5-5"/></svg>
       </button>
