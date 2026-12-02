@@ -28,7 +28,9 @@ def serve(a) -> int:
     for ok, msg in checks():
         (log.info if ok else log.warning)("시작 검사: %s", msg)
     # STARCOMPASS_BACKGROUND=0: 받은 폴더·LMS·달력·비서·글자 인식을 끈 시험용 서버(데이터 복사본으로 화면만 볼 때)
-    app = create_app(a.data, background=os.environ.get("STARCOMPASS_BACKGROUND", "1") != "0")
+    # STARCOMPASS_BACKGROUND=queue: 정리 큐·Claude만 켠 시험 서버(받은 폴더·아이폰 달력·LMS·알림·예약은 끔)
+    bg = os.environ.get("STARCOMPASS_BACKGROUND", "1")
+    app = create_app(a.data, background=bg != "0", quiet=bg == "queue")
     if a.seed and not app.state.store.counts()["total"]:
         from .seed import seed
         import time
