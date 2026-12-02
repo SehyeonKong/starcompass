@@ -82,10 +82,17 @@ def install(data: str, port: int = 8765, label: str = LABEL, env: dict | None = 
     os.makedirs(agents_dir(), exist_ok=True)
     path = plist_path(label)
     _launchctl("bootout", f"{_domain()}/{label}")          # 이미 있으면 내리고 새로
+    for _ in range(40):                                    # 다 내려갈 때까지(안 기다리면 'Bootstrap failed: 5')
+        if _launchctl("print", f"{_domain()}/{label}").returncode != 0:
+            break
+        time.sleep(0.25)
     with open(path, "wb") as f:
         plistlib.dump(make_plist(data, port, label=label, env=env), f)
     _launchctl("enable", f"{_domain()}/{label}")
     r = _launchctl("bootstrap", _domain(), path)
+    if r.returncode != 0:                                  # 한 번 더(launchd가 늦게 정리하는 때)
+        time.sleep(2)
+        r = _launchctl("bootstrap", _domain(), path)
     if r.returncode != 0:
         raise RuntimeError(f"launchd에 올리지 못했어요: {(r.stderr or r.stdout).strip()}")
     return path
