@@ -133,8 +133,14 @@ class Ingest:
         secret = mask(f"{it['title']}\n{(it['text'] or '')[:MAX_INPUT]}")[1] > 0   # 보낼 범위에 비밀값 모양이 있었는지(카드에 표시)
         if secret != bool(it.get("has_secret")):
             self.store.set_has_secret(iid, secret)
+        body = it["text"] or ""
+        if it.get("locs"):
+            from .enrich_spec import overview
+            body = overview(body, it["locs"])
+            unit = "쪽" if it["locs"][0].endswith("쪽") else it["locs"][0].split()[0]     # 쪽·슬라이드·시트
+            meta += f" · {unit} {len(it['locs'])}개"
         try:
-            en = self.enricher.enrich(it["title"], it["text"] or "", meta)
+            en = self.enricher.enrich(it["title"], body, meta)
         except LLMError as e:
             if self.fallback and not it.get("model"):
                 fb = self.fallback.enrich(it["title"], it["text"] or "", meta)

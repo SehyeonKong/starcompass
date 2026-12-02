@@ -86,9 +86,58 @@ class BasicExtractor:
                 method = "pdf+ocr" if len(empty) < len(pages) else "ocr_pdf"
                 note = f"글자 인식 {hit}쪽" + (f" · 앞 {self.ocr_max_pages}쪽까지만" if len(empty) > self.ocr_max_pages else "")
         text = "\f".join(pages)[:MAX_TEXT]          # 쪽 번호가 밀리지 않게 앞뒤 빈 쪽도 그대로
+        locs = [f"{i + 1}쪽" for i in range(text.count("\f") + 1)]
         if not text.replace("\f", "").strip():
             note = note or ("글자가 없는 PDF(스캔본)" + ("" if self.ocr else " · 글자 인식이 꺼져 있음"))
-        return Extracted(meta_title or stem, text, method, note)
+        return Extracted(meta_title or stem, text, method, note, locs)
+
+    def extract_pptx(self, path: str, stem: str) -> Extracted:
+        """슬라이드마다: 제목·글상자·표·발표자 메모. 위치 '슬라이드 n'."""
+        from pptx import Presentation
+        prs = Presentation(path)
+        parts, locs, first = [], [], ""
+        for i, slide in enumerate(prs.slides, 1):
+            lines = []
+            for shape in slide.shapes:
+                lines += _shape_text(shape)
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+                note = slide.notes_slide.notes_text_frame.text.strip()
+                if note:
+                    lines.append("[메모] " + note)
+            if i == 1 and slide.shapes.title is not None and slide.shapes.title.has_text_frame:
+                first = slide.shapes.title.text_frame.text.strip()
+            parts.append("\n".join(x for x in lines if x.strip()))
+            locs.append(f"슬라이드 {i}")
+            if sum(len(p) for p in parts) > MAX_TEXT:
+                break
+        return Extracted(first[:60] or stem, "\f".join(parts)[:MAX_TEXT], "pptx", "", locs)
+
+    def extract_xlsx(self, path: str, stem: str, max_rows: int = 2000, max_cols: int = 50) -> Extracted:
+        """시트마다 행을 탭으로. 값만(수식 결과), 매크로는 안 읽음. 위치 \"시트 '이름'\"."""
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True, data_only=True)
+        parts, locs, total = [], [], 0
+        try:
+            for ws in wb.worksheets:
+                rows = []
+                for r, row in enumerate(ws.iter_rows(values_only=True, max_col=max_cols)):
+                    if r >= max_rows:
+                        rows.append(f"… {max_rows}행까지만")
+                        break
+                    cells = ["" if v is None else str(v) for v in row]
+                    while cells and not cells[-1]:
+                        cells.pop()
+                    if cells:
+                        rows.append("\t".join(cells))
+                text = "\n".join(rows)
+                parts.append(text)
+                locs.append(f"시트 '{ws.title}'")
+                total += len(text)
+                if total > MAX_TEXT:
+                    break
+        finally:
+            wb.close()
+        return Extracted(stem, "\f".join(parts)[:MAX_TEXT], "xlsx", "", locs)
 
     def extract_html(self, html: str, url: str) -> Extracted:
         title = _meta(html, "og:title", "twitter:title")
@@ -124,6 +173,10 @@ class BasicExtractor:
                 first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
                 title = first if first and len(first) <= 60 else stem
                 return Extracted(title, text, method, note or ("" if text.strip() else "글이 없는 한글 문서"))
+            if ext == ".pptx":
+                return self.extract_pptx(path, stem)
+            if ext in (".xlsx", ".xlsm"):
+                return self.extract_xlsx(path, stem)
             if ext in TEXTUTIL_EXTS and textutil_ok():
                 if not looks_like(path, ext):      # textutil은 모르는 내용을 글자로 읽어 버림 → 머리부터 확인
                     return Extracted(stem, "", "failed", "깨졌거나 이름과 형식이 다른 파일이에요(원본은 저장됨)")
@@ -162,3 +215,22 @@ def textutil_text(path: str, timeout: float = 60) -> str:
     if r.returncode != 0:
         raise ValueError((r.stderr or b"").decode("utf-8", "replace")[:200] or "textutil 실패")
     return r.stdout.decode("utf-8", "replace")
+
+
+def _shape_text(shape) -> list[str]:
+    """도형 하나의 글: 글상자·표(칸을 탭으로)·묶음 안 도형."""
+    out = []
+    if getattr(shape, "shape_type", None) == 6 and hasattr(shape, "shapes"):     # 묶음(GROUP)
+        for s in shape.shapes:
+            out += _shape_text(s)
+        return out
+    if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+        t = shape.text_frame.text.strip()
+        if t:
+            out.append(t)
+    if getattr(shape, "has_table", False) and shape.has_table:
+        for row in shape.table.rows:
+            cells = [c.text.strip() for c in row.cells]
+            if any(cells):
+                out.append("\t".join(cells))
+    return out

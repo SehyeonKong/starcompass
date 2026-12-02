@@ -91,11 +91,12 @@ class Enrichment:
 
 @dataclass
 class Extracted:
-    """꺼낸 글(SRS contents의 일부)."""
+    """꺼낸 글(SRS contents의 일부). 쪽·슬라이드·시트가 있는 문서는 text를 \f로 나누고 locs에 그 이름('3쪽'·'슬라이드 5')."""
     title: str
     text: str
     method: str
     note: str = ""
+    locs: list[str] = field(default_factory=list)
 
 
 def type_code(kind: str, file_name: str | None) -> str:

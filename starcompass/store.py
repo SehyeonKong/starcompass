@@ -72,7 +72,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(title, body, summary, ta
 VIEW = """
 CREATE VIEW item_view AS
 SELECT i.id, i.kind, i.source_url, i.private, i.extract_state, i.ai_state, i.index_state, i.error, i.created_at, i.updated_at, i.has_secret,
-  c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note,
+  c.text, c.file_path, c.file_name, c.mime, c.size, c.extract_method, c.extract_note, c.locs_json,
   COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title,
   COALESCE(fs.value, e.summary_short) AS summary, COALESCE(fg.value, e.tags_json) AS tags_json, e.category_confidence AS confidence, e.model,
   e.summary_long, e.phrases_json, e.item_type, e.lang, CASE WHEN fv.value = '1' THEN NULL ELSE e.stale END AS stale, e.has_code,
@@ -100,7 +100,7 @@ FROM item_view v LEFT JOIN categories s ON s.id = v.sub_id LEFT JOIN categories 
 """
 # 본문(text) 없이: 지도·목록·브리핑처럼 제목만 쓰는 곳. 본문이 긴 문서 2000개면 본문까지 읽는 데 1.7초·1억 자
 LIGHT_COLS = ("v.id, v.kind, v.source_url, v.private, v.extract_state, v.ai_state, v.index_state, v.error, v.created_at, "
-              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, v.title, "
+              "v.updated_at, v.has_secret, NULL AS text, v.file_path, v.file_name, v.mime, v.size, v.extract_method, v.extract_note, NULL AS locs_json, v.title, "
               "v.summary, v.tags_json, v.confidence, v.model, v.summary_long, v.phrases_json, v.item_type, v.lang, v.stale, v.has_code, "
               "v.alts_json, v.new_sub, v.sub_id, v.note, v.needs_review")
 ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
@@ -190,6 +190,8 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "locs_json" not in {r[1] for r in db.execute("PRAGMA table_info(contents)")}:
+                db.execute("ALTER TABLE contents ADD COLUMN locs_json TEXT")   # \f로 나눈 부분의 이름('3쪽'·'슬라이드 5')
             have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
             for col, ddl in ENRICH_COLS:
                 if col not in have:
@@ -574,12 +576,14 @@ class Store:
 
     def save_content(self, iid: int, ex: Extracted, now: float, file_path=None, file_name=None, mime=None, size=None) -> None:
         with self.conn() as db:
-            db.execute("""INSERT INTO contents(item_id, title, text, file_path, file_name, mime, size, extract_method, extract_note, extracted_at)
-                          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET title=excluded.title, text=excluded.text,
+            db.execute("""INSERT INTO contents(item_id, title, text, file_path, file_name, mime, size, extract_method, extract_note, extracted_at, locs_json)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET title=excluded.title, text=excluded.text,
                           extract_method=excluded.extract_method, extract_note=excluded.extract_note, extracted_at=excluded.extracted_at,
+                          locs_json=excluded.locs_json,
                           file_path=COALESCE(excluded.file_path, file_path), file_name=COALESCE(excluded.file_name, file_name),
                           mime=COALESCE(excluded.mime, mime), size=COALESCE(excluded.size, size)""",
-                       (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now))
+                       (iid, ex.title, ex.text, self._rel(file_path), file_name, mime, size, ex.method, ex.note, now,
+                        json.dumps(ex.locs, ensure_ascii=False) if ex.locs else None))
 
     def save_enrichment(self, iid: int, en: Enrichment, now: float, review_reason: str | None = None) -> int:
         """새 정리 결과를 새 버전으로(FR-P2). 사용자가 고친 칸(field_overrides)은 item_view에서 그대로 이김.
@@ -930,6 +934,7 @@ def _row(r: sqlite3.Row) -> dict:
     d = dict(r)
     d["tags"] = json.loads(d.pop("tags_json") or "[]")
     d["phrases"] = json.loads(d.pop("phrases_json", None) or "[]")          # 찾을 말
+    d["locs"] = json.loads(d.pop("locs_json", None) or "[]")                # 쪽·슬라이드·시트 이름
     d["alternatives"] = [tuple(a) for a in json.loads(d.pop("alts_json", None) or "[]")]
     d["has_code"] = bool(d.get("has_code"))
     d["has_secret"] = bool(d.get("has_secret"))
