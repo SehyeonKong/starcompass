@@ -704,6 +704,11 @@ class Store:
                     n[t] = n.get(t, 0) + 1
         return sorted(n.items(), key=lambda x: (-x[1], x[0]))[:limit]
 
+    def source_urls(self) -> list[str]:
+        """휴지통 밖 링크 자료의 주소(출처 사이트 거르기 목록용)."""
+        with self.conn() as db:
+            return [u for (u,) in db.execute("SELECT source_url FROM item_view WHERE source_url IS NOT NULL AND source_url != ''")]
+
     def set_has_secret(self, iid: int, on: bool) -> None:
         with self.conn() as db:
             db.execute("UPDATE items SET has_secret = ? WHERE id = ?", (int(on), iid))

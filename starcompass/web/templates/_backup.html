@@ -1,5 +1,6 @@
 <div class="lms-row"><span class="fine">맥 안 · {{ bk.last }} · {{ bk.n }}개 보관</span>
   <button class="pill" type="button" hx-post="/api/backups/run" hx-target="#backup" hx-swap="innerHTML">지금 백업</button></div>
+{% if bk.fail_n %}<p class="fine warn">{{ bk.fail_n }}일째 실패 · {{ bk.fail_note }}</p>{% endif %}
 {% if bk.offsite %}
 <p class="fine">iCloud 암호 사본 · {{ bk.off_last or '내일 새벽부터' }} · 최근 3개</p>
 {% elif bk.pw %}

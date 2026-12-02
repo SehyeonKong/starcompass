@@ -67,3 +67,35 @@ def test_encrypted_image_is_sized_from_contents(tmp_path):
     assert backup.image_mb(str(d)) >= 80 * 1.25 + 16
     assert backup.image_mb(str(tmp_path / "empty")) == 16
     assert '"-size", f"{image_mb(local_dir)}m"' in inspect.getsource(backup.offsite_backup)
+
+
+def test_backup_alerts_after_three_failed_days(tmp_path, monkeypatch):
+    """FR-M3: 서로 다른 날 3번 연달아 실패하면 맥 알림 한 번(같은 날 여러 번은 하루), 되면 처음부터. ⚙에 'n일째 실패'."""
+    import starcompass.backup as bk
+    from tests.test_assistant import FakeNotifier
+    clock, note = FakeClock(), FakeNotifier()
+    app = create_app(str(tmp_path / "data"), fetcher=FakeFetcher(), clock=clock, background=False, notifier=note)
+    real = bk.local_backup
+
+    def broken(*a, **k):
+        raise OSError("디스크가 꽉 참")
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        monkeypatch.setattr(bk, "local_backup", broken)
+        for day in range(2):
+            assert c.post("/api/backups/run").status_code == 500
+            assert c.post("/api/backups/run").status_code == 500          # 같은 날 두 번째는 하루로
+            clock.t += 86400
+        assert note.sent == [] and "2일째 실패" in c.get("/f/backup").text and "디스크가 꽉 참" in c.get("/f/backup").text
+        c.post("/api/backups/run")
+        assert len(note.sent) == 1 and "3일째" in note.sent[0][2]
+        clock.t += 86400
+        c.post("/api/backups/run")
+        assert len(note.sent) == 1                                           # 같은 연속은 한 번만
+        monkeypatch.setattr(bk, "local_backup", real)
+        html = c.post("/api/backups/run").text
+        assert "실패" not in html                                            # 되면 처음부터
+        monkeypatch.setattr(bk, "local_backup", broken)
+        for day in range(3):
+            clock.t += 86400
+            c.post("/api/backups/run")
+        assert len(note.sent) == 2                                           # 새 연속은 다시 알림

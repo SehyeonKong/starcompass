@@ -105,3 +105,36 @@ def test_usage_fragment_counts_and_pause(tmp_path):
         html = c.get("/f/usage").text
         assert "오늘 Claude <span class=\"num\">3</span>번" in html and "정리 1 · 검색 1 · 답 1" in html
         assert "Claude 사용량" in c.get("/").text
+
+
+def test_model_per_task_in_settings(tmp_path):
+    """FR-M5: ⚙에서 작업별 Claude 모델 — 저장되고, 다시 켜지 않아도 정리기·답하기에 바로, 고를 수 없는 값은 400."""
+    from fastapi.testclient import TestClient
+
+    from starcompass.adapters.claude_enricher import ClaudeEnricher
+    from starcompass.enrich_spec import Spec
+    from starcompass.web.app import create_app
+    from tests.conftest import FakeClock, FakeFetcher
+    from tests.test_enrich import GOLDEN, FakeRunner
+
+    class Ans:
+        model = None
+
+        def answer(self, system, prompt, on_text):
+            return "답"
+    ans, runner = Ans(), FakeRunner(GOLDEN)
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False, answerer=ans,
+                     enricher=ClaudeEnricher(runner, lambda: Spec([], [])))
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        html = c.get("/f/usage").text
+        assert "뜻으로 찾기" in html and "답·비서" in html and html.count('aria-pressed="true"') == 3
+        html = c.post("/api/settings/model", data={"task": "enrich", "model": "sonnet"}).text
+        assert st.get_setting("ai_model_enrich") == "sonnet" and app.state.ingest.enricher.model == "sonnet"
+        assert 'aria-pressed="true" hx-post="/api/settings/model" hx-vals=\'{"task": "enrich", "model": "sonnet"}\'' in html
+        c.post("/api/settings/model", data={"task": "answer", "model": "opus"})
+        assert ans.model == "opus"
+        c.post("/api/settings/model", data={"task": "answer", "model": ""})
+        assert ans.model is None and st.get_setting("ai_model_answer") == ""
+        assert c.post("/api/settings/model", data={"task": "enrich", "model": "opus"}).status_code == 400
+        assert c.post("/api/settings/model", data={"task": "x", "model": "haiku"}).status_code == 400

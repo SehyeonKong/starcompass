@@ -450,8 +450,24 @@ FMT_LABEL = {"doc": "문서", "pdf": "PDF", "hwp": "한글", "ppt": "PPT", "xls"
 SINCE_LABEL = {"7": "1주", "30": "1달", "365": "1년"}
 
 
-def parse_filt(since: str = "", fmt: str = "", memo: str = "") -> dict:
+SITE_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,99}")
+
+
+def site_of(url: str | None) -> str:
+    """출처 사이트(FR-S6): 링크 주소의 이름에서 www.·m.을 뗀 것. 링크가 아니면 ''."""
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+    return host.removeprefix("www.").removeprefix("m.")
+
+
+def parse_filt(since: str = "", fmt: str = "", memo: str = "", site: str = "") -> dict:
     f = {}
+    site = (site or "").strip().lower()
+    if SITE_RE.fullmatch(site):
+        f["site"] = site
     if since in SINCE_LABEL:
         f["since_days"] = int(since)
     if fmt in FMT_LABEL:
@@ -469,6 +485,8 @@ def filt_labels(f: dict) -> list[str]:
         out.append(FMT_LABEL[f["fmt"]])
     if f.get("memo"):
         out.append("메모 있음")
+    if f.get("site"):
+        out.append(f["site"])
     return out
 
 
@@ -477,6 +495,10 @@ def passes(it: dict, f: dict, now: float) -> bool:
         return False
     if f.get("memo") and not (it.get("note") or "").strip():
         return False
+    if f.get("site"):
+        h = site_of(it.get("source_url"))
+        if not (h == f["site"] or h.endswith("." + f["site"])):    # blog.naver.com도 naver.com으로
+            return False
     fmt = f.get("fmt")
     if fmt:
         name = (it.get("file_name") or "").lower()

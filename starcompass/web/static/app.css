@@ -317,6 +317,8 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .lms { display: flex; flex-direction: column; gap: 8px; }
 .lms input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: calc(13px * var(--fs)); outline: none; }
 .lms-row { display: flex; align-items: center; gap: 6px; } .lms-row .fine { flex: 1; margin: 0; font-size: calc(12px * var(--fs)); }
+.model-row { margin-top: 6px; flex-wrap: wrap; row-gap: 4px; } .model-row .seg { min-width: 0; max-width: 100%; } .model-row .seg button { height: 28px; padding: 0 8px; white-space: nowrap; flex: 1 1 auto; min-width: 0; }   /* ⚙ 작업별 모델 */
+#gear-pop .model-row .fine { white-space: nowrap; } #gear-pop .fine.warn { color: var(--warn); }
 .lms .pill { height: 30px; padding: 0 12px; font-size: calc(12px * var(--fs)); }
 
 .cal-day .dots i.k-due { background: #F4A259; }

@@ -1,0 +1,4 @@
+{% if sites %}<p class="pop-h" id="fp-site">출처</p>
+<div class="seg wrap" role="group" aria-labelledby="fp-site" data-f="site">
+  <button type="button" data-v="" aria-pressed="true">전체</button>{% for h, n in sites %}<button type="button" data-v="{{ h }}" aria-pressed="false" title="링크 {{ n }}개">{{ '인스타' if h == 'instagram.com' else h }}</button>{% endfor %}
+</div>{% endif %}

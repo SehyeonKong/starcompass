@@ -224,12 +224,12 @@
     $('find-scroll').scrollTop = 0;
     find.focus();
   }
-  // 거르기(FR-S6): 기간·형식·메모 있음. 단어 검색·뜻으로 찾기 모두에. 켜져 있으면 버튼에 점
-  var filt = { since: '', fmt: '', memo: '' };
+  // 거르기(FR-S6): 기간·형식·메모 있음·출처 사이트(링크 많은 8곳, /f/sites). 단어 검색·뜻으로 찾기 모두에. 켜져 있으면 버튼에 점
+  var filt = { since: '', fmt: '', memo: '', site: '' };
   function filtQS() {
-    return ['since', 'fmt', 'memo'].map(function (k) { return filt[k] ? '&' + k + '=' + encodeURIComponent(filt[k]) : ''; }).join('');
+    return ['since', 'fmt', 'memo', 'site'].map(function (k) { return filt[k] ? '&' + k + '=' + encodeURIComponent(filt[k]) : ''; }).join('');
   }
-  function filtOn() { return !!(filt.since || filt.fmt || filt.memo); }
+  function filtOn() { return !!(filt.since || filt.fmt || filt.memo || filt.site); }
   function filtSync() {
     document.querySelectorAll('#filt-pop [data-f]').forEach(function (g) {
       g.querySelectorAll('[data-v]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === filt[g.dataset.f])); });
@@ -240,13 +240,14 @@
     e.stopPropagation();
     var p = $('filt-pop'); p.hidden = !p.hidden; $('filt-btn').setAttribute('aria-expanded', String(!p.hidden));
   });
+  document.body.addEventListener('htmx:afterSwap', function (e) { if (e.target.id === 'filt-sites') filtSync(); });   // 출처 목록을 새로 받으면 고른 것 표시
   $('filt-pop').addEventListener('click', function (e) {
     var b = e.target.closest('[data-v]'); if (!b) return;
     filt[b.closest('[data-f]').dataset.f] = b.dataset.v; filtSync();
     runSearch(find.value.trim());
   });
   document.addEventListener('click', function (e) {
-    if (e.target.closest('[data-filt-clear]')) { filt = { since: '', fmt: '', memo: '' }; filtSync(); runSearch(find.value.trim()); return; }
+    if (e.target.closest('[data-filt-clear]')) { filt = { since: '', fmt: '', memo: '', site: '' }; filtSync(); runSearch(find.value.trim()); return; }
     var p = $('filt-pop');
     if (!p.hidden && !e.target.closest('#filt-pop') && !e.target.closest('#filt-btn')) { p.hidden = true; $('filt-btn').setAttribute('aria-expanded', 'false'); }
   });

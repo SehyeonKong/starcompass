@@ -37,7 +37,7 @@ from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat
 from ..inbox import SCAN_EVERY, Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
-from ..services import parse_filt, filt_labels, passes, split_more
+from ..services import parse_filt, filt_labels, passes, site_of, split_more
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..ports import RateLimited
@@ -100,6 +100,14 @@ def make_enricher(store: Store, clock, data_dir: str):
                           model=store.get_setting("ai_model_enrich", "haiku"), today=today, on_call=on_call)
 
 
+# ⚙ 작업별 Claude 모델(FR-M5): 값 ''은 Claude Code 기본 설정을 따름
+MODEL_CHOICES = {"enrich": ("haiku", "sonnet"), "search": ("haiku", "sonnet"), "answer": ("", "haiku", "sonnet", "opus")}
+MODEL_DEFAULT = {"enrich": "haiku", "search": "haiku", "answer": ""}
+MODEL_NAME = {"": "기본", "haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
+MODEL_ROWS = [(k, label, [(v, MODEL_NAME[v]) for v in MODEL_CHOICES[k]])
+              for k, label in (("enrich", "정리"), ("search", "뜻으로 찾기"), ("answer", "답·비서"))]
+
+
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
                inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None, quiet: bool = False,
                lms_submissions=None) -> FastAPI:
@@ -158,7 +166,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     if background and not isinstance(enricher, RuleEnricher):   # 검색 줄: 미리 띄운 Claude(AI-12), 시험 서버에서도
         from ..adapters.claude_lane import ClaudeLane
         lane = ClaudeLane(os.path.join(data_dir, "search"), model=store.get_setting("ai_model_search", "haiku"),
-                          on_call=lambda c: store.record_ai_call(clock.now(), "search", "haiku", "search", c.get("sec"), c.get("usage"),
+                          on_call=lambda c: store.record_ai_call(clock.now(), "search", lane.model, "search", c.get("sec"), c.get("usage"),
                                                                  c.get("cost"), c.get("ok", True)))
     smart = SmartSearch(store, search, lane, clock, Outbound(store))
     graph = Graph(store, clock)
@@ -179,8 +187,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
     # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
-    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store),
-                                             on_call=lambda c: store.record_ai_call(clock.now(), "answer", None, "ask", c.get("sec"), ok=c.get("ok", True))),
+    answer_inner = answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask"), model=store.get_setting("ai_model_answer", "") or None)
+    ask = Ask(store, search, GuardedAnswerer(answer_inner, Outbound(store),
+                                             on_call=lambda c: store.record_ai_call(clock.now(), "answer", getattr(answer_inner, "model", None),
+                                                                                    "ask", c.get("sec"), ok=c.get("ok", True))),
               clock)
     ask.smart = smart
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
@@ -254,7 +264,20 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("lms_done", "LMS 제출 확인", job_lms_done, every=1800, show=lambda: bool(lmsw.token())),
         Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
+    from ..backup import FailWatch
+    bk_watch = FailWatch(store, notifier)
+
     def job_backup() -> str:
+        """백업 하나 + 실패 세기(서로 다른 날 3번 연달아 실패하면 맥 알림, FR-M3)."""
+        try:
+            note = _backup_once()
+        except Exception as e:
+            bk_watch.failed(clock.now(), f"{type(e).__name__}: {e}")
+            raise
+        bk_watch.ok()
+        return note
+
+    def _backup_once() -> str:
         """매일 3:00(놓치면 바로): 맥 안 백업 + (암호를 적어 둔 뒤면) 암호 건 바깥 사본."""
         from ..backup import local_backup, offsite_backup, password
         r = local_backup(data_dir, clock.now())
@@ -520,9 +543,27 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         today = _dt(d.year, d.month, d.day).timestamp()
         by = store.ai_calls_by_lane(today)
         st = queue.status()
+        cur = {k: store.get_setting(f"ai_model_{k}", MODEL_DEFAULT[k]) for k in MODEL_CHOICES}
         return tpl.TemplateResponse(request, "_usage.html", ctx(request, by=by, total=sum(by.values()), st=st, claude=claude_on,
+                                                                models=MODEL_ROWS, cur=cur,
                                                                 left=budget.left(), limit=budget.limit(),
                                                                 rest=ago(st["rest_until"], clock.now()).replace(" 전", "") if st["rest_until"] else ""))
+
+    @app.post("/api/settings/model", response_class=HTMLResponse)
+    def set_model(request: Request, task: str = Form(...), model: str = Form("")):
+        """⚙ 작업별 Claude 모델(FR-M5). 다시 켜지 않아도 다음 호출부터: 정리기·답하기는 값만, 검색 줄은 새로 띄움."""
+        if model not in MODEL_CHOICES.get(task, ()):
+            raise HTTPException(400, "고를 수 없는 모델이에요")
+        store.set_setting(f"ai_model_{task}", model)
+        if task == "enrich" and hasattr(ingest.enricher, "model"):
+            ingest.enricher.model = model
+        elif task == "search" and lane is not None:
+            lane.model = model
+            lane.reset()
+        elif task == "answer" and hasattr(answer_inner, "model"):
+            answer_inner.model = model or None
+        log.info("Claude 모델 바꿈: %s → %s", task, model or "기본")
+        return usage_fragment(request)
 
     @app.post("/api/queue/toggle", response_class=HTMLResponse)
     def queue_toggle(request: Request):
@@ -547,22 +588,29 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return next((c["name"] for c in store.tree() if c["id"] == sc[1]), "")
 
     @app.get("/f/search/smart", response_class=HTMLResponse)
-    def smart_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = ""):
+    def smart_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = "", site: str = ""):
         """Enter를 누른 문장 질문: Claude가 풀고 고른 결과로 바꿔 끼울 조각. 짧은 단어 검색·버려진 검색은 빈 응답(204)."""
         if not wants_claude(q) or smart.lane is None:
             return HTMLResponse("", status_code=204)
         title = scope_title(view)
         try:
-            res = smart.run(q, view=view if title else "", filt=parse_filt(since, fmt, memo))
+            res = smart.run(q, view=view if title else "", filt=parse_filt(since, fmt, memo, site))
         except Superseded:
             return HTMLResponse("", status_code=204)
         return tpl.TemplateResponse(request, "_results.html", ctx(request, res=res, q=q, scope=title, when=None, smart=True,
-                                                                 flabels=filt_labels(parse_filt(since, fmt, memo))))
+                                                                 flabels=filt_labels(parse_filt(since, fmt, memo, site))))
+
+    @app.get("/f/sites", response_class=HTMLResponse)
+    def sites_fragment(request: Request):
+        """거르기 창의 '출처': 링크가 많은 사이트 8곳(FR-S6). 링크가 없으면 빈 조각(칸이 숨음)."""
+        from collections import Counter
+        top = Counter(h for h in map(site_of, store.source_urls()) if h).most_common(8)
+        return tpl.TemplateResponse(request, "_sites.html", ctx(request, sites=top))
 
     @app.get("/f/search", response_class=HTMLResponse)
-    def search_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = ""):
+    def search_fragment(request: Request, q: str = "", view: str = "", since: str = "", fmt: str = "", memo: str = "", site: str = ""):
         title = scope_title(view)
-        filt = parse_filt(since, fmt, memo)
+        filt = parse_filt(since, fmt, memo, site)
         if filt and not q.strip():   # 거르기만: 최근 자료 중 조건에 맞는 것
             items = [it for it in store.list(limit=400, light=True) if passes(it, filt, time.time())][:60]
             res = dict(results=[dict(item=it, snippet=[], loc=None, loc_i=None) for it in items], terms=[])
@@ -769,7 +817,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         lst = backups(data_dir)
         last = float(store.get_setting("backup_at", "0") or 0)
         pw = password(bk_secrets, create=False)[0] if show_pw else None
-        return dict(n=len(lst), last=ago(last, clock.now()) if last else "아직 안 함", offsite=store.get_setting("backup_offsite") == "1",
+        fail_n, fail_note = bk_watch.state()
+        return dict(n=len(lst), last=ago(last, clock.now()) if last else "아직 안 함", fail_n=fail_n, fail_note=fail_note,
+                    offsite=store.get_setting("backup_offsite") == "1",
                     off_last=ago(float(store.get_setting("backup_offsite_at", "0") or 0), clock.now()) if store.get_setting("backup_offsite_at") else "",
                     pw=pw)
 

@@ -6,6 +6,7 @@
   옮김(iCloud가 반쯤 올린 상태로 깨지지 않게) → 최근 3개. 암호는 키체인에, 처음 한 번 화면에 보여 줌(사용자가 따로 적어 둠).
   사용자가 암호를 적어 두었다고 누르기 전엔 바깥 사본을 만들지 않음.
 - 복원: 맥 안 백업 폴더나 .dmg(암호 필요)를 빈 폴더로 풀고 자료 수를 확인.
+- 실패 알림: 서로 다른 날 3번 연달아 실패하면 맥 알림 한 번(FailWatch). 한 번이라도 되면 처음부터 다시 셈.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import time
 LOCAL_KEEP = 14
 OFFSITE_KEEP = 3
 PASS_KEY = "backup_password"
+FAIL_ALERT_DAYS = 3
 
 
 def default_offsite() -> str:
@@ -154,3 +156,38 @@ def _restore_dir(src: str, dst: str) -> None:
     shutil.copy2(os.path.join(src, "starcompass.db"), os.path.join(dst, "starcompass.db"))
     if os.path.isdir(os.path.join(src, "files")):
         shutil.copytree(os.path.join(src, "files"), os.path.join(dst, "files"), dirs_exist_ok=True)
+
+
+class FailWatch:
+    """FR-M3: 매일 백업이 서로 다른 날 FAIL_ALERT_DAYS번 연달아 실패하면 맥 알림 한 번. 같은 날 여러 번 실패해도 하루로 셈.
+    설정에 남김: backup_fail_days(실패한 날 'YYYY-MM-DD,…'), backup_fail_note(마지막 이유), backup_fail_alerted(알린 연속의 첫날)."""
+
+    def __init__(self, store, notifier=None):
+        self.store, self.notifier = store, notifier
+
+    def ok(self) -> None:
+        if self.store.get_setting("backup_fail_days", ""):
+            self.store.set_setting("backup_fail_days", "")
+            self.store.set_setting("backup_fail_note", "")
+
+    def failed(self, now: float, reason: str) -> bool:
+        """실패 기록. 이번에 알림을 보냈으면 True."""
+        from datetime import datetime
+        day = datetime.fromtimestamp(now).date().isoformat()
+        days = [d for d in self.store.get_setting("backup_fail_days", "").split(",") if d]
+        if day not in days:
+            days.append(day)
+        self.store.set_setting("backup_fail_days", ",".join(days))
+        self.store.set_setting("backup_fail_note", reason[:160])
+        if len(days) < FAIL_ALERT_DAYS or self.store.get_setting("backup_fail_alerted", "") == days[0] or not self.notifier:
+            return False
+        try:
+            self.notifier.notify("스타컴퍼스 · 백업 실패", f"{len(days)}일째 백업이 안 됐어요: {reason[:80]}", "⚙ 백업에서 확인")
+        except Exception:
+            return False
+        self.store.set_setting("backup_fail_alerted", days[0])
+        return True
+
+    def state(self) -> tuple[int, str]:
+        days = [d for d in self.store.get_setting("backup_fail_days", "").split(",") if d]
+        return len(days), self.store.get_setting("backup_fail_note", "")

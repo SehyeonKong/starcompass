@@ -3,3 +3,8 @@
   {% if claude %}<button class="pill" type="button" hx-post="/api/queue/toggle" hx-target="#usage" hx-swap="innerHTML">{{ '다시 정리' if st.paused else '정리 멈추기' }}</button>{% endif %}
 </div>
 {% if claude %}<p class="fine">정리 예산 5시간에 {{ left }}/{{ limit }}번 남음{% if st.queued %} · 대기 {{ st.queued }}개{% endif %}{% if st.waiting %} · 미룬 것 {{ st.waiting }}개{% endif %}{% if st.paused %} · 멈춤{% elif st.hold %} · {{ st.hold }}{% endif %}</p>{% endif %}
+{% if claude %}{% for key, label, opts in models %}
+<div class="lms-row model-row"><span class="fine">{{ label }}</span>
+  <div class="seg" role="group" aria-label="{{ label }} 모델">{% for v, name in opts %}<button type="button" aria-pressed="{{ 'true' if cur[key] == v else 'false' }}" hx-post="/api/settings/model" hx-vals='{"task": "{{ key }}", "model": "{{ v }}"}' hx-target="#usage" hx-swap="innerHTML">{{ name }}</button>{% endfor %}</div>
+</div>{% endfor %}
+<p class="fine dim">Sonnet·Opus는 더 꼼꼼하지만 구독 사용량을 더 써요. 답·비서는 묻기·브리핑·회고·준비 계획, 기본 = Claude Code에서 고른 모델</p>{% endif %}
