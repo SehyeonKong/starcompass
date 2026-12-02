@@ -134,7 +134,7 @@
     if (viewKey === undefined) viewKey = scope ? scope.view : '';
     else if (!viewKey) setScope(null);
     lastQ = q; browseView = viewKey || '';
-    var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '');
+    var url = '/f/search?q=' + encodeURIComponent(q) + (viewKey ? '&view=' + encodeURIComponent(viewKey) : '') + filtQS();
     $('results').dataset.loaded = '1';
     htmx.ajax('GET', url, { target: '#results', swap: 'innerHTML' });
     homeBtn();
@@ -148,6 +148,51 @@
     runSearch('');
     $('find-scroll').scrollTop = 0;
     find.focus();
+  }
+  // 거르기(FR-S6): 기간·형식·메모 있음. 단어 검색·뜻으로 찾기 모두에. 켜져 있으면 버튼에 점
+  var filt = { since: '', fmt: '', memo: '' };
+  function filtQS() {
+    return ['since', 'fmt', 'memo'].map(function (k) { return filt[k] ? '&' + k + '=' + encodeURIComponent(filt[k]) : ''; }).join('');
+  }
+  function filtOn() { return !!(filt.since || filt.fmt || filt.memo); }
+  function filtSync() {
+    document.querySelectorAll('#filt-pop [data-f]').forEach(function (g) {
+      g.querySelectorAll('[data-v]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === filt[g.dataset.f])); });
+    });
+    $('filt-btn').classList.toggle('on', filtOn());
+  }
+  $('filt-btn').addEventListener('click', function (e) {
+    e.stopPropagation();
+    var p = $('filt-pop'); p.hidden = !p.hidden; $('filt-btn').setAttribute('aria-expanded', String(!p.hidden));
+  });
+  $('filt-pop').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-v]'); if (!b) return;
+    filt[b.closest('[data-f]').dataset.f] = b.dataset.v; filtSync();
+    runSearch(find.value.trim());
+  });
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-filt-clear]')) { filt = { since: '', fmt: '', memo: '' }; filtSync(); runSearch(find.value.trim()); return; }
+    var p = $('filt-pop');
+    if (!p.hidden && !e.target.closest('#filt-pop') && !e.target.closest('#filt-btn')) { p.hidden = true; $('filt-btn').setAttribute('aria-expanded', 'false'); }
+  });
+  // 뜻으로 찾기(Enter만): 단어 검색 결과를 먼저 보이고, Claude가 풀고 고른 결과로 바꿔 끼움. 새 검색이 오면 앞 것은 버림
+  var smartN = 0;
+  function smartSearch(q) {
+    if (!q) return;
+    var n = ++smartN, view = scope ? scope.view : '';
+    var wait = setTimeout(function () {
+      if (n !== smartN) return;
+      var w = document.createElement('p'); w.className = 'smart-h wait'; w.innerHTML = '<span class="smart-dot" aria-hidden="true"></span>Claude가 고르는 중';
+      var box = $('results'); if (box && !box.querySelector('.smart-h')) box.prepend(w);
+    }, 400);
+    fetch('/f/search/smart?q=' + encodeURIComponent(q) + (view ? '&view=' + encodeURIComponent(view) : '') + filtQS()).then(function (r) {
+      clearTimeout(wait);
+      if (r.status !== 200) { var w = $('results').querySelector('.smart-h.wait'); if (w) w.remove(); return null; }
+      return r.text();
+    }).then(function (html) {
+      if (html === null || html === undefined || n !== smartN || q !== lastQ) return;
+      var box = $('results'); box.innerHTML = html; htmx.process(box);
+    }).catch(function () { clearTimeout(wait); });
   }
   var askedQ = '';
   function askClaude(q, force) {   // 부탁이면(또는 ✦) 구독 Claude가 내 자료를 근거로 답함
@@ -165,7 +210,9 @@
     homeBtn();
   });
   find.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); }
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+      clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); smartSearch(find.value.trim());
+    }
     if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
   });
   $('find-home').addEventListener('click', resetFind);

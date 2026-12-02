@@ -556,3 +556,19 @@ body.list-open .map-cats { opacity: 0.35; }
 .clip.lock[aria-pressed="true"] { color: var(--accent); }
 .clip.lock[aria-pressed="false"] .shackle { transform: translateX(2.5px) translateY(-1px); }
 .field.hero:has(.lock[aria-pressed="true"]) { border-color: rgba(242,196,109,0.35); }
+
+/* 뜻으로 찾기: Claude가 고른 결과 · 관련 낮음 접기 */
+.smart-h { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+.smart-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.smart-h.wait .smart-dot { animation: smartPulse 1.2s ease-in-out infinite; }
+@keyframes smartPulse { 50% { opacity: .25; } }
+details.low { margin-top: 14px; } details.low > summary { cursor: pointer; list-style: none; margin: 0 4px 8px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+details.low > summary::-webkit-details-marker { display: none; }
+
+/* 거르기(FR-S6) */
+.filt-pop { position: absolute; right: 0; top: calc(100% + 8px); width: min(calc(360px * var(--fs)), calc(100vw - 32px)); z-index: 30; display: flex; flex-direction: column; gap: 8px; }
+.seg.wrap { flex-wrap: wrap; height: auto; border-radius: 18px; }
+#filt-btn.on { color: var(--accent); }
+#filt-btn.on::after { content: ""; position: absolute; top: 8px; right: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+#filt-btn { position: relative; }
+.filt-h { margin: 0 4px 10px; font-size: calc(12px * var(--fs)); color: var(--t3); }

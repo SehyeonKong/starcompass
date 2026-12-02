@@ -316,8 +316,8 @@ def parse_view(view: str) -> tuple[str, int] | None:
 class Search:
     store: Store
 
-    def run(self, q: str, limit: int = 40, view: str = "") -> dict:
-        """view('cat:N'·'sub:N')를 주면 그 대분류·소분류 안에서만 찾음."""
+    def run(self, q: str, limit: int = 40, view: str = "", filt: dict | None = None) -> dict:
+        """view('cat:N'·'sub:N')를 주면 그 대분류·소분류 안에서만 찾음. filt: 기간·형식·메모 있음(FR-S6)."""
         scope = parse_view(view)
         terms = terms_of(q)
         if not terms:
@@ -343,6 +343,9 @@ class Search:
                 seen = {it["id"] for it in items}
         if scope:
             items = [it for it in items if it[scope[0]] == scope[1]]
+        if filt:
+            now = time.time()
+            items = [it for it in items if passes(it, filt, now)]
         scored = []
         for it in items:
             fields = [(normalize(it["title"]), W_TITLE), (normalize(" ".join(it["tags"])), W_TAGS), (normalize(it["summary"] or ""), W_SUMMARY),
@@ -376,6 +379,64 @@ class Search:
             c, s = self.store.sub_path(sid)
             subs.append(f"{c} › {s}")
         return dict(q=q, terms=terms, results=results, related_subs=subs)
+
+
+FMT_GROUPS = {   # 거르기(FR-S6·S15): 화면의 형식 버튼 → 파일 끝
+    "pdf": (".pdf",), "hwp": (".hwp", ".hwpx"), "ppt": (".pptx", ".ppt", ".key"), "xls": (".xlsx", ".xlsm", ".xls", ".csv", ".numbers"),
+    "photo": (".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp", ".tif", ".tiff"),
+}
+FMT_LABEL = {"doc": "문서", "pdf": "PDF", "hwp": "한글", "ppt": "PPT", "xls": "엑셀", "photo": "사진", "link": "링크", "memo": "메모"}
+SINCE_LABEL = {"7": "1주", "30": "1달", "365": "1년"}
+
+
+def parse_filt(since: str = "", fmt: str = "", memo: str = "") -> dict:
+    f = {}
+    if since in SINCE_LABEL:
+        f["since_days"] = int(since)
+    if fmt in FMT_LABEL:
+        f["fmt"] = fmt
+    if memo in ("1", "true"):
+        f["memo"] = True
+    return f
+
+
+def filt_labels(f: dict) -> list[str]:
+    out = []
+    if f.get("since_days"):
+        out.append("최근 " + SINCE_LABEL[str(f["since_days"])])
+    if f.get("fmt"):
+        out.append(FMT_LABEL[f["fmt"]])
+    if f.get("memo"):
+        out.append("메모 있음")
+    return out
+
+
+def passes(it: dict, f: dict, now: float) -> bool:
+    if f.get("since_days") and it["created_at"] < now - f["since_days"] * 86400:
+        return False
+    if f.get("memo") and not (it.get("note") or "").strip():
+        return False
+    fmt = f.get("fmt")
+    if fmt:
+        name = (it.get("file_name") or "").lower()
+        if fmt == "link":
+            return it["kind"] == KIND_LINK
+        if fmt == "memo":
+            return it["kind"] == KIND_NOTE
+        if fmt == "doc":
+            return it["kind"] == KIND_FILE and not name.endswith(FMT_GROUPS["photo"])
+        return name.endswith(FMT_GROUPS[fmt])
+    return True
+
+
+def clean_cites(text: str, n_docs: int, n_evs: int) -> str:
+    """답 속 [n]·[En] 중 실제로 넘긴 자료·일정 번호가 아닌 것은 지움(FR-S5)."""
+    def fix(m):
+        tag = m.group(1)
+        k = int(tag[1:]) if tag.startswith("E") else int(tag)
+        ok = 1 <= k <= (n_evs if tag.startswith("E") else n_docs)
+        return m.group(0) if ok else ""
+    return re.sub(r"\[(E?\d+)\]", fix, text or "")
 
 
 def locate(it: dict, terms: list[str]) -> int | None:
@@ -818,11 +879,22 @@ class Ask:
 
     def __post_init__(self):
         self.jobs: dict[str, dict] = {}
+        self.smart = None          # 뜻으로 찾기(SmartSearch): 문장 질문이면 Claude가 고른 자료를 근거로(§6.5-3)
 
     # 근거 고르기: 자료(비공개 빼고) + 일정(LMS 과제 설명 포함)
     def gather(self, q: str, view: str = "") -> tuple[list[dict], list[dict]]:
         items = []
-        for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
+        rows = None
+        if self.smart is not None and getattr(self.smart, "lane", None) is not None:
+            from .smart_search import Superseded, wants_claude
+            if wants_claude(q):
+                try:
+                    sr = self.smart.run(q, view=view)
+                    if sr.get("mode") == "claude" and sr["results"]:
+                        rows = sr["results"]
+                except Superseded:
+                    rows = None
+        for r in rows if rows is not None else self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
             if not r["item"]["private"] and len(items) < MAX_ITEMS:
                 items.append(dict(r["item"], loc_i=r.get("loc_i"), loc=r.get("loc")))   # 쪽·슬라이드 위치(출처가 그리로 감)
         terms = terms_of(q)
@@ -903,8 +975,8 @@ class Ask:
                          prompt=self.item_prompt(it, question), system=ITEM_SYSTEM)
 
     def start(self, q: str, submit, view: str = "") -> str:
-        items, events = self.gather(q, view)
-        return self._new(q, submit, mode="find", docs=items, evs=events, prompt=self.prompt(q, items, events), system=ASK_SYSTEM)
+        """근거 모으기(Claude 고르기를 기다릴 수 있음)도 뒤 작업에서 → 요청은 바로 돌아감."""
+        return self._new(q, submit, mode="find", docs=[], evs=[], prompt=None, system=ASK_SYSTEM, view=view)
 
     def _new(self, q: str, submit, **kw) -> str:
         jid = secrets.token_hex(6)
@@ -920,11 +992,16 @@ class Ask:
         if not job:
             return
         try:
+            if job["prompt"] is None:        # 찾기 칸 부탁: 여기서 근거를 모음
+                items, events = self.gather(job["q"], job.get("view", ""))
+                job["docs"], job["evs"], job["prompt"] = items, events, self.prompt(job["q"], items, events)
+
             def on_text(t: str) -> None:
                 job["text"] += t
             final = self.answerer.answer(job["system"], job["prompt"], on_text)
             if final and len(final) >= len(job["text"]):
                 job["text"] = final
+            job["text"] = clean_cites(job["text"], len(job["docs"]), len(job["evs"]))   # 실제로 보낸 것만 가리키게(FR-S5)
             job["status"] = "done"
             if job.get("on_done"):   # 비서 대화: 끝나면 대화 기록에 남김
                 try:
