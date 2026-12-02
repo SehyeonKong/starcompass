@@ -149,3 +149,18 @@ def test_parse_json_result_shapes():
     with pytest.raises(LLMError) as e2:
         parse_json_result("", "Invalid API key · Please run /login", 1, 0.1)
     assert not isinstance(e2.value, RateLimited)
+
+
+def test_real_subscription_limit_message():
+    """SP-1(2026-12-02 실제로 만남): 구독 5시간 한도 문구 → RateLimited, 다시 될 시각까지 쉼."""
+    from datetime import datetime
+    from starcompass.adapters.claude_cli import reset_time
+    msg = "You've hit your 5-hour limit · resets 1:10am (Asia/Seoul) · out of usage credits"
+    now = datetime(2026, 12, 1, 22, 20).timestamp()
+    out = json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": msg})
+    with pytest.raises(RateLimited) as e:
+        parse_json_result(out, "", 1, 1.0, now=now)
+    assert e.value.until == datetime(2026, 12, 2, 1, 10).timestamp()
+    assert reset_time("resets 5pm", datetime(2026, 12, 2, 9, 0).timestamp()) == datetime(2026, 12, 2, 17, 0).timestamp()
+    assert reset_time("weekly limit · resets Dec 5, 9am", now) == datetime(2026, 12, 5, 9, 0).timestamp()
+    assert reset_time("no time here", now) is None
