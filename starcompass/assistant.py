@@ -180,6 +180,21 @@ class Briefing:
         raw = self.store.get_setting(self.key(kind))
         return json.loads(raw) if raw else None
 
+    def weeklies(self) -> list[dict]:
+        """다 만든 주간 회고들(최근 주 먼저) — 일요일·월요일이 지나도 다시 보기(사용자 요청 12/02)."""
+        out = []
+        for k in self.store.setting_keys("brief:weekly:"):
+            try:
+                cur = json.loads(self.store.get_setting(k) or "")
+                mon = _dt.strptime(k.rsplit(":", 1)[1], "%Y-%m-%d").date()
+            except (ValueError, TypeError):
+                continue
+            if cur.get("status") != "done" or not cur.get("text"):
+                continue
+            sun = mon + _td(days=6)
+            out.append({**cur, "kind": "weekly", "mon": mon.isoformat(), "week": f"{mon.month}.{mon.day} – {sun.month}.{sun.day}"})
+        return out
+
     def needs(self, kind: str) -> bool:
         """저절로 만들 차례인지: 아직 없거나, 만들다 멈춘 것."""
         cur = self.get(kind)

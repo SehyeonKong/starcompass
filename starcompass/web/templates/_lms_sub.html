@@ -1,0 +1,21 @@
+{# ⚙ LMS: 제출 확인(무들 앱 통로). 비밀번호는 LMS에만 보내고 저장하지 않음 #}
+{% if lw.on %}
+<div class="lms-row lms-sub">
+  <span class="fine">제출 확인 켜짐{% if lw.last %} · {{ lw.last|md }} · {{ lw.note }}{% endif %}</span>
+  <button class="pill" type="button" hx-post="/api/lms/check" hx-target="#lms-sub" hx-swap="innerHTML">확인</button>
+  <button class="pill" type="button" hx-post="/api/lms/logout" hx-target="#lms-sub" hx-swap="innerHTML">끊기</button>
+</div>
+{% if err %}<p class="fine warn">{{ err }}</p>{% endif %}
+{% else %}
+<form class="lms-login" hx-post="/api/lms/login" hx-target="#lms-sub" hx-swap="innerHTML" hx-disabled-elt="find button">
+  <p class="fine">제출한 과제·응시한 퀴즈·다 본 영상을 저절로 ‘끝냄’으로 해요. LMS 로그인 한 번(비밀번호는 저장하지 않고, 받은 열쇠만 맥 키체인에){% if lw.note %} · {{ lw.note }}{% endif %}</p>
+  <div class="lms-row">
+    <label class="sr" for="lms-user">LMS 아이디</label>
+    <input id="lms-user" name="username" autocomplete="username" placeholder="LMS 아이디(학번)">
+    <label class="sr" for="lms-pass">비밀번호</label>
+    <input id="lms-pass" name="password" type="password" autocomplete="current-password" placeholder="비밀번호">
+    <button class="pill" type="submit">연결</button>
+  </div>
+  {% if err %}<p class="fine warn">{{ err }}</p>{% endif %}
+</form>
+{% endif %}

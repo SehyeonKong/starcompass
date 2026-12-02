@@ -1462,7 +1462,7 @@
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false, firstDrawn = false;
     var hoverReq = null, hovered = -1, hoverCat = -1;
-    var newcomer = null, nextNew = 14;
+    var newcomer = null, nextNew = 14, background = !!opts.background, skipped = 0;
     var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3(), labelsOn = opts.labels !== false;
 
     function setPositions(m) {
@@ -1763,11 +1763,77 @@
       else do { i = Math.floor(nrand() * M.real); tries++; } while ((!typeOn[M.items[i].type]) && tries < 20);
       if (newcomer) { aVis[newcomer.i] = typeOn[M.items[newcomer.i].type] ? 1 : 0; }
       if (forced != null) { aVis[i] = 0; geom.attributes.aVis.needsUpdate = true; }   // 날아오는 동안 제자리는 비워 둠
+      if (newcomer && newcomer.trail) fadeTrail(newcomer.trail);
       var end = new T.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
-      var dir = end.clone(); if (dir.lengthSq() < 1) dir.set(0, 0, 1); dir.normalize();
-      var start = end.clone().addScaledVector(dir, 34).add(new T.Vector3(0, 14, 0));
       ngeom.attributes.aType.array[0] = M.items[i].type; ngeom.attributes.aType.needsUpdate = true;
-      newcomer = { i: i, start: start, end: end, t0: t, dur: 1.4 };
+      if (forced == null || reduced) {   // 예시 화면(또는 움직임 줄이기): 짧게 곧장
+        var dir = end.clone(); if (dir.lengthSq() < 1) dir.set(0, 0, 1); dir.normalize();
+        var start = end.clone().addScaledVector(dir, 34).add(new T.Vector3(0, 14, 0));
+        newcomer = { i: i, start: start, end: end, t0: t, dur: reduced ? 0.4 : 1.4 };
+        return;
+      }
+      // 실제로 넣은 자료: 궤도 바깥에서 자기 행성으로 날아와 둘레를 세 바퀴 돌고, 다른 자료처럼 위성 무리로 들어감(사용자 요청 12/02)
+      var ci = M.items[i].cat, c = M.cats[ci], C = c.center;
+      var outR = (M.geo && M.geo.Rmax ? M.geo.Rmax : C.length() + 30) * 1.2 + 26;
+      var d = new T.Vector3(C.x, 0, C.z); if (d.lengthSq() < 1) d.set(0, 0, 1); d.normalize();
+      var st = d.clone().multiplyScalar(outR).addScaledVector(new T.Vector3(-d.z, 0, d.x), outR * 0.4).add(new T.Vector3(0, outR * 0.25, 0));
+      var r1 = Math.max(1.2, end.distanceTo(C)), r0 = Math.max(r1 * 1.7, isSolar ? (c.body || 1) * 3.4 : 7);
+      var qq = isSolar && c.q ? c.q.clone() : new T.Quaternion();
+      var rel = st.clone().sub(C).applyQuaternion(qq.clone().invert());
+      newcomer = { i: i, live: true, ci: ci, start: st, q: qq, r0: r0, r1: r1, th0: Math.atan2(rel.z, rel.x), t0: t, dur: 7,
+                   trail: makeTrail(new T.Color(catTint(ci))) };
+    }
+    var NT = 56, _np = new T.Vector3(), _na = new T.Vector3();
+    function makeTrail(col) {   // 지나온 길: 앞은 밝고 뒤로 갈수록 사라지는 가는 꼬리(더하기 섞기라 까만 쪽은 안 보임)
+      var g = new T.BufferGeometry(), cs = new Float32Array(NT * 3);
+      for (var q = 0; q < NT; q++) {
+        var f = Math.pow(1 - q / (NT - 1), 1.6), w = Math.max(0, 1 - q / 6) * 0.5;
+        cs[q * 3] = (col.r * (1 - w) + w) * f; cs[q * 3 + 1] = (col.g * (1 - w) + w) * f; cs[q * 3 + 2] = (col.b * (1 - w) + w) * f;
+      }
+      g.setAttribute('position', new T.BufferAttribute(new Float32Array(NT * 3), 3));
+      g.setAttribute('color', new T.BufferAttribute(cs, 3));
+      var m = new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, blending: T.AdditiveBlending });
+      var l = new T.Line(g, m); l.frustumCulled = false; l.renderOrder = 7; l.visible = false;
+      content.add(l);
+      return { line: l, n: 0 };
+    }
+    function pushTrail(tr, p) {
+      var a = tr.line.geometry.attributes.position.array;
+      if (!tr.n) { for (var q = 0; q < NT; q++) { a[q * 3] = p.x; a[q * 3 + 1] = p.y; a[q * 3 + 2] = p.z; } tr.line.visible = true; }
+      else { a.copyWithin(3, 0, (NT - 1) * 3); a[0] = p.x; a[1] = p.y; a[2] = p.z; }
+      tr.n++; tr.line.geometry.attributes.position.needsUpdate = true;
+    }
+    function fadeTrail(tr) {
+      var m = tr.line.material, o = m.opacity;
+      addFx(0.8, function (k) { m.opacity = o * (1 - k); }, function () { content.remove(tr.line); tr.line.geometry.dispose(); m.dispose(); });
+    }
+    function trap(u, a) {   // 처음·끝만 부드럽게 빨라지고 느려지는 진행(가운데는 같은 빠르기)
+      var v = 1 / (1 - a);
+      if (u < a) return 0.5 * v * u * u / a;
+      if (u < 1 - a) return v * (u - a / 2);
+      return 1 - 0.5 * v * (1 - u) * (1 - u) / a;
+    }
+    function orbitPt(nc, th, r, out) {
+      out.set(Math.cos(th) * r, Math.sin(th * 1.5) * r * 0.06, Math.sin(th) * r).applyQuaternion(nc.q);
+      return out.add(M.cats[nc.ci].center);
+    }
+    var K1 = 0.27, K2 = 0.86, TURNS = 3;
+    function newcomerAt(nc, k) {
+      if (k < K1) {   // 다가오기: 살짝 휘어서
+        var u = easeInOut(k / K1);
+        orbitPt(nc, nc.th0, nc.r0, _na);
+        _np.copy(nc.start).lerp(_na, u);
+        _np.y += Math.sin(Math.PI * u) * nc.r0 * 0.8;
+        return _np;
+      }
+      if (k < K2) {   // 세 바퀴: 돌수록 안쪽으로
+        var w = (k - K1) / (K2 - K1), th = nc.th0 + trap(w, 0.18) * TURNS * Math.PI * 2;
+        return orbitPt(nc, th, nc.r0 + (nc.r1 - nc.r0) * easeInOut(w), _np);
+      }
+      var e = easeInOut((k - K2) / (1 - K2)), i = nc.i;   // 자리 잡기: 위성 무리 속 제자리로
+      orbitPt(nc, nc.th0 + TURNS * Math.PI * 2, nc.r1, _np);
+      _na.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      return _np.lerp(_na, e);
     }
 
     function renderFrame() {
@@ -1791,12 +1857,14 @@
       lastT = now;
       var idle = t - lastInteract > 60;
       frameNo++;
-      if (idle && (frameNo & 1)) { t += dt; return; }
-      if (idle) dt *= 2;
+      var busy = anim || mixAnim || newcomer || fx.length || drag;
+      var every = busy ? 1 : background ? (idle ? 4 : 2) : (idle ? 2 : 1);   // 배경 30fps(가만히 15), 지도 탭 60fps(가만히 30)
+      if (every > 1 && frameNo % every) { skipped += dt; return; }
+      dt = Math.min(0.4, dt + skipped); skipped = 0;
       t += dt;
 
       if (anim) {
-        var k = clamp((t - anim.t0) / anim.dur, 0, 1), e = easeOut(k);
+        var k = clamp((t - anim.t0) / anim.dur, 0, 1), e = (anim.ease || easeOut)(k);
         cam.yaw = anim.from.yaw + (anim.to.yaw - anim.from.yaw) * e;
         cam.pitch = anim.from.pitch + (anim.to.pitch - anim.from.pitch) * e;
         cam.dist = anim.from.dist + (anim.to.dist - anim.from.dist) * e;
@@ -1874,8 +1942,9 @@
 
       if (!reduced && !newcomer && t > nextNew && !focused && !opts.data.live) startNewcomer();   // 실제 앱(live)에선 가짜 새 자료 없음
       if (newcomer) {
-        var nk = clamp((t - newcomer.t0) / newcomer.dur, 0, 1), ne = easeOut(nk);
-        var np = newcomer.start.clone().lerp(newcomer.end, ne);
+        var nk = clamp((t - newcomer.t0) / newcomer.dur, 0, 1);
+        var np = newcomer.live ? newcomerAt(newcomer, nk) : newcomer.start.clone().lerp(newcomer.end, easeOut(nk));
+        if (newcomer.trail) pushTrail(newcomer.trail, np);
         var na = ngeom.attributes.position.array; na[0] = np.x; na[1] = np.y; na[2] = np.z;
         ngeom.attributes.position.needsUpdate = true;
         ngeom.attributes.aVis.array[0] = 1; ngeom.attributes.aVis.needsUpdate = true;
@@ -1883,6 +1952,8 @@
           flash[newcomer.i] = 1;
           aVis[newcomer.i] = typeOn[M.items[newcomer.i].type] ? 1 : 0; geom.attributes.aVis.needsUpdate = true;
           ngeom.attributes.aVis.array[0] = 0; ngeom.attributes.aVis.needsUpdate = true;
+          if (newcomer.live) ripple(subCenter(M.items[newcomer.i].sub), 0.3, 2.8, newcomer.ci, 1.2, 0);   // 들어가며 가는 고리 하나
+          if (newcomer.trail) fadeTrail(newcomer.trail);
           if (opts.onNew) opts.onNew(info(newcomer.i));
           newcomer = null; nextNew = t + 26;
         }
@@ -2073,6 +2144,7 @@
         return false;
       },
       setLabels: function (on) { labelsOn = !!on; },
+      setBackground: function (on) { background = !!on; },
       snapshot: function () {   // 다시 그리기 전 자리(새 지도가 여기서 이어서 움직임)
         var cs = {}, ss = {};
         M.cats.forEach(function (c) { if (c.id != null) cs[c.id] = { orbitR: c.morph ? c.morph.r1 : c.orbitR, ang: c.ang }; });
@@ -2082,7 +2154,10 @@
       vanish: function (what, dest) {   // 지운 분류가 사그라드는 동안 기다렸다가 끝나면 알려 줌
         return new Promise(function (resolve) {
           if (reduced) { resolve(); return; }
-          var dur = 1.3, gi, di, done = function () { setTimeout(resolve, 60); };
+          var dur = 1.3, camDur = 2.4, gi, di, done = function () { setTimeout(resolve, 60); };
+          quietDeselect(); focused = false; focusedCat = -1; itemView = null; subView = null; touch();
+          animateTo({ yaw: cam.yaw + 0.3, pitch: V.pitch, dist: V.dist, target: new T.Vector3() }, camDur);
+          anim.ease = easeInOut;
           if (what && what.cat != null && (gi = catIdx(what.cat)) >= 0) {
             var co = catObjs(gi);
             grow(co.objs, co.labels, co.trails, -1, dur);
@@ -2090,7 +2165,7 @@
             di = dest && dest.cat != null ? catIdx(dest.cat) : -1;
             var to = di >= 0 ? catCenter(di) : function () { return new T.Vector3(); };
             moveItems(M.cats[gi].items.slice(), function (i) { return M.items[i].posA; }, function () { return to(); }, dur * 0.95, 0.1);
-            addFx(dur, function () {}, done);
+            addFx(Math.max(dur, camDur), function () {}, done);   // 카메라가 다 물러난 뒤 다시 그림
           } else if (what && what.sub != null && (gi = subIdx(what.sub)) >= 0) {
             var so = subObjs(gi);
             grow(so.objs, so.labels, so.trails, -1, dur * 0.85);
@@ -2098,7 +2173,7 @@
             di = dest && dest.sub != null ? subIdx(dest.sub) : -1;
             var tos = di >= 0 ? subCenter(di) : catCenter(M.subs[gi].cat);
             moveItems(M.subs[gi].items.slice(), function (i) { return M.items[i].posA; }, function () { return tos(); }, dur * 0.85, 0.1);
-            addFx(dur, function () {}, done);
+            addFx(Math.max(dur, camDur), function () {}, done);
           } else resolve();
         });
       },
