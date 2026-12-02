@@ -164,6 +164,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
     # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
     ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store)), clock)
+    ask.smart = smart
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
     # 비서: 마감 알림(맥 알림 센터) · 아침 브리핑 · 주간 회고 · 마감 준비 · 비서 창

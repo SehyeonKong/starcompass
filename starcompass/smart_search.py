@@ -72,6 +72,7 @@ class SmartSearch:
         self._current = None
         self._lock = threading.Lock()
         self._gen = 0
+        self._inflight: dict[tuple, threading.Event] = {}     # 같은 질문이 도는 중이면 기다렸다 같이 씀(검색 결과 + 답 근거)
 
     def run(self, q: str, view: str = "", filt: dict | None = None) -> dict:
         q = " ".join(q.split())[:300]
@@ -81,6 +82,25 @@ class SmartSearch:
         hit = self._cache.get(key)
         if hit and now - hit[0] < CACHE_SEC:
             return dict(hit[1], cached=True)
+        with self._lock:
+            ev = self._inflight.get(key)
+            mine = ev is None
+            if mine:
+                ev = self._inflight[key] = threading.Event()
+        if not mine:                          # 같은 질문이 이미 도는 중 → 끝나길 기다려 그 결과를
+            ev.wait(30)
+            hit = self._cache.get(key)
+            if hit:
+                return dict(hit[1], cached=True)
+            raise Superseded()
+        try:
+            return self._run_once(q, view, filt, key, now)
+        finally:
+            with self._lock:
+                self._inflight.pop(key, None)
+            ev.set()
+
+    def _run_once(self, q: str, view: str, filt: dict, key: tuple, now: float) -> dict:
         word = self.search.run(q, limit=CAND_MAX, view=view, filt=filt)
         if not (self.lane and self.lane.available()):
             return dict(word, mode="word", note="지금은 단어 검색만(Claude 쉬는 중)", low=[], private=[])

@@ -429,6 +429,16 @@ def passes(it: dict, f: dict, now: float) -> bool:
     return True
 
 
+def clean_cites(text: str, n_docs: int, n_evs: int) -> str:
+    """답 속 [n]·[En] 중 실제로 넘긴 자료·일정 번호가 아닌 것은 지움(FR-S5)."""
+    def fix(m):
+        tag = m.group(1)
+        k = int(tag[1:]) if tag.startswith("E") else int(tag)
+        ok = 1 <= k <= (n_evs if tag.startswith("E") else n_docs)
+        return m.group(0) if ok else ""
+    return re.sub(r"\[(E?\d+)\]", fix, text or "")
+
+
 def locate(it: dict, terms: list[str]) -> int | None:
     """쪽·슬라이드·시트로 나뉜 문서에서 낱말이 처음 나오는 부분의 번호(FR-S13). 본문 앞 2만 자 안에서만."""
     locs = it.get("locs") or []
@@ -869,11 +879,22 @@ class Ask:
 
     def __post_init__(self):
         self.jobs: dict[str, dict] = {}
+        self.smart = None          # 뜻으로 찾기(SmartSearch): 문장 질문이면 Claude가 고른 자료를 근거로(§6.5-3)
 
     # 근거 고르기: 자료(비공개 빼고) + 일정(LMS 과제 설명 포함)
     def gather(self, q: str, view: str = "") -> tuple[list[dict], list[dict]]:
         items = []
-        for r in self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
+        rows = None
+        if self.smart is not None and getattr(self.smart, "lane", None) is not None:
+            from .smart_search import Superseded, wants_claude
+            if wants_claude(q):
+                try:
+                    sr = self.smart.run(q, view=view)
+                    if sr.get("mode") == "claude" and sr["results"]:
+                        rows = sr["results"]
+                except Superseded:
+                    rows = None
+        for r in rows if rows is not None else self.search.run(q, limit=MAX_ITEMS * 2, view=view)["results"]:
             if not r["item"]["private"] and len(items) < MAX_ITEMS:
                 items.append(dict(r["item"], loc_i=r.get("loc_i"), loc=r.get("loc")))   # 쪽·슬라이드 위치(출처가 그리로 감)
         terms = terms_of(q)
@@ -954,8 +975,8 @@ class Ask:
                          prompt=self.item_prompt(it, question), system=ITEM_SYSTEM)
 
     def start(self, q: str, submit, view: str = "") -> str:
-        items, events = self.gather(q, view)
-        return self._new(q, submit, mode="find", docs=items, evs=events, prompt=self.prompt(q, items, events), system=ASK_SYSTEM)
+        """근거 모으기(Claude 고르기를 기다릴 수 있음)도 뒤 작업에서 → 요청은 바로 돌아감."""
+        return self._new(q, submit, mode="find", docs=[], evs=[], prompt=None, system=ASK_SYSTEM, view=view)
 
     def _new(self, q: str, submit, **kw) -> str:
         jid = secrets.token_hex(6)
@@ -971,11 +992,16 @@ class Ask:
         if not job:
             return
         try:
+            if job["prompt"] is None:        # 찾기 칸 부탁: 여기서 근거를 모음
+                items, events = self.gather(job["q"], job.get("view", ""))
+                job["docs"], job["evs"], job["prompt"] = items, events, self.prompt(job["q"], items, events)
+
             def on_text(t: str) -> None:
                 job["text"] += t
             final = self.answerer.answer(job["system"], job["prompt"], on_text)
             if final and len(final) >= len(job["text"]):
                 job["text"] = final
+            job["text"] = clean_cites(job["text"], len(job["docs"]), len(job["evs"]))   # 실제로 보낸 것만 가리키게(FR-S5)
             job["status"] = "done"
             if job.get("on_done"):   # 비서 대화: 끝나면 대화 기록에 남김
                 try:

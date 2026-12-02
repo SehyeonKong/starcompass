@@ -129,3 +129,27 @@ def test_smart_endpoint(tmp_path):
         app.state.smart.lane = FakeLane([parse(), lambda: "0"])
         html = c.get("/f/search/smart", params={"q": "예전 광고 캠페인 사례"}).text
         assert "Claude가 고름" in html and "나이키" in html
+
+
+def test_answer_uses_claude_picks_and_cites_only_real(tmp_path):
+    from starcompass.services import clean_cites
+    assert clean_cites("레고 [2] 나이키 [5] 일정 [E1] [E3]", 3, 1) == "레고 [2] 나이키  일정 [E1] "
+
+    class Ans:
+        prompts = []
+
+        def answer(self, system, prompt, on_text):
+            Ans.prompts.append(prompt)
+            return "레고 사례예요 [1] 그리고 [9]"
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False, answerer=Ans())
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        ing = app.state.ingest
+        lego = ing.add_text("레고 팬 커뮤니티로 브랜드 부활")
+        ing.add_text("브랜드 회의 메모 커뮤니티 운영")
+        app.state.smart.lane = FakeLane([parse(keywords=["레고", "커뮤니티"]), lambda: "1"])
+        q = "팬들이랑 회사를 살린 브랜드 커뮤니티 사례 정리해줘"
+        jid = c.post("/api/ask", data={"q": q, "force": 1}).json()["id"]
+        html = c.get(f"/f/answer/{jid}").text
+    assert '<자료 번호="1"' in Ans.prompts[-1] and "레고" in Ans.prompts[-1].split('<자료 번호="1"')[1][:200]
+    assert '<자료 번호="2"' not in Ans.prompts[-1]                       # Claude가 고른 것만 근거로
+    assert "[9]" not in html and 'data-cite="1"' in html
