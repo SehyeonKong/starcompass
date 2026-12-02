@@ -47,3 +47,10 @@ def test_phone_hides_map_tab(tmp_path, monkeypatch):
         assert 'class="phone"' in html and 'id="t-map" class="no-phone"' in html
     css = open("starcompass/web/static/app.css", encoding="utf-8").read()
     assert "body.phone .no-phone" in css and "repeat(4, 1fr)" in css
+
+
+def test_phone_calendar_starts_below_notch():
+    css = open("starcompass/web/static/app.css", encoding="utf-8").read()
+    phone = css[css.index("@media (max-width: 560px)"):]
+    assert "#p-cal { top: calc(112px + env(safe-area-inset-top))" in phone.replace("#p-find, #p-check, ", "")   # #p-cal top:112px 고정이 폰 규칙을 이기던 문제
+    assert ".ev-add input { flex: 1; min-width: 0;" in css                                                # 입력칸이 + 버튼을 밀어내지 않게
