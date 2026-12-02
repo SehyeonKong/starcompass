@@ -90,6 +90,19 @@ def password(secrets_store, create: bool = True) -> tuple[str | None, bool]:
     return pw, True
 
 
+def image_mb(folder: str) -> int:
+    """암호 이미지 크기(MB): 안에 들어갈 것 × 1.25 + 16MB. hdiutil이 -srcfolder로 어림하게 두면 암호를 걸 때 작게 잡아
+    DB 70MB쯤부터 '남은 공간 없음'으로 실패함(12/03 회귀, 자료 2,000개). 압축(UDZO)하니 빈 곳은 결과 크기에 거의 안 들어감."""
+    total = 0
+    for root, _dirs, files in os.walk(folder):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return int(total * 1.25 / 1024 / 1024) + 16
+
+
 def offsite_backup(local_dir: str, pw: str, offsite_dir: str | None = None, keep: int = OFFSITE_KEEP) -> dict:
     """맥 안 백업 하나 → 암호 건 .dmg 하나 → 바깥 폴더(최근 keep개)."""
     out = offsite_dir or default_offsite()
@@ -97,8 +110,9 @@ def offsite_backup(local_dir: str, pw: str, offsite_dir: str | None = None, keep
     name = f"Starcompass-{os.path.basename(local_dir)}.dmg"
     with tempfile.TemporaryDirectory(prefix="sc-bk-") as t:
         tmp = os.path.join(t, name)
-        r = subprocess.run(["hdiutil", "create", "-quiet", "-encryption", "AES-256", "-stdinpass", "-srcfolder", local_dir,
-                            "-format", "UDZO", "-volname", "Starcompass", tmp], input=pw.encode(), capture_output=True, timeout=1800)
+        r = subprocess.run(["hdiutil", "create", "-quiet", "-size", f"{image_mb(local_dir)}m", "-encryption", "AES-256", "-stdinpass",
+                            "-srcfolder", local_dir, "-format", "UDZO", "-volname", "Starcompass", tmp],
+                           input=pw.encode(), capture_output=True, timeout=1800)
         if r.returncode != 0:
             raise RuntimeError("암호 이미지를 만들지 못했어요: " + r.stderr.decode("utf-8", "replace")[-200:])
         part = os.path.join(out, name + ".part")

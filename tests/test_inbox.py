@@ -146,3 +146,10 @@ def test_is_dataless_on_plain_file(tmp_path):
     p = tmp_path / "a.txt"
     p.write_text("x")
     assert is_dataless(str(p)) is False and is_dataless(str(tmp_path / "없음")) is False
+
+
+def test_inbox_scans_often_enough_for_five_seconds():
+    """PRD §10 '받은 폴더로 넣은 파일은 5초 안에 카드': 크기가 두 번 같아야 넣으므로 최악 = 간격 × 2(12/03 회귀: 3초면 5.6초)."""
+    from starcompass.inbox import SCAN_EVERY
+    src = open(os.path.join(os.path.dirname(__file__), "..", "starcompass", "web", "app.py"), encoding="utf-8").read()
+    assert SCAN_EVERY * 2 <= 3.5 and "stop.wait(SCAN_EVERY)" in src

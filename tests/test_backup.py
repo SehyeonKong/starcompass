@@ -53,3 +53,17 @@ def test_backup_ui_password_once_then_on(tmp_path):
         html = c.post("/api/backups/offsite", data={"on": 1}).text
         assert "iCloud 암호 사본" in html and 'class="pw' not in html                         # 다시 안 보여 줌
         assert "1개 보관" in c.post("/api/backups/run").text
+
+
+def test_encrypted_image_is_sized_from_contents(tmp_path):
+    """hdiutil 어림에 맡기면 DB 70MB쯤부터 '남은 공간 없음'(12/03 회귀, 자료 2,000개) → 들어갈 것 × 1.25 + 16MB로 직접 정함."""
+    import inspect
+    from starcompass import backup
+    d = tmp_path / "bk"
+    (d / "files").mkdir(parents=True)
+    with open(d / "starcompass.db", "wb") as f:
+        f.truncate(80 * 1024 * 1024)            # 큰 DB 흉내(성긴 파일이라 디스크는 안 씀)
+    (d / "files" / "a.pdf").write_bytes(b"x" * 1000)
+    assert backup.image_mb(str(d)) >= 80 * 1.25 + 16
+    assert backup.image_mb(str(tmp_path / "empty")) == 16
+    assert '"-size", f"{image_mb(local_dir)}m"' in inspect.getsource(backup.offsite_backup)

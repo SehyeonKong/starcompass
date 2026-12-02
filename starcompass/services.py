@@ -70,11 +70,18 @@ class Ingest:
             iid = self.store.create_item(KIND_LINK, now, channel, raw=t, source_url=t, private=private)
         else:
             iid = self.store.create_item(KIND_NOTE, now, channel, raw=t, private=private)
+            # 첫 줄을 제목으로 바로(정리 줄이 밀려 있어도 카드가 '제목 없음'으로 안 보이게, 12/03 회귀). 정리할 때 같은 걸 다시 씀
+            self.store.save_content(iid, self._note_content(t), now)
         self.run(self.process, iid)
         return iid, False
 
     def add_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> int:
         return self.save_file(file_name, data, private, channel)[0]
+
+    @staticmethod
+    def _note_content(raw: str) -> Extracted:
+        first = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+        return Extracted(first if len(first) <= 60 else first[:58] + "…", raw, "note")
 
     def save_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> tuple[int, bool]:
         """(자료 id, 이미 있던 것인지). 내용이 똑같은 파일이면 새로 만들지 않고 저장 기록만 더함."""
@@ -231,10 +238,7 @@ class Ingest:
             title, _, body = raw.partition("\n")
             return Extracted(title.strip() or "새 문서", body.strip(), "doc"), None
         if it["kind"] == KIND_NOTE:
-            raw = self.store_raw(it["id"])
-            first = raw.strip().splitlines()[0].strip() if raw.strip() else ""
-            title = first if len(first) <= 60 else first[:58] + "…"
-            return Extracted(title, raw, "note"), None
+            return self._note_content(self.store_raw(it["id"])), None
         return self.extractor.extract_file(it["file_path"], it["file_name"]), None
 
     def _extract_social(self, it: dict) -> Extracted:

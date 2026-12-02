@@ -34,7 +34,7 @@ from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
 from ..lms_status import LmsSubmissions
 from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep, reset_interrupted, running
-from ..inbox import Inbox, default_dir as default_inbox_dir
+from ..inbox import SCAN_EVERY, Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
 from ..services import parse_filt, filt_labels, passes, split_more
@@ -356,8 +356,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             if inbox:
                 inbox.ensure()
 
-                def watch():                          # 3초마다 받은 폴더 훑기
-                    while not stop.wait(3):
+                def watch():                          # 1.5초마다 받은 폴더 훑기
+                    while not stop.wait(SCAN_EVERY):
                         try:
                             if inbox.scan():
                                 log.info("받은 폴더에서 %d개 넣음", inbox.last["n"])

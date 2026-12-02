@@ -31,6 +31,8 @@ MAX_TEXT = 1_000_000
 MAX_FILE = 200 * 1024 * 1024
 SF_DATALESS = getattr(stat, "SF_DATALESS", 0x40000000)
 ASK_AGAIN = 30                           # 내려받기 부탁을 다시 하는 간격(초)
+SCAN_EVERY = 1.5                         # 훑는 간격(초). 크기가 두 번 같아야 넣으니 도착 후 1.5~3초(PRD §10 '5초 안', 12/03 회귀:
+                                         # 3초 간격이면 3.1~5.6초로 넘었음)
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 

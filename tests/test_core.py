@@ -443,3 +443,15 @@ def test_undo_delete_sub_category_and_limits(env):
     store.add_category("채용", work["id"])                                          # 지운 뒤 같은 이름을 또 만들면
     with pytest.raises(ValueError, match="채용"):
         store.revert(r2["op_id"], 301)
+
+
+def test_memo_card_has_title_before_processing(env):
+    """정리 줄이 밀려 있어도 방금 넣은 메모 카드는 첫 줄이 제목(12/03 회귀: '제목 없음 · 정리 중'으로 보였음)."""
+    ing = env["ingest"]
+    ing.run = lambda fn, *a: None          # 정리는 아직 안 돎
+    iid, _ = ing.save_text("합주 셋리스트 바꾸기\n1번 곡 템포 다시")
+    it = env["store"].get(iid)
+    assert it["title"] == "합주 셋리스트 바꾸기" and it["extract_state"] == "pending"
+    ing.run = lambda fn, *a: fn(*a)        # 정리하면 같은 제목 그대로
+    ing.process(iid)
+    assert env["store"].get(iid)["title"] == "합주 셋리스트 바꾸기"
