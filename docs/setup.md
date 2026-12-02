@@ -18,19 +18,22 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 `~/.claude/settings.json`의 `permissions.deny`에 넣는다. **적용 전에 Claude Code의 `/permissions` 화면이나 공식 문서로 문법을 한 번 확인한다**(버전에 따라 바뀔 수 있음). 글자 패턴이라 `python -c` 같은 다른 우회는 못 막는 보조 수단이다.
 
-### 기본(권장): 고치기만 막기 — 스타컴퍼스를 계속 개발하는 맥
+### 기본(권장): 고치기만 막기 — 스타컴퍼스를 계속 개발하는 맥 · **12/02 이 맥북에 적용함(사용자 승인)**
 ```json
 {
   "permissions": {
     "deny": [
       "Edit(~/StarcompassData/**)",
-      "Write(~/StarcompassData/**)",
-      "Bash(sqlite3 ~/StarcompassData:*)",
-      "Bash(rm -rf ~/StarcompassData:*)"
+      "Bash(sqlite3 ~/StarcompassData*)",
+      "Bash(sqlite3 /Users/<사용자>/StarcompassData*)",
+      "Bash(rm -rf ~/StarcompassData*)",
+      "Bash(rm -rf /Users/<사용자>/StarcompassData*)"
     ]
   }
 }
 ```
+- `Edit(경로)` 하나가 Write·Edit 등 파일 쓰기 도구를 모두 막는다(`Write(경로)` 규칙은 파일 권한 검사에 쓰이지 않음). Bash 규칙은 명령 앞부분 맞추기(`명령*`)라 `~`와 전체 경로 둘 다 적는다.
+- 적용 뒤 확인: Claude Code로 `~/StarcompassData/`에 파일을 쓰게 하면 "denied by your permission settings"로 막힘(12/02 확인).
 
 ### 엄격: 읽기도 막기 — 개발을 마친 뒤
 ```json
@@ -39,8 +42,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
     "deny": [
       "Read(~/StarcompassData/**)",
       "Edit(~/StarcompassData/**)",
-      "Write(~/StarcompassData/**)",
-      "Bash(sqlite3:*)",
+      "Bash(sqlite3 *)",
       "WebFetch(domain:127.0.0.1)",
       "WebFetch(domain:localhost)"
     ]
