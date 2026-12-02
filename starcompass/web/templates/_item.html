@@ -145,7 +145,7 @@
     </form>
 
     <div class="opt opt-row">
-      <button class="btn-sub small" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>
+      <button class="btn-sub small no-phone" type="button" data-show-on-map="{{ it.id }}">지도에서 보기</button>
       <form hx-post="/items/{{ it.id }}/delete" hx-swap="none"><button class="btn-sub small danger" type="submit" data-two-step>삭제</button></form>
     </div>
   </div>

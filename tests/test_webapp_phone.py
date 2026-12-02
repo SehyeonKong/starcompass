@@ -37,3 +37,12 @@ def test_phone_can_view_search_save_but_not_approve(tmp_path, monkeypatch):
         assert c.post(f"/items/{iid}/delete").status_code == 403
         assert c.post("/api/ops/1/revert").status_code == 403
         assert c.post("/api/settings/text", data={"size": "xl"}).status_code == 200      # 글씨 크기는 됨
+
+
+def test_phone_hides_map_tab(tmp_path, monkeypatch):
+    app = phone_app(tmp_path, monkeypatch)
+    with TestClient(app, base_url=f"https://{PHONE}") as c:
+        html = c.get("/").text
+        assert 'class="phone"' in html and 'id="t-map" class="no-phone"' in html
+    css = open("starcompass/web/static/app.css", encoding="utf-8").read()
+    assert "body.phone .no-phone" in css and "repeat(4, 1fr)" in css
