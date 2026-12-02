@@ -47,6 +47,7 @@ class Scheduler:
     clock: object
     jobs: list[Job]
     last_tick: float | None = None
+    on_wake: object = None                         # 깨어나면 부를 것(검색 Claude 새로 띄우기 등)
     checked: dict = field(default_factory=dict)   # 주기 일이 마지막으로 '할 일 없음'을 본 때(DB에 안 씀)
 
     def tick(self) -> list[str]:
@@ -56,6 +57,11 @@ class Scheduler:
             mins = round((now - self.last_tick) / 60)
             log.info("잠자기·멈춤에서 깨어남(약 %d분) → 놓친 일 따라잡기", mins)
             self.store.record_run("wake", "interval", "ok", now, now, f"약 {_span(mins)} 멈춰 있었음")
+            if callable(self.on_wake):
+                try:
+                    self.on_wake()
+                except Exception:
+                    log.exception("깨어난 뒤 일 실패")
         self.last_tick = now
         done = []
         for job in self.jobs:

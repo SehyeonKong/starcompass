@@ -9,10 +9,27 @@
   {% endfor %}
 </div>
 {% endif %}
+{% if smart is defined and smart %}
+<p class="smart-h">{% if res.mode == 'claude' %}<span class="smart-dot" aria-hidden="true"></span>Claude가 고름{% if res.filters %} · {{ res.filters|join(' · ') }}{% endif %}{% if res.cached %} · 아까 결과{% endif %}{% else %}{{ res.note }}{% endif %}</p>
+{% endif %}
 {% if res.results %}
 {% for r in res.results %}{% set it = r.item %}{% set snip = r.snippet %}{% set loc = r.loc %}{% set loc_i = r.loc_i %}{% include "_row.html" %}{% endfor %}
+{% if res.low %}
+<details class="low"><summary>관련 낮음 <span class="num">{{ res.low|length }}</span></summary>
+{% for r in res.low %}{% set it = r.item %}{% set snip = r.snippet %}{% set loc = r.loc %}{% set loc_i = r.loc_i %}{% include "_row.html" %}{% endfor %}
+</details>
+{% endif %}
 {% else %}
-{% if scope %}<p class="nothing">{{ scope }}엔 없어요 · <button type="button" class="textbtn link" data-scope-clear>전체에서 검색</button></p>
+{% if smart is defined and smart and res.low %}<p class="nothing">Claude가 딱 맞는 걸 못 골랐어요</p>
+<details class="low" open><summary>후보 <span class="num">{{ res.low|length }}</span></summary>
+{% for r in res.low %}{% set it = r.item %}{% set snip = r.snippet %}{% set loc = r.loc %}{% set loc_i = r.loc_i %}{% include "_row.html" %}{% endfor %}
+</details>
+{% elif scope %}<p class="nothing">{{ scope }}엔 없어요 · <button type="button" class="textbtn link" data-scope-clear>전체에서 검색</button></p>
 {% elif not when %}<p class="nothing">찾지 못했어요</p>{% endif %}
+{% endif %}
+{% if res.private %}
+<details class="low"><summary>비공개 자료 <span class="num">{{ res.private|length }}</span></summary>
+{% for r in res.private %}{% set it = r.item %}{% set snip = r.snippet %}{% set loc = r.loc %}{% set loc_i = r.loc_i %}{% include "_row.html" %}{% endfor %}
+</details>
 {% endif %}
 </div>

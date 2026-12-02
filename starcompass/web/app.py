@@ -40,6 +40,7 @@ from .mdtext import render_md
 from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
 from ..outbound import GuardedAnswerer, Outbound
+from ..smart_search import SmartSearch, Superseded, wants_claude
 from ..subproposals import SubProposals
 from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
 from ..workqueue import P_NEW, P_REDO, P_RETRY, WorkQueue
@@ -140,6 +141,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             e.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
     ingest.run = (lambda fn, iid: queue.put(iid, P_NEW)) if pool else (lambda fn, iid: safe_process(iid))
     search = Search(store)
+    lane = None
+    if background and not quiet and not isinstance(enricher, RuleEnricher):   # 검색 줄: 미리 띄운 Claude(AI-12)
+        from ..adapters.claude_lane import ClaudeLane
+        lane = ClaudeLane(os.path.join(data_dir, "search"), model=store.get_setting("ai_model_search", "haiku"),
+                          on_call=lambda c: store.record_ai_call(clock.now(), "search", "haiku", "search", c.get("sec"), c.get("usage"),
+                                                                 c.get("cost"), c.get("ok", True)))
+    smart = SmartSearch(store, search, lane, clock, Outbound(store))
     graph = Graph(store, clock)
     cal = Calendar(store, clock)
     deadlines = Deadlines(store, clock)
@@ -258,6 +266,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if pool:
             pool.submit(deadlines.backfill)          # 이미 넣어 둔 자료도 한 번 훑기
             threading.Thread(target=queue.run_forever, args=(stop,), daemon=True, name="정리").start()
+            if lane:
+                threading.Thread(target=lane.prewarm, daemon=True, name="검색 Claude 미리").start()
 
             def schedule_loop():                      # 예약 작업: 켠 뒤 10초, 그다음 1분마다(잠자기 뒤엔 따라잡기)
                 if stop.wait(10):
@@ -316,6 +326,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app.state.tick = app_tick
     app.state.sched = sched
     app.state.queue = queue
+    app.state.smart = smart
+    if lane:
+        sched.on_wake = lane.reset          # 잠자기 뒤 미리 띄운 검색 Claude는 버리고 새로(SP-7)
     app.state.phone = phone
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
@@ -453,6 +466,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if sc[0] == "sub_id":
             return " › ".join(store.sub_path(sc[1]))
         return next((c["name"] for c in store.tree() if c["id"] == sc[1]), "")
+
+    @app.get("/f/search/smart", response_class=HTMLResponse)
+    def smart_fragment(request: Request, q: str = "", view: str = ""):
+        """Enter를 누른 문장 질문: Claude가 풀고 고른 결과로 바꿔 끼울 조각. 짧은 단어 검색·버려진 검색은 빈 응답(204)."""
+        if not wants_claude(q) or smart.lane is None:
+            return HTMLResponse("", status_code=204)
+        title = scope_title(view)
+        try:
+            res = smart.run(q, view=view if title else "")
+        except Superseded:
+            return HTMLResponse("", status_code=204)
+        return tpl.TemplateResponse(request, "_results.html", ctx(request, res=res, q=q, scope=title, when=None, smart=True))
 
     @app.get("/f/search", response_class=HTMLResponse)
     def search_fragment(request: Request, q: str = "", view: str = ""):

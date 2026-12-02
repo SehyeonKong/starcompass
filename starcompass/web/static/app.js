@@ -149,6 +149,25 @@
     $('find-scroll').scrollTop = 0;
     find.focus();
   }
+  // 뜻으로 찾기(Enter만): 단어 검색 결과를 먼저 보이고, Claude가 풀고 고른 결과로 바꿔 끼움. 새 검색이 오면 앞 것은 버림
+  var smartN = 0;
+  function smartSearch(q) {
+    if (!q) return;
+    var n = ++smartN, view = scope ? scope.view : '';
+    var wait = setTimeout(function () {
+      if (n !== smartN) return;
+      var w = document.createElement('p'); w.className = 'smart-h wait'; w.innerHTML = '<span class="smart-dot" aria-hidden="true"></span>Claude가 고르는 중';
+      var box = $('results'); if (box && !box.querySelector('.smart-h')) box.prepend(w);
+    }, 400);
+    fetch('/f/search/smart?q=' + encodeURIComponent(q) + (view ? '&view=' + encodeURIComponent(view) : '')).then(function (r) {
+      clearTimeout(wait);
+      if (r.status !== 200) { var w = $('results').querySelector('.smart-h.wait'); if (w) w.remove(); return null; }
+      return r.text();
+    }).then(function (html) {
+      if (html === null || html === undefined || n !== smartN || q !== lastQ) return;
+      var box = $('results'); box.innerHTML = html; htmx.process(box);
+    }).catch(function () { clearTimeout(wait); });
+  }
   var askedQ = '';
   function askClaude(q, force) {   // 부탁이면(또는 ✦) 구독 Claude가 내 자료를 근거로 답함
     if (!q || (q === askedQ && !force)) return;
@@ -165,7 +184,9 @@
     homeBtn();
   });
   find.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); }
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+      clearTimeout(findT); runSearch(find.value.trim()); askClaude(find.value.trim(), false); smartSearch(find.value.trim());
+    }
     if (e.key === 'Escape' && $('drawer').hidden && !$('find-home').hidden) { e.stopPropagation(); resetFind(); }
   });
   $('find-home').addEventListener('click', resetFind);

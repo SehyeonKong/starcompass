@@ -28,7 +28,7 @@ _KEY_PATTERNS = [
 ]
 KEY_RE = re.compile("|".join(f"(?:{p})" for p in _KEY_PATTERNS))
 # 이름표 뒤의 값만 가림: password=…, token: …, 비밀번호: …
-LABEL_RE = re.compile(r"(?i)(\b(?:password|passwd|pwd|passcode|token|secret|api[_\- ]?key|access[_\- ]?key|client[_\- ]?secret)\b|비밀번호|비번|암호)"
+LABEL_RE = re.compile(r"(?i)(\b(?:password|passwd|pwd|passcode|token|secret|api[_\- ]?key|access[_\- ]?key|client[_\- ]?secret)\b|비밀번호|비번|암호|패스워드|토큰|(?:api|API|에이피아이) ?키|접속 ?키)"
                       r"(\s*[:=：]\s*|\s+is\s+)([\"']?)([^\s\"',;]{4,})\3")
 
 

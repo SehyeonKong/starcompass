@@ -556,3 +556,11 @@ body.list-open .map-cats { opacity: 0.35; }
 .clip.lock[aria-pressed="true"] { color: var(--accent); }
 .clip.lock[aria-pressed="false"] .shackle { transform: translateX(2.5px) translateY(-1px); }
 .field.hero:has(.lock[aria-pressed="true"]) { border-color: rgba(242,196,109,0.35); }
+
+/* 뜻으로 찾기: Claude가 고른 결과 · 관련 낮음 접기 */
+.smart-h { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+.smart-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.smart-h.wait .smart-dot { animation: smartPulse 1.2s ease-in-out infinite; }
+@keyframes smartPulse { 50% { opacity: .25; } }
+details.low { margin-top: 14px; } details.low > summary { cursor: pointer; list-style: none; margin: 0 4px 8px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+details.low > summary::-webkit-details-marker { display: none; }

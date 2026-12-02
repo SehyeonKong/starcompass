@@ -25,7 +25,7 @@ KEYS = [
     "hf_" + "AbCdEfGhIjKlMnOpQrStUv",
 ]
 LABELED = ["password=hunter2!x", "token: abcd1234efgh", "API_KEY = 'zzzz9999'", "client_secret=s3cr3t-v4l",
-           "비밀번호: qwer1234", "비번 = dlrjrkxdma"]
+           "비밀번호: qwer1234", "비번 = dlrjrkxdma", "토큰: abcd1234secret", "패스워드=hunter22", "API 키: zx98cv76"]
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\nabcd\n-----END RSA PRIVATE KEY-----"
 
 
@@ -49,6 +49,7 @@ def test_private_key_block():
 @pytest.mark.parametrize("ok", [
     "task-force 회의", "sk-short", "ghp_abc", "AKIA만 쓰면 아무것도 아님", "eyJ로 시작하지만 점이 없음",
     "password policy는 회사 규칙", "token 개념 정리", "비밀번호를 잊었을 때 바꾸는 법", "desk-0123456789", "xoxb-short",
+    "토큰 이코노미 정리", "API 키 발급 방법",
 ])
 def test_similar_but_not_secret_unchanged(ok):
     assert mask(ok) == (ok, 0)
