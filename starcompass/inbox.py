@@ -3,7 +3,9 @@
 - 기본 위치는 iCloud Drive/스타컴퍼스/받은 폴더 (맥이 꺼져 있어도 iCloud에 쌓였다가 켜지면 들어옴)
 - 글·링크 파일(.txt .md .url .webloc)은 글/링크로, 그 밖(사진·PDF 등)은 파일로 넣음
 - 다 쓴 파일은 '처리됨/'으로, 못 넣은 파일은 '못 넣음/'으로 옮김(지우지 않음)
-- 아직 안 내려받은 iCloud 자리표시(.이름.icloud)는 내려받기만 부탁하고 다음 번에 넣음
+- 아직 안 내려받은 iCloud 파일은 내려받기만 부탁하고 다음 번에 넣음: 옛 자리표시(.이름.icloud)와
+  요즘 맥의 '이름은 있고 내용은 클라우드에만 있는' 파일(SF_DATALESS). 서버(launchd)는 그런 파일을 직접 읽으면
+  OSError가 나서(12/02 아이폰 단축어 첫 시험) 읽기 전에 거름. 아이폰에서 넣은 파일은 대개 이 상태로 먼저 도착함
 - 크기가 두 번 연속 같을 때만 넣음(쓰는 중인 파일 건드리지 않기)
 - 받은 폴더 안 '비공개/'에 넣은 것은 비공개 자료로(Claude에 안 보냄, SRS FR-C19)
 - 넣었는데 옮기지 못한 파일은 다시 넣지 않음(같은 자료가 3초마다 또 생기지 않게)
@@ -15,6 +17,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -26,6 +29,8 @@ DONE_DIR, FAIL_DIR, PRIVATE_DIR = "처리됨", "못 넣음", "비공개"
 TEXT_EXT = {".txt", ".md", ".text", ".url", ".webloc"}
 MAX_TEXT = 1_000_000
 MAX_FILE = 200 * 1024 * 1024
+SF_DATALESS = getattr(stat, "SF_DATALESS", 0x40000000)
+ASK_AGAIN = 30                           # 내려받기 부탁을 다시 하는 간격(초)
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 
@@ -40,6 +45,14 @@ def icloud_download(path: str) -> None:
         subprocess.run(["brctl", "download", path], capture_output=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def is_dataless(path: str) -> bool:
+    """이름만 있고 내용은 아직 iCloud에만 있는 파일인가(맥이 필요할 때 내려받는 파일)."""
+    try:
+        return bool(getattr(os.stat(path), "st_flags", 0) & SF_DATALESS)
+    except OSError:
+        return False
 
 
 def read_link_file(name: str, data: bytes) -> str:
@@ -74,6 +87,8 @@ class Inbox:
     ingest: object                       # Ingest (add_text·add_file·set_note)
     clock: object
     downloader: Callable[[str], None] = icloud_download
+    dataless: Callable[[str], bool] = is_dataless
+    asked: dict = field(default_factory=dict)  # 내려받기 부탁한 파일 → 부탁한 때
     seen: dict = field(default_factory=dict)   # 이름 → 지난번 크기
     stuck: dict = field(default_factory=dict)  # 넣었지만 옮기지 못한 파일 이름 → 크기(다시 넣지 않음)
     last: dict = field(default_factory=lambda: dict(at=None, n=0, failed=0))
@@ -100,6 +115,10 @@ class Inbox:
                         self.downloader(path)
                     continue
                 key = os.path.join(sub, name)
+                if self.dataless(path):
+                    self._ask_download(path, key)
+                    continue              # 내려받아지면 그때부터 크기 확인
+                self.asked.pop(key, None)
                 size = os.path.getsize(path)
                 if self.stuck.get(key) == size:
                     continue              # 이미 넣었는데 옮기지 못한 파일
@@ -132,12 +151,21 @@ class Inbox:
             else:
                 self.ingest.add_file(name, data, channel="inbox", private=private)
         except Exception as e:
+            if isinstance(e, OSError) and self.dataless(path):
+                self._ask_download(path, key or name)   # 훑은 뒤에 클라우드로 내려간 경우: 실패 아님, 다음에
+                return 0
             log.warning("받은 폴더 파일 하나 못 넣음(%s): %s", _masked(name), type(e).__name__)
             self.last["failed"] = self.last.get("failed", 0) + 1
             self._move_or_remember(path, name, FAIL_DIR, key or name, size)
             return 0
         self._move_or_remember(path, name, DONE_DIR, key or name, size)
         return 1
+
+    def _ask_download(self, path: str, key: str) -> None:
+        now = self.clock.now()
+        if now - self.asked.get(key, float("-inf")) >= ASK_AGAIN:
+            self.asked[key] = now
+            self.downloader(path)
 
     def _move_or_remember(self, path: str, name: str, sub: str, key: str, size: int) -> None:
         try:

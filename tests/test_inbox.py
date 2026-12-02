@@ -102,3 +102,47 @@ def test_inbox_does_not_take_same_file_twice_when_move_fails(env, monkeypatch):
     put(folder, "메모.txt", "내용이 바뀐 새 메모")              # 크기가 바뀌면 새 파일로 봄
     box.scan()
     assert box.scan() == 1 and env["store"].counts()["total"] == 2
+
+
+def test_inbox_waits_for_icloud_download(env):
+    """아이폰 단축어 파일은 이름만 먼저 오고 내용은 iCloud에 있음 → 못 넣음으로 보내지 말고 내려받기 부탁 후 기다림."""
+    folder = env["tmp"] / "inbox"
+    asked, cloud = [], {"스타컴퍼스.txt"}
+    box = Inbox(str(folder), env["ingest"], env["clock"], downloader=asked.append,
+                dataless=lambda p: os.path.basename(p) in cloud)
+    box.ensure()
+    put(folder, "스타컴퍼스.txt", POST)
+    assert box.scan() == 0 and box.scan() == 0
+    assert len(asked) == 1                       # 30초 안에는 다시 부탁하지 않음
+    env["clock"].t += 31
+    box.scan()
+    assert len(asked) == 2
+    assert not os.path.exists(folder / "못 넣음")
+    cloud.clear()                                # 내려받아짐
+    assert box.scan() == 0                       # 크기 한 번 보고
+    assert box.scan() == 1
+    assert env["store"].list(limit=5)[0]["source_url"] == POST
+
+
+def test_inbox_read_error_on_cloud_file_is_not_failure(env):
+    """훑은 뒤 읽는 사이에 클라우드로 내려간 파일: 읽기 오류여도 못 넣음으로 보내지 않음."""
+    folder = env["tmp"] / "inbox"
+    asked, calls = [], []
+    box = Inbox(str(folder), env["ingest"], env["clock"], downloader=asked.append,
+                dataless=lambda p: calls.append(p) or len(calls) > 2)
+    box.ensure()
+    put(folder, "메모.txt", "합주 메모")
+    os.chmod(folder / "메모.txt", 0)
+    try:
+        assert box.scan() == 0 and box.scan() == 0
+    finally:
+        os.chmod(folder / "메모.txt", 0o644)
+    assert asked and not os.path.exists(folder / "못 넣음") and box.last["failed"] == 0
+    assert os.path.exists(folder / "메모.txt")
+
+
+def test_is_dataless_on_plain_file(tmp_path):
+    from starcompass.inbox import is_dataless
+    p = tmp_path / "a.txt"
+    p.write_text("x")
+    assert is_dataless(str(p)) is False and is_dataless(str(tmp_path / "없음")) is False
