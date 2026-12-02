@@ -63,7 +63,7 @@ class RuleEnricher:
         self.rules = [(c, s, [(kw, _matcher(kw)) for kw in seeds[(c, s)].keywords]) for c, s in seeds if (c, s) in have and (c, s) not in mine]
         self.user = set()
         for p in pairs:
-            if tuple(p) in mine:
+            if tuple(p) in mine or tuple(p) not in seeds:   # 사용자가 만들었거나 이름을 바꾼 분류: 이름을 낱말로
                 self.add_rule(*p)
 
     def keep_only(self, pairs) -> None:

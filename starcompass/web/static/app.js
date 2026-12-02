@@ -300,6 +300,37 @@
   }
   $('drawer-close').addEventListener('click', closeDrawer);
   document.body.addEventListener('sc-close', closeDrawer);
+  document.body.addEventListener('sc-toast', function (e) {   // 서버가 보낸 알림(되돌리기 = 그 op 되돌리기)
+    var d = e.detail || {};
+    toast(d.text || '', d.op ? { label: '되돌리기', run: function () {
+      fetch('/api/ops/' + d.op + '/revert', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (x) {
+        toast(x.detail || '되돌렸어요'); htmx.trigger(document.body, 'sc-changed');
+      });
+    } } : null);
+  });
+  // 새 문서(D36): 서랍에 빈 편집기 → 저장하면 그 문서 서랍으로
+  $('new-doc').addEventListener('click', function () {
+    $('drawer').hidden = false; body.classList.add('drawer-open'); $('drawer-back').hidden = true;
+    htmx.ajax('GET', '/f/newdoc', { target: '#drawer-body', swap: 'innerHTML' }).then(function () { var t = $('nd-title'); if (t) t.focus(); });
+  });
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'newdoc-form') return;
+    e.preventDefault();
+    var fd = new FormData(e.target); if (locked()) fd.append('private', '1');
+    fetch('/api/docs', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
+    }).then(function (d) { toast('문서 저장됨'); openDrawer(d.id); changed(); }).catch(function (e2) { toast(e2.message); });
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-doc-edit]');
+    if (b) { var f = b.parentNode.querySelector('[data-doc-form]'); if (f) { f.hidden = !f.hidden; b.textContent = f.hidden ? '문서 고치기' : '닫기'; } return; }
+    var t = e.target.closest('[data-tag]');   // 태그 모음 → 그 태그로 찾기
+    if (t) { find.value = t.dataset.tag; runSearch(t.dataset.tag); homeBtn(); }
+  });
+  document.addEventListener('click', function (e) {   // 찾기 첫 화면 → 휴지통
+    if (!e.target.closest('[data-trash]')) return;
+    htmx.ajax('GET', '/f/trash', { target: '#results', swap: 'innerHTML' });
+  });
 
   /* ---------- 클릭 모음 ---------- */
   document.addEventListener('click', function (e) {
@@ -471,6 +502,33 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
+  // 분류 고치기(FR-K2): 이름 바꾸기·합치기·옮기기 → 알림에 되돌리기, 지도·목록 다시 그림
+  document.addEventListener('click', function (e) {
+    var eb = e.target.closest('[data-cat-edit]');
+    if (eb) {
+      e.preventDefault(); e.stopPropagation();
+      var f = document.querySelector('[data-cat-form="' + eb.dataset.catEdit + '"]'); if (f) f.hidden = !f.hidden;
+      return;
+    }
+    var ab = e.target.closest('.cl-edit [data-act]'); if (!ab) return;
+    e.preventDefault();
+    var form = ab.closest('.cl-edit'), id = form.dataset.catForm, act = ab.dataset.act, fd = new FormData();
+    if (act === 'rename') fd.append('name', form.querySelector('[name="name"]').value);
+    if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
+    if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
+    fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
+    }).then(function (d) {
+      toast({ rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+            d.op_id ? { label: '되돌리기', run: function () {
+              fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
+            } } : null);
+      reloadCats();
+    }).catch(function (e2) { toast(e2.message); });
+  });
+  function reloadCats() {
+    loadGraph(true, { carry: true }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
+  }
   function undoCatDelete(opId) {   // 방금 지운 분류 되살리기: 행성이 다시 자라나고 자료도 제자리로(이력 op 하나를 통째로)
     fetch('/api/ops/' + opId + '/revert', { method: 'POST' }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '되돌리지 못했어요'); return d; });

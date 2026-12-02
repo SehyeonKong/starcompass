@@ -132,7 +132,7 @@ class Inbox:
             else:
                 self.ingest.add_file(name, data, channel="inbox", private=private)
         except Exception as e:
-            log.warning("받은 폴더 %s 못 넣음: %s", name, e)
+            log.warning("받은 폴더 파일 하나 못 넣음(%s): %s", _masked(name), type(e).__name__)
             self.last["failed"] = self.last.get("failed", 0) + 1
             self._move_or_remember(path, name, FAIL_DIR, key or name, size)
             return 0
@@ -143,7 +143,7 @@ class Inbox:
         try:
             self._move(path, name, sub)
         except Exception as e:   # 옮기지 못해도 다음 훑기에서 같은 파일을 또 넣지 않게 기억
-            log.warning("받은 폴더 %s를 '%s'로 옮기지 못함(다시 넣지는 않음): %s", name, sub, e)
+            log.warning("받은 폴더 파일(%s)을 '%s'로 옮기지 못함(다시 넣지는 않음): %s", _masked(name), sub, type(e).__name__)
             self.stuck[key] = size
 
     def _move(self, path: str, name: str, sub: str) -> None:
@@ -156,3 +156,9 @@ class Inbox:
             dest = os.path.join(dest_dir, f"{stamp} {i} {name}")
             i += 1
         shutil.move(path, dest)
+
+
+def _masked(name: str) -> str:
+    """로그에는 파일 이름을 남기지 않음(비공개 폴더일 수 있음, NFR-28): 첫 글자와 확장자만."""
+    stem, ext = os.path.splitext(name or "")
+    return (stem[:1] + "…" if stem else "…") + ext

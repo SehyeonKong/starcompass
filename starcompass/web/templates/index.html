@@ -56,6 +56,7 @@
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </div>
+    <p class="add-more"><button type="button" class="textbtn" id="new-doc">새 문서 쓰기</button></p>
     <div id="brief" hx-get="/f/brief" hx-trigger="load" hx-swap="innerHTML"></div>
     <div id="recent" class="card-list" hx-get="/f/recent" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
@@ -183,6 +184,15 @@
   </div>
   {% endif %}
   <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">Claude 사용량</p>
+  <div id="usage" hx-get="/f/usage" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">백업</p>
+  <div id="backup" hx-get="/f/backup" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">자동 허용</p>
+  <div id="autoallow" hx-get="/f/autoallow" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  <div class="pop-line" aria-hidden="true"></div>
   <p class="pop-h">뒤에서 하는 일</p>
   <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
 </div>
@@ -200,7 +210,7 @@
   </select>
   <button class="pill accent" type="submit">만들기</button>
   <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">지우기 <span class="dim">· 자료는 옮겨져요</span></p>
+  <p class="pop-h">고치기·지우기 <span class="dim">· 자료는 함께 옮겨져요</span></p>
   <div id="cat-list" hx-get="/f/catlist" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
 </form>
 <div id="tip" class="tip" hidden></div>

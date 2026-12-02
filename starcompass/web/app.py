@@ -42,6 +42,7 @@ from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
 from ..outbound import GuardedAnswerer, Outbound
 from ..smart_search import SmartSearch, Superseded, wants_claude
+from ..autoallow import ACTION_LABEL, AutoAllow
 from ..subproposals import SubProposals
 from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
 from ..workqueue import P_NEW, P_REDO, P_RETRY, WorkQueue
@@ -159,11 +160,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         except Exception:
             log.warning("키체인을 쓸 수 없어 비밀값을 DB에 둠", exc_info=True)
     lms = LmsSync(store, ingest.fetcher, clock, secrets)
+    from ..adapters.keychain import SettingsSecrets
+    bk_secrets = secrets or SettingsSecrets(store, "secret:")      # 백업 암호(키체인, 시험에선 DB)
+    offsite_dir = os.environ.get("STARCOMPASS_OFFSITE_DIR") or (None if background and not quiet else os.path.join(data_dir, "offsite-test"))
     if lms.migrate_from_db():
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
     # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
-    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store)), clock)
+    ask = Ask(store, search, GuardedAnswerer(answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask")), Outbound(store),
+                                             on_call=lambda c: store.record_ai_call(clock.now(), "answer", None, "ask", c.get("sec"), ok=c.get("ok", True))),
+              clock)
     ask.smart = smart
     ask_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="답변") if background else None
     ask_submit = (lambda fn, jid: ask_pool.submit(fn, jid)) if ask_pool else (lambda fn, jid: fn(jid))
@@ -226,12 +232,32 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
         Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
+    def job_backup() -> str:
+        """매일 3:00(놓치면 바로): 맥 안 백업 + (암호를 적어 둔 뒤면) 암호 건 바깥 사본."""
+        from ..backup import local_backup, offsite_backup, password
+        r = local_backup(data_dir, clock.now())
+        note = f"맥 안 · 자료 {r['items']}개"
+        if store.get_setting("backup_offsite") == "1" and not quiet:
+            pw, _ = password(bk_secrets, create=False)
+            if pw:
+                o = offsite_backup(r["path"], pw, offsite_dir)
+                note += f" · iCloud 사본 {o['size'] // 1024}KB"
+                store.set_setting("backup_offsite_at", str(clock.now()))
+        store.set_setting("backup_at", str(clock.now()))
+        return note
+    jobs.append(Job("backup", "백업", job_backup, at=(3, 0), late=None))
+    jobs.append(Job("cleanup", "정해진 청소(휴지통 30일)", lambda: (f"{n}개 영구 삭제" if (n := ingest.purge_trash()) else "지울 것 없음"),
+                    at=(3, 30), late=None))
     if background:
         jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
         if claude_on:   # 흉내로만 정리된 예전 자료를 천천히 Claude로(D13)
             jobs.append(Job("redo_rule", "예전 자료 다시 정리", lambda: (f"{n}개 넣음" if (n := queue.redo_rule_items()) else None),
                             every=3600, show=False))
         jobs.append(Job("claude_recheck", "Claude 확인 다시", lambda: job_claude() if vcheck.problem() else None, every=3600, show=False))
+    # 자동 허용(FR-G7~9): 제안이 생길 때 켜진 규칙이 있으면 바로(1시간 20건 넘으면 멈춤)
+    autoallow = AutoAllow(store, clock, {"add_event": lambda pid: (deadlines.approve(pid), phone_kick()),
+                                         "create_subcategory": lambda pid: (subs.approve(pid), sync_rules())}, notifier)
+    store.on_proposal = autoallow.on_proposal
     sched = Scheduler(store, clock, jobs)
     app_tick = sched.tick
 
@@ -328,6 +354,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app.state.tick = app_tick
     app.state.sched = sched
     app.state.queue = queue
+    app.state.autoallow = autoallow
     app.state.smart = smart
     if lane:
         sched.on_wake = lane.reset          # 잠자기 뒤 미리 띄운 검색 Claude는 버리고 새로(SP-7)
@@ -452,6 +479,22 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         queue.pause(bool(on))
         return queue.status()
 
+    @app.get("/f/usage", response_class=HTMLResponse)
+    def usage_fragment(request: Request):
+        """⚙ Claude 사용량(FR-M1·P17): 오늘 호출 수(정리·검색·답), 5시간 예산, 대기·쉬는 중, 멈추기(FR-M2)."""
+        d = _dt.fromtimestamp(clock.now())
+        today = _dt(d.year, d.month, d.day).timestamp()
+        by = store.ai_calls_by_lane(today)
+        st = queue.status()
+        return tpl.TemplateResponse(request, "_usage.html", ctx(request, by=by, total=sum(by.values()), st=st, claude=claude_on,
+                                                                left=budget.left(), limit=budget.limit(),
+                                                                rest=ago(st["rest_until"], clock.now()).replace(" 전", "") if st["rest_until"] else ""))
+
+    @app.post("/api/queue/toggle", response_class=HTMLResponse)
+    def queue_toggle(request: Request):
+        queue.pause(not queue.paused)
+        return usage_fragment(request)
+
     @app.get("/f/jobs", response_class=HTMLResponse)
     def jobs_fragment(request: Request):
         """⚙ '뒤에서 하는 일': 예약 작업마다 마지막 실행."""
@@ -498,7 +541,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if title:
             key, num = parse_view(view)
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, light=True, **{key: num}), title=title, view=view))
-        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None))
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None,
+                                                                 tags=store.tag_counts(24)))
 
     @app.post("/api/ask")
     def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
@@ -657,7 +701,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return tpl.TemplateResponse(request, "_event.html", ctx(request, e=e, related=related))
 
     @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
-    def proposal_ok(pid: int):
+    def proposal_ok(pid: int, remember: int = Form(0)):
+        """승인: [이번만](remember=0) · [앞으로 자동 허용](remember=1, 같은 출처·같은 일은 다음부터 바로)."""
+        if remember:
+            try:
+                autoallow.remember(pid)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
         p = store.get_proposal(pid)
         if p and p["action"] == "create_subcategory":     # 새 소분류: 만들고 자료를 옮김(한 op)
             try:
@@ -669,6 +719,57 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         deadlines.approve(pid)
         phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    def backup_ctx(show_pw: bool = False) -> dict:
+        from ..backup import backups, password
+        lst = backups(data_dir)
+        last = float(store.get_setting("backup_at", "0") or 0)
+        pw = password(bk_secrets, create=False)[0] if show_pw else None
+        return dict(n=len(lst), last=ago(last, clock.now()) if last else "아직 안 함", offsite=store.get_setting("backup_offsite") == "1",
+                    off_last=ago(float(store.get_setting("backup_offsite_at", "0") or 0), clock.now()) if store.get_setting("backup_offsite_at") else "",
+                    pw=pw)
+
+    @app.get("/f/backup", response_class=HTMLResponse)
+    def backup_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_backup.html", ctx(request, bk=backup_ctx()))
+
+    @app.post("/api/backups/run", response_class=HTMLResponse)
+    def backup_run(request: Request):
+        try:
+            sched.note("backup", "ok", job_backup())
+        except Exception as e:
+            sched.note("backup", "failed", str(e)[:120])
+            raise HTTPException(500, f"백업 실패: {e}")
+        return backup_fragment(request)
+
+    @app.post("/api/backups/password", response_class=HTMLResponse)
+    def backup_password(request: Request):
+        """바깥 사본용 암호 만들기(이미 있으면 그대로) → 한 번 보여 줌. 사용자가 적어 둔 뒤 [적어 뒀어요]로 켬."""
+        from ..backup import password
+        if store.get_setting("backup_offsite") == "1":
+            raise HTTPException(400, "이미 켜져 있어요. 암호는 키체인 접근에서 볼 수 있어요")
+        password(bk_secrets, create=True)
+        return tpl.TemplateResponse(request, "_backup.html", ctx(request, bk=backup_ctx(show_pw=True)))
+
+    @app.post("/api/backups/offsite", response_class=HTMLResponse)
+    def backup_offsite(request: Request, on: int = Form(1)):
+        from ..backup import password
+        if on and not password(bk_secrets, create=False)[0]:
+            raise HTTPException(400, "암호를 먼저 만들어요")
+        store.set_setting("backup_offsite", "1" if on else "0")
+        return backup_fragment(request)
+
+    @app.get("/f/autoallow", response_class=HTMLResponse)
+    def autoallow_fragment(request: Request):
+        rows = [dict(r, label=ACTION_LABEL.get(r["action"], r["action"]), when=ago(r["last_used_at"], clock.now()) if r["last_used_at"] else "아직 안 씀")
+                for r in store.auto_rules()]
+        return tpl.TemplateResponse(request, "_autoallow.html", ctx(request, rules=rows, paused=autoallow.paused()))
+
+    @app.post("/api/auto-allow/{rid}", response_class=HTMLResponse)
+    def autoallow_toggle(request: Request, rid: int, on: int = Form(0)):
+        """자동 허용 끄기·다시 켜기(브라우저 화면에서만: 같은 출처 검사가 앞에서 막음)."""
+        store.set_auto_rule(rid, bool(on))
+        return autoallow_fragment(request)
 
     @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
     def proposal_no(pid: int):
@@ -847,6 +948,28 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(400, str(e))
         return {"id": iid, "dup": dup}
 
+    @app.post("/api/docs")
+    def new_doc(title: str = Form(""), body: str = Form(""), private: int = Form(0)):
+        """새 문서(D36): 직접 쓴 마크다운."""
+        try:
+            return {"id": ingest.write_doc(title, body, private=bool(private))}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/f/newdoc", response_class=HTMLResponse)
+    def newdoc_fragment(request: Request):
+        return tpl.TemplateResponse(request, "_newdoc.html", ctx(request))
+
+    @app.post("/items/{iid}/doc", response_class=HTMLResponse)
+    def doc_edit(request: Request, iid: int, title: str = Form(""), body: str = Form("")):
+        try:
+            ingest.edit_doc(iid, title, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        r = drawer(request, iid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
     @app.post("/api/files")
     async def add_files(files: list[UploadFile] = File(...), private: int = Form(0)):
         ids, events, dups = [], 0, []
@@ -925,8 +1048,31 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.post("/items/{iid}/delete", response_class=HTMLResponse)
     def delete(iid: int):
-        ingest.delete(iid)
-        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-close": true}'})
+        """지우기 = 휴지통으로(30일). 알림에 [되돌리기](op 되돌리기)."""
+        ingest.trash(iid)
+        op = store.ops(limit=1)[0]["id"] if store.ops(limit=1) else None
+        trig = {"sc-changed": True, "sc-close": True, "sc-toast": {"text": "휴지통으로 옮겼어요 · 30일 뒤 지워져요", "op": op}}
+        return HTMLResponse("", headers={"HX-Trigger": json.dumps(trig)})   # 헤더는 라틴-1만 → 한글은 \\u로
+
+    @app.get("/f/trash", response_class=HTMLResponse)
+    def trash_fragment(request: Request):
+        now = clock.now()
+        rows = [dict(r, left=max(0, int(store.TRASH_DAYS - (now - r["deleted_at"]) / 86400))) for r in store.trashed()]
+        return tpl.TemplateResponse(request, "_trash.html", ctx(request, rows=rows))
+
+    @app.post("/trash/{iid}/restore", response_class=HTMLResponse)
+    def trash_restore(request: Request, iid: int):
+        store.restore(iid, clock.now())
+        r = trash_fragment(request)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/trash/{iid}/purge", response_class=HTMLResponse)
+    def trash_purge(request: Request, iid: int):
+        """지금 영구 삭제(사용자가 직접): 원본 파일까지."""
+        if any(r["id"] == iid for r in store.trashed(limit=10000)):
+            ingest.delete(iid)
+        return trash_fragment(request)
 
     @app.post("/review/{iid}", response_class=HTMLResponse)
     def review_answer(request: Request, iid: int, sub_id: int = Form(...), pick: int | None = Form(None)):
@@ -998,7 +1144,30 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                     subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False,
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
             groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs))
-        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups))
+        tree = store.tree()
+        tops = [dict(id=c["id"], name=c["name"]) for c in tree]
+        allsubs = [dict(id=sb["id"], label=f"{c['name']} › {sb['name']}", parent=c["id"]) for c in tree for sb in c["subs"]]
+        return tpl.TemplateResponse(request, "_catlist.html", ctx(request, groups=groups, tops=tops, allsubs=allsubs))
+
+    def cat_edit(fn, *a):
+        try:
+            r = fn(*a, clock.now())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        sync_rules()
+        return r
+
+    @app.post("/api/categories/{cid}/rename")
+    def cat_rename(cid: int, name: str = Form(...)):
+        return cat_edit(store.rename_category, cid, name)
+
+    @app.post("/api/categories/{cid}/move")
+    def cat_move(cid: int, parent_id: int = Form(...)):
+        return cat_edit(store.move_category, cid, parent_id)
+
+    @app.post("/api/categories/{cid}/merge")
+    def cat_merge(cid: int, into: int = Form(...)):
+        return cat_edit(store.merge_category, cid, into)
 
     @app.post("/api/seed")
     def seed_examples():

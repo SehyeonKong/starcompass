@@ -61,6 +61,15 @@
     </div>
     {% endif %}
 
+    {% if it.kind == 'doc' %}
+    <button type="button" class="textbtn link doc-edit-btn" data-doc-edit>문서 고치기</button>
+    <form class="doc-form" hx-post="/items/{{ it.id }}/doc" hx-target="#drawer-body" hidden data-doc-form>
+      <input name="title" class="doc-title" value="{{ it.title }}" maxlength="120" aria-label="제목">
+      <textarea name="body" class="doc-body" rows="16" aria-label="본문">{{ it.text or '' }}</textarea>
+      <div class="opt-row"><span class="fine">고친 기록이 남아 되돌릴 수 있어요</span><button class="btn-main" type="submit">저장</button></div>
+    </form>
+    {% endif %}
+
     {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
 
     {% if can_ask %}

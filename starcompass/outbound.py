@@ -111,16 +111,27 @@ class GuardedRunner:
 
 
 class GuardedAnswerer:
-    """Answerer 감싸기(묻기·브리핑·비서 창·준비 계획)."""
-    def __init__(self, inner, outbound: Outbound):
-        self.inner, self.outbound = inner, outbound
+    """Answerer 감싸기(묻기·브리핑·비서 창·준비 계획). on_call이 있으면 호출을 기록(AI-9, 사용량 화면)."""
+    def __init__(self, inner, outbound: Outbound, on_call=None):
+        self.inner, self.outbound, self.on_call = inner, outbound, on_call
 
     def answer(self, system, prompt, on_text):
         try:
             (prompt,) = self.outbound.clean(prompt)
         except PrivateLeak as e:
             raise AnswerError(str(e)) from None
-        return self.inner.answer(system, prompt, on_text)
+        t, ok = time.time(), True
+        try:
+            return self.inner.answer(system, prompt, on_text)
+        except Exception:
+            ok = False
+            raise
+        finally:
+            if self.on_call:
+                try:
+                    self.on_call(dict(sec=round(time.time() - t, 2), ok=ok))
+                except Exception:
+                    pass
 
     def __getattr__(self, name):          # workdir 등 안쪽 속성은 그대로
         return getattr(self.inner, name)

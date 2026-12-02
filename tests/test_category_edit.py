@@ -1,0 +1,82 @@
+"""분류 손보기(FR-K2): 이름 바꾸기·옮기기·합치기 — 모두 op 하나로 되돌림, '기타' 보호, 2단계 넘지 않음."""
+import pytest
+from fastapi.testclient import TestClient
+
+from starcompass.web.app import create_app
+from tests.conftest import FakeClock, FakeFetcher
+
+
+def tree(st):
+    return {c["name"]: {s["name"]: s["id"] for s in c["subs"]} for c in st.tree()}
+
+
+def test_rename_and_search_path(env):
+    st, ing = env["store"], env["ingest"]
+    sub = st.sub_id("업무", "회의록")
+    iid = ing.add_text("부스 운영 회의록")
+    assert st.get(iid)["sub_id"] == sub
+    r = st.rename_category(sub, "회의 기록", 1.0)
+    assert tree(st)["업무"].get("회의 기록") == sub and st.get(iid)["sub_name"] == "회의 기록"
+    assert iid in st.fts_ids("회의 기록")                                           # 색인의 분류 경로도
+    with pytest.raises(ValueError, match="같은 이름"):
+        st.rename_category(sub, "브랜드 사례", 2.0)
+    with pytest.raises(ValueError, match="이름을 못 바꿔요"):
+        st.rename_category(st.sub_id("기타", "모음"), "잡동사니", 2.0)
+    st.revert(r["op_id"], 3.0)
+    assert st.get(iid)["sub_name"] == "회의록"
+
+
+def test_move_sub_between_tops(env):
+    st, ing = env["store"], env["ingest"]
+    sub = st.sub_id("업무", "회의록")
+    iid = ing.add_text("부스 운영 회의록")
+    life = next(c["id"] for c in st.tree() if c["name"] == "생활")
+    st.move_category(sub, life, 1.0)
+    assert st.get(iid)["cat_name"] == "생활" and "회의록" in tree(st)["생활"]
+    with pytest.raises(ValueError, match="대분류는 옮길 수 없어요"):
+        st.move_category(life, next(c["id"] for c in st.tree() if c["name"] == "업무"), 2.0)
+    with pytest.raises(ValueError, match="대분류 안으로만"):
+        st.move_category(st.sub_id("생활", "요리·장보기"), sub, 2.0)
+
+
+def test_merge_subs_and_revert(env):
+    st, ing = env["store"], env["ingest"]
+    a, b = st.sub_id("업무", "회의록"), st.sub_id("업무", "브랜드 사례")
+    iid = ing.add_text("부스 운영 회의록")
+    r = st.merge_category(a, b, 1.0)
+    assert r["moved"] == 1 and st.get(iid)["sub_id"] == b and "회의록" not in tree(st)["업무"]
+    st.revert(r["op_id"], 2.0)
+    assert st.get(iid)["sub_id"] == a and "회의록" in tree(st)["업무"]
+
+
+def test_merge_tops_combines_same_names_and_revert(env):
+    st, ing = env["store"], env["ingest"]
+    made = st.add_category("취미", now=1.0)                         # 취미 › 모음
+    st.add_category("요리·장보기", made["id"], 1.0)                 # 생활에도 같은 이름 있음
+    hobby_cook = tree(st)["취미"]["요리·장보기"]
+    iid = ing.add_text("메모 하나")
+    st.set_override(iid, "category_id", str(hobby_cook), 1.0)
+    life = next(c["id"] for c in st.tree() if c["name"] == "생활")
+    r = st.merge_category(made["id"], life, 2.0)
+    t = tree(st)
+    assert "취미" not in t and st.get(iid)["sub_id"] == t["생활"]["요리·장보기"] and "모음" in t["생활"]   # 같은 이름은 합침, 다른 건 옮김
+    st.revert(r["op_id"], 3.0)
+    t = tree(st)
+    assert set(t["취미"]) == {"모음", "요리·장보기"} and st.get(iid)["sub_id"] == hobby_cook
+    with pytest.raises(ValueError, match="대분류는 대분류끼리"):
+        st.merge_category(made["id"], hobby_cook, 4.0)
+    with pytest.raises(ValueError, match="기타"):
+        st.merge_category(next(c["id"] for c in st.tree() if c["name"] == "기타"), life, 4.0)
+
+
+def test_category_edit_api(tmp_path):
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        sub = st.sub_id("업무", "회의록")
+        assert c.post(f"/api/categories/{sub}/rename", data={"name": "회의 기록"}).json()["op_id"]
+        assert c.post(f"/api/categories/{sub}/rename", data={"name": "브랜드 사례"}).status_code == 400
+        html = c.get("/f/catlist").text
+        assert f'data-cat-form="{sub}"' in html and "로 합치기" in html and "안으로 옮기기" in html
+        iid = c.post("/api/text", data={"text": "회의 기록 메모"}).json()["id"]
+        assert st.get(iid)["sub_name"] == "회의 기록"                               # 흉내 분류기 규칙도 새 이름으로

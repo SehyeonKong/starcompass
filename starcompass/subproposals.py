@@ -42,7 +42,8 @@ class SubProposals:
         ids = self.store.items_with_new_sub(cat, key)
         if len(ids) < NEED:
             return None
-        return self.store.add_proposal("create_subcategory", dict(cat=cat, name=en.new_sub.strip()[:20], items=sorted(ids)), now, dedupe_key=dk)
+        return self.store.add_proposal("create_subcategory", dict(cat=cat, name=en.new_sub.strip()[:20], items=sorted(ids)), now, dedupe_key=dk,
+                                       source="Claude 정리")
 
     def approve(self, pid: int) -> dict:
         p = self.store.get_proposal(pid)

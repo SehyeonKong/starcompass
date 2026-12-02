@@ -373,7 +373,8 @@ class Prep:
     def propose(self, eid: int) -> int:
         n = 0
         for pl in self.todos(eid):
-            if self.store.add_proposal("add_event", pl, self.clock.now(), dedupe_key=f"prep:{eid}:{pl['day']}:{normalize(pl['title'])}"):
+            if self.store.add_proposal("add_event", pl, self.clock.now(), dedupe_key=f"prep:{eid}:{pl['day']}:{normalize(pl['title'])}",
+                                       source="마감 준비 계획"):
                 n += 1
         return n
 

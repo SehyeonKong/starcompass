@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS ai_calls(
   id INTEGER PRIMARY KEY, task TEXT NOT NULL, model TEXT, lane TEXT NOT NULL DEFAULT 'bg', at REAL NOT NULL, sec REAL,
   input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cost_usd REAL, ok INTEGER NOT NULL DEFAULT 1, error_kind TEXT);
 CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls(at);
+-- 자동 허용(FR-G7~9): (누가 제안했나 × 무엇을) 규칙. 끌 때까지 유지
+CREATE TABLE IF NOT EXISTS auto_rules(
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, action TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  use_count INTEGER NOT NULL DEFAULT 0, last_used_at REAL, created_at REAL NOT NULL, UNIQUE(source, action));
 -- 예약 작업 실행 기록(FR-M8): 정해진 시각 일은 예정 시각(slot)마다 한 줄, 주기 일은 slot='interval' 한 줄을 고쳐 씀
 CREATE TABLE IF NOT EXISTS schedule_runs(
   id INTEGER PRIMARY KEY, job TEXT NOT NULL, slot TEXT NOT NULL, status TEXT NOT NULL, started_at REAL NOT NULL,
@@ -89,7 +93,8 @@ LEFT JOIN field_overrides fc ON fc.item_id = i.id AND fc.field = 'category_id'
 LEFT JOIN field_overrides fs ON fs.item_id = i.id AND fs.field = 'summary'
 LEFT JOIN field_overrides fg ON fg.item_id = i.id AND fg.field = 'tags'
 LEFT JOIN field_overrides fv ON fv.item_id = i.id AND fv.field = 'stale_ok'
-LEFT JOIN notes n ON n.item_id = i.id;
+LEFT JOIN notes n ON n.item_id = i.id
+WHERE i.deleted_at IS NULL;
 """
 # Claude 정리(M1)로 늘어난 칸: 예전 DB에 붙임
 ENRICH_COLS = (("summary_long", "TEXT"), ("phrases_json", "TEXT"), ("item_type", "TEXT"), ("lang", "TEXT"), ("stale", "TEXT"),
@@ -113,7 +118,7 @@ TRACKED = {
     "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
-    "items": ("items", ("private",)),
+    "items": ("items", ("private", "deleted_at")),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
     "override": ("field_overrides", "item_id", "value"),
@@ -192,6 +197,10 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "source" not in {r[1] for r in db.execute("PRAGMA table_info(proposals)")}:
+                db.execute("ALTER TABLE proposals ADD COLUMN source TEXT NOT NULL DEFAULT 'ai'")   # 누가 제안했나
+            if "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN deleted_at REAL")        # 휴지통(FR-E5): 30일 뒤 정해진 청소가 지움
             if "canonical_url" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN canonical_url TEXT")      # 같은 링크 알아보기(FR-C5)
                 for iid, url in db.execute("SELECT id, source_url FROM items WHERE source_url IS NOT NULL").fetchall():
@@ -344,7 +353,7 @@ class Store:
         self._rec(db, "categories", cid, "*", ABSENT, self._get(db, "categories", cid, "*"))
         return cid
 
-    def delete_category(self, cid: int, now: float) -> dict:
+    def delete_category(self, cid: int, now: float, into: int | None = None) -> dict:
         """분류 지우기. 자료는 지우지 않고 옮김: 대분류 → '기타 › 모음', 소분류 → 같은 대분류의 '모음'(없으면 첫 소분류).
         '기타 › 모음'(갈 곳 없는 자료가 모이는 곳)과 대분류의 마지막 소분류는 지우지 않음. 한 op로 남아 한 번에 되돌림."""
         with self.conn() as db:
@@ -352,6 +361,7 @@ class Store:
             if not row:
                 raise ValueError("없는 분류예요")
         with self.op("user", "category_delete", f"분류 지움: {row['name']}", now=now) as op, self.conn() as db:
+            # into = 합치기(소분류 → 다른 소분류): 자료가 그리로 감
             fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
                             "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             top = row["parent_id"] is None
@@ -360,6 +370,13 @@ class Store:
             if top:
                 subs = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id = ? ORDER BY sort, id", (cid,))]
                 target, to = fb["id"], FALLBACK[0]
+            elif into is not None:
+                d = db.execute("SELECT s.id, s.name, p.name pn FROM categories s JOIN categories p ON p.id = s.parent_id WHERE s.id = ?",
+                               (into,)).fetchone()
+                if not d or into == cid:
+                    raise ValueError("합칠 소분류가 없어요")
+                parent = db.execute("SELECT name FROM categories WHERE id = ?", (row["parent_id"],)).fetchone()["name"]
+                subs, target, to = [cid], d["id"], f"{d['pn']} › {d['name']}"
             else:
                 sib = db.execute("SELECT id, name FROM categories WHERE parent_id = ? AND id != ? ORDER BY sort, id",
                                  (row["parent_id"], cid)).fetchall()
@@ -392,6 +409,97 @@ class Store:
         return dict(name=row["name"], top=top, moved=len(moved), to=to, pairs=pairs, items=moved,
                     target_sub=target, target_cat=target_cat, op_id=op["id"])   # 화면: 자료가 날아갈 곳
 
+    # ---- 분류 손보기(FR-K2): 이름 바꾸기·옮기기·합치기. 모두 op 하나로 되돌림 ----
+    def _cat(self, db, cid: int):
+        r = db.execute("SELECT * FROM categories WHERE id = ?", (cid,)).fetchone()
+        if not r:
+            raise ValueError("없는 분류예요")
+        return r
+
+    def _is_fallback(self, db, cid: int) -> bool:
+        fb = db.execute("SELECT s.id, s.parent_id FROM categories s JOIN categories p ON p.id = s.parent_id "
+                        "WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
+        return bool(fb) and cid in (fb["id"], fb["parent_id"])
+
+    def _items_under(self, db, cid: int) -> list[int]:
+        return [r[0] for r in db.execute("""SELECT v.id FROM item_view v JOIN categories s ON s.id = v.sub_id
+                                            WHERE s.id = ? OR s.parent_id = ?""", (cid, cid))]
+
+    def rename_category(self, cid: int, name: str, now: float) -> dict:
+        name = " ".join((name or "").split())
+        if not name or len(name) > 20:
+            raise ValueError("이름은 1~20자로 써 주세요")
+        with self.conn() as db:
+            row = self._cat(db, cid)
+        with self.op("user", "category_rename", f"분류 이름: {row['name']} → {name}", now=now) as op, self.conn() as db:
+            if self._is_fallback(db, cid):
+                raise ValueError(f"‘{FALLBACK[0]} › {FALLBACK[1]}’는 갈 곳 없는 자료가 모이는 곳이라 이름을 못 바꿔요")
+            if db.execute("SELECT 1 FROM categories WHERE parent_id IS ? AND name = ? AND id != ?", (row["parent_id"], name, cid)).fetchone():
+                raise ValueError("같은 이름이 이미 있어요(합치기를 써 주세요)")
+            self._change(db, "categories", cid, "name", name)
+            items = self._items_under(db, cid)
+            op["meta"] = dict(id=cid, items=items)
+        for iid in items:
+            self.reindex(iid)        # 색인의 분류 경로
+        return dict(id=cid, name=name, op_id=op["id"])
+
+    def move_category(self, cid: int, parent_id: int, now: float) -> dict:
+        """소분류를 다른 대분류로(대분류는 옮기지 않음: 2단계를 넘지 않게)."""
+        with self.conn() as db:
+            row = self._cat(db, cid)
+            dest = self._cat(db, parent_id)
+        if row["parent_id"] is None:
+            raise ValueError("대분류는 옮길 수 없어요(합치기를 써 주세요)")
+        if dest["parent_id"] is not None:
+            raise ValueError("소분류는 대분류 안으로만 옮겨요")
+        with self.op("user", "category_move", f"분류 옮김: {row['name']} → {dest['name']}", now=now) as op, self.conn() as db:
+            if self._is_fallback(db, cid):
+                raise ValueError("‘기타 › 모음’은 옮길 수 없어요")
+            if db.execute("SELECT 1 FROM categories WHERE parent_id = ? AND name = ?", (parent_id, row["name"])).fetchone():
+                raise ValueError(f"‘{dest['name']}’ 안에 같은 이름이 있어요(합치기를 써 주세요)")
+            if not db.execute("SELECT 1 FROM categories WHERE parent_id = ? AND id != ?", (row["parent_id"], cid)).fetchone():
+                raise ValueError("대분류의 마지막 소분류라 옮길 수 없어요")
+            self._change(db, "categories", cid, "parent_id", parent_id)
+            items = self._items_under(db, cid)
+            op["meta"] = dict(id=cid, items=items)
+        for iid in items:
+            self.reindex(iid)
+        return dict(id=cid, parent_id=parent_id, op_id=op["id"])
+
+    def merge_category(self, cid: int, into: int, now: float) -> dict:
+        """합치기: 소분류 → 소분류(자료를 옮기고 지움), 대분류 → 대분류(소분류를 옮기되 같은 이름은 합침). op 하나."""
+        with self.conn() as db:
+            a, b = self._cat(db, cid), self._cat(db, into)
+            if cid == into:
+                raise ValueError("같은 분류예요")
+            if (a["parent_id"] is None) != (b["parent_id"] is None):
+                raise ValueError("대분류는 대분류끼리, 소분류는 소분류끼리 합쳐요")
+            if self._is_fallback(db, cid):
+                raise ValueError("‘기타’는 다른 곳에 합칠 수 없어요")
+        with self.op("user", "category_merge", f"분류 합침: {a['name']} → {b['name']}", now=now) as op:
+            if a["parent_id"] is not None:
+                r = self.delete_category(cid, now, into=into)
+                moved = r["items"]
+            else:
+                with self.conn() as db:
+                    subs = db.execute("SELECT id, name FROM categories WHERE parent_id = ? ORDER BY sort, id", (cid,)).fetchall()
+                    there = {r["name"]: r["id"] for r in db.execute("SELECT id, name FROM categories WHERE parent_id = ?", (into,))}
+                moved = []
+                for s in subs:
+                    if s["name"] in there:
+                        moved += self.delete_category(s["id"], now, into=there[s["name"]])["items"]
+                    else:
+                        with self.conn() as db:
+                            self._change(db, "categories", s["id"], "parent_id", into)
+                            moved += self._items_under(db, s["id"])
+                with self.conn() as db:
+                    self._change(db, "categories", cid, "*", ABSENT)          # 빈 대분류 지움
+            op["kind"] = "category_merge"
+            op["meta"] = dict(id=cid, into=into, items=moved)
+        for iid in moved:
+            self.reindex(iid)
+        return dict(id=cid, into=into, moved=len(moved), op_id=op["id"])
+
     # ---- 이력(ops·history)과 되돌리기 (FR-E4) ----
     @contextmanager
     def op(self, actor: str, kind: str, summary: str = "", now: float = 0.0, meta: dict | None = None, proposal_id: int | None = None):
@@ -419,14 +527,18 @@ class Store:
         if cur is None:   # op 밖에서 바뀌면 그 한 번을 op 하나로
             cur = dict(id=None, actor="user", kind=f"{entity}.{field}", summary="", at=0.0, meta=None, proposal_id=None)
         if cur["id"] is None:
-            cur["id"] = db.execute("INSERT INTO ops(actor, kind, summary, meta_json, proposal_id, reverts_op_id, at) VALUES(?,?,?,?,?,?,?)",
+            cur["id"] = db.execute("""INSERT INTO ops(actor, kind, summary, meta_json, proposal_id, reverts_op_id, auto_rule_id, at)
+                                      VALUES(?,?,?,?,?,?,?,?)""",
                                    (cur["actor"], cur["kind"], cur["summary"], json.dumps(cur["meta"], ensure_ascii=False) if cur["meta"] else None,
-                                    cur["proposal_id"], cur.get("reverts"), cur["at"])).lastrowid
+                                    cur["proposal_id"], cur.get("reverts"), cur.get("auto_rule_id"), cur["at"])).lastrowid
             cur["made_in"] = db
         db.execute("INSERT INTO history(op_id, entity, entity_id, field, before, after, at) VALUES(?,?,?,?,?,?,?)",
                    (cur["id"], entity, eid, field, _enc(before), _enc(after), cur["at"]))
 
     def _get(self, db, entity: str, eid: int, field: str):
+        if entity == "content":            # 직접 쓴 문서의 제목·본문(field = 칸 이름)
+            r = db.execute(f"SELECT {'title' if field == 'title' else 'text'} FROM contents WHERE item_id = ?", (eid,)).fetchone()
+            return r[0] if r else ABSENT
         if entity in SPECIAL:
             table, key, col = SPECIAL[entity]
             extra = " AND field = ?" if entity == "override" else ""
@@ -440,6 +552,9 @@ class Store:
         return r[0] if r else ABSENT
 
     def _set(self, db, entity: str, eid: int, field: str, value, now: float) -> None:
+        if entity == "content":
+            db.execute(f"UPDATE contents SET {'title' if field == 'title' else 'text'} = ? WHERE item_id = ?", (value, eid))
+            return
         if entity == "override":
             if value is ABSENT:
                 db.execute("DELETE FROM field_overrides WHERE item_id = ? AND field = ?", (eid, field))
@@ -486,6 +601,8 @@ class Store:
                 raise ValueError("없는 기록이에요")
             if o["reverted_by_op_id"]:
                 raise ValueError("이미 되돌렸어요")
+            if o["kind"] == "trash_purge":
+                raise ValueError("휴지통에서 영구 삭제한 건 되돌릴 수 없어요")
             rows = db.execute("SELECT * FROM history WHERE op_id = ? ORDER BY id DESC", (op_id,)).fetchall()
             clash = [r for r in rows if not _same(self._get(db, r["entity"], r["entity_id"], r["field"]), _dec(r["after"]))]
             moving = {r["entity_id"] for r in rows if r["entity"] == "override" and r["field"] == "category_id"}   # 이 op가 같이 되돌리는 자료
@@ -516,7 +633,7 @@ class Store:
                         self._change(db, "events", r["entity_id"], "deleted_at", now)   # 일정은 지운 표시만(아이폰 사본도 지워지게)
                     else:
                         self._change(db, r["entity"], r["entity_id"], r["field"], before)
-                    if r["entity"] in ("override", "note"):
+                    if r["entity"] in ("override", "note", "content"):
                         touched.add(r["entity_id"])
                 db.execute("UPDATE ops SET reverted_by_op_id = ? WHERE id = ?", (cur["id"], op_id))
         touched |= set(meta.get("items", []))
@@ -531,7 +648,7 @@ class Store:
                 rows = db.execute("SELECT * FROM ops ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             else:
                 rows = db.execute("""SELECT DISTINCT o.* FROM ops o JOIN history h ON h.op_id = o.id
-                                     WHERE h.entity IN ('override', 'note', 'review', 'items') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
+                                     WHERE h.entity IN ('override', 'note', 'review', 'items', 'content') AND h.entity_id = ? ORDER BY o.id DESC LIMIT ?""",
                                   (item_id, limit)).fetchall()
             out = []
             for r in rows:
@@ -572,6 +689,21 @@ class Store:
             db.execute(f"UPDATE items SET {cols}{', ' if cols else ''}error = COALESCE(?, error), updated_at = ? WHERE id = ?",
                        (*states.values(), error, now, iid))
 
+    def set_doc(self, iid: int, title: str, body: str, now: float) -> None:
+        """직접 쓴 문서 고치기(이력에 남아 되돌릴 수 있음). 다시 정리는 부르는 쪽이."""
+        with self.op("user", "doc_edit", f"문서 고침: {title[:40]}", now=now), self.conn() as db:
+            self._change(db, "content", iid, "title", title)
+            self._change(db, "content", iid, "text", body)
+            db.execute("UPDATE items SET ai_state = 'pending', updated_at = ? WHERE id = ?", (now, iid))
+
+    def tag_counts(self, limit: int = 40) -> list[tuple[str, int]]:
+        n: dict[str, int] = {}
+        with self.conn() as db:
+            for (tj,) in db.execute("SELECT tags_json FROM item_view WHERE private = 0"):
+                for t in json.loads(tj or "[]"):
+                    n[t] = n.get(t, 0) + 1
+        return sorted(n.items(), key=lambda x: (-x[1], x[0]))[:limit]
+
     def set_has_secret(self, iid: int, on: bool) -> None:
         with self.conn() as db:
             db.execute("UPDATE items SET has_secret = ? WHERE id = ?", (int(on), iid))
@@ -584,9 +716,10 @@ class Store:
         """같은 링크(정규화한 주소) 또는 같은 파일(내용 해시)로 이미 저장한 자료."""
         with self.conn() as db:
             if url:
-                r = db.execute("SELECT id FROM items WHERE canonical_url = ? ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
+                r = db.execute("SELECT id FROM items WHERE canonical_url = ? AND deleted_at IS NULL ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
             else:
-                r = db.execute("SELECT item_id FROM contents WHERE content_hash = ? ORDER BY item_id LIMIT 1", (content_hash,)).fetchone()
+                r = db.execute("""SELECT c.item_id FROM contents c JOIN items i ON i.id = c.item_id
+                                  WHERE c.content_hash = ? AND i.deleted_at IS NULL ORDER BY c.item_id LIMIT 1""", (content_hash,)).fetchone()
             return r[0] if r else None
 
     def add_capture(self, iid: int, now: float, channel: str, raw: str | None = None) -> int:
@@ -730,6 +863,42 @@ class Store:
             db.execute("DELETE FROM items WHERE id = ?", (iid,))
             return self._abs(r["file_path"]) if r else None
 
+    # ---- 휴지통(FR-E5): 지우면 30일 보관, 그동안 검색·지도·목록에서 빠지고 되살릴 수 있음 ----
+    TRASH_DAYS = 30
+
+    def trash(self, iid: int, now: float) -> bool:
+        with self.op("user", "item_trash", "휴지통으로", now=now), self.conn() as db:
+            r = db.execute("SELECT deleted_at FROM items WHERE id = ?", (iid,)).fetchone()
+            if not r or r[0] is not None:
+                return False
+            self._change(db, "items", iid, "deleted_at", now)
+            db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
+            if self.bigram:
+                db.execute("DELETE FROM items_bi WHERE rowid = ?", (iid,))
+        return True
+
+    def restore(self, iid: int, now: float) -> bool:
+        with self.op("user", "item_restore", "휴지통에서 되살림", now=now), self.conn() as db:
+            r = db.execute("SELECT deleted_at FROM items WHERE id = ?", (iid,)).fetchone()
+            if not r or r[0] is None:
+                return False
+            self._change(db, "items", iid, "deleted_at", None)
+        self.reindex(iid)
+        return True
+
+    def trashed(self, limit: int = 200) -> list[dict]:
+        with self.conn() as db:
+            return [dict(r) for r in db.execute(
+                """SELECT i.id, i.kind, i.deleted_at, i.created_at, COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title, c.file_name
+                   FROM items i LEFT JOIN contents c ON c.item_id = i.id
+                   LEFT JOIN field_overrides ft ON ft.item_id = i.id AND ft.field = 'title'
+                   WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC LIMIT ?""", (limit,))]
+
+    def expired_trash(self, now: float) -> list[int]:
+        with self.conn() as db:
+            return [r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                                             (now - self.TRASH_DAYS * 86400,))]
+
     def get(self, iid: int) -> dict | None:
         with self.conn() as db:
             r = db.execute(ITEM_SELECT + " WHERE v.id = ?", (iid,)).fetchone()
@@ -766,13 +935,14 @@ class Store:
     def counts(self) -> dict:
         with self.conn() as db:
             return dict(
-                total=db.execute("SELECT COUNT(*) FROM items").fetchone()[0],
+                total=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL").fetchone()[0],
+                trash=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NOT NULL").fetchone()[0],
                 review=db.execute("SELECT COUNT(*) FROM review_queue WHERE resolved_at IS NULL").fetchone()[0],
-                working=db.execute("SELECT COUNT(*) FROM items WHERE 'pending' IN (extract_state, ai_state, index_state)").fetchone()[0])
+                working=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state)").fetchone()[0])
 
     def unfinished(self) -> list[int]:
         with self.conn() as db:
-            return [r[0] for r in db.execute("SELECT id FROM items WHERE 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
+            return [r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
 
     # ---- 일정 (provider='local'. iCloud는 2단계에 같은 모양으로) ----
     def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "",
@@ -798,13 +968,47 @@ class Store:
             return [dict(r) for r in db.execute(q + " ORDER BY start_at", (a, b))]
 
     # ---- 제안(승인 대기, SRS proposals) ----
-    def add_proposal(self, action: str, payload: dict, now: float, item_id: int | None = None, dedupe_key: str | None = None) -> int | None:
+    on_proposal = None      # 제안이 생기면 부름(자동 허용 규칙 보기)
+
+    def add_proposal(self, action: str, payload: dict, now: float, item_id: int | None = None, dedupe_key: str | None = None,
+                     source: str = "ai") -> int | None:
         with self.conn() as db:
             try:
-                return db.execute("INSERT INTO proposals(action, payload_json, item_id, dedupe_key, created_at) VALUES(?,?,?,?,?)",
-                                  (action, json.dumps(payload, ensure_ascii=False), item_id, dedupe_key, now)).lastrowid
+                pid = db.execute("INSERT INTO proposals(action, payload_json, item_id, dedupe_key, created_at, source) VALUES(?,?,?,?,?,?)",
+                                 (action, json.dumps(payload, ensure_ascii=False), item_id, dedupe_key, now, source)).lastrowid
             except sqlite3.IntegrityError:
                 return None   # 같은 제안은 한 번만
+        if self.on_proposal:
+            self.on_proposal(pid)
+        return pid
+
+    # ---- 자동 허용 규칙 ----
+    def auto_rule(self, source: str, action: str) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM auto_rules WHERE source = ? AND action = ? AND enabled = 1", (source, action)).fetchone()
+            return dict(r) if r else None
+
+    def add_auto_rule(self, source: str, action: str, now: float) -> int:
+        with self.conn() as db:
+            db.execute("""INSERT INTO auto_rules(source, action, created_at) VALUES(?,?,?)
+                          ON CONFLICT(source, action) DO UPDATE SET enabled = 1""", (source, action, now))
+            return db.execute("SELECT id FROM auto_rules WHERE source = ? AND action = ?", (source, action)).fetchone()[0]
+
+    def auto_rules(self) -> list[dict]:
+        with self.conn() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM auto_rules ORDER BY enabled DESC, last_used_at DESC, id")]
+
+    def set_auto_rule(self, rid: int, enabled: bool) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE auto_rules SET enabled = ? WHERE id = ?", (int(enabled), rid))
+
+    def used_auto_rule(self, rid: int, now: float) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE auto_rules SET use_count = use_count + 1, last_used_at = ? WHERE id = ?", (now, rid))
+
+    def auto_runs_since(self, since: float) -> int:
+        with self.conn() as db:
+            return db.execute("SELECT COUNT(*) FROM ops WHERE auto_rule_id IS NOT NULL AND at >= ?", (since,)).fetchone()[0]
 
     def proposals(self, status: str = "pending") -> list[dict]:
         with self.conn() as db:
@@ -863,6 +1067,10 @@ class Store:
             db.execute("""INSERT INTO ai_calls(task, model, lane, at, sec, input_tokens, output_tokens, cache_read, cost_usd, ok, error_kind)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (task, model, lane, at, sec, u.get("input"), u.get("output"), u.get("cache_read"),
                                                             cost, int(ok), error_kind))
+
+    def ai_calls_by_lane(self, since: float) -> dict[str, int]:
+        with self.conn() as db:
+            return {r[0]: r[1] for r in db.execute("SELECT lane, COUNT(*) FROM ai_calls WHERE at >= ? GROUP BY lane", (since,))}
 
     def ai_calls_since(self, since: float, lane: str | None = None) -> int:
         with self.conn() as db:

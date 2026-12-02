@@ -88,3 +88,20 @@ def test_gear_shows_claude_row_with_budget(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         html = c.get("/f/jobs").text
         assert "Claude 정리" in html and "100/100번 남음" in html
+
+
+def test_usage_fragment_counts_and_pause(tmp_path):
+    class Ans:
+        def answer(self, system, prompt, on_text):
+            return "답"
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False, answerer=Ans())
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        st.record_ai_call(app.state.ingest.clock.now(), "enrich")
+        st.record_ai_call(app.state.ingest.clock.now(), "search", lane="search")
+        c.post("/api/text", data={"text": "합주 메모"})
+        jid = c.post("/api/ask", data={"q": "합주 메모 정리해줘", "force": 1}).json()["id"]
+        c.get(f"/f/answer/{jid}")
+        html = c.get("/f/usage").text
+        assert "오늘 Claude <span class=\"num\">3</span>번" in html and "정리 1 · 검색 1 · 답 1" in html
+        assert "Claude 사용량" in c.get("/").text

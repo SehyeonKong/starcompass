@@ -8,5 +8,9 @@
   <button type="button" class="cat" data-view="cat:{{ c.id }}"><span><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i>{{ c.name }}</span><span class="n">{{ c.count }}</span></button>
   {% endfor %}
 </div>
+{% if tags %}
+<div class="tag-cloud" aria-label="태그 모음">{% for t, n in tags %}<button type="button" class="chip" data-tag="{{ t }}">#{{ t }} <span class="dim num">{{ n }}</span></button>{% endfor %}</div>
+{% endif %}
+{% if counts.trash %}<p class="trash-link"><button type="button" class="textbtn" data-trash>휴지통 <span class="num">{{ counts.trash }}</span></button></p>{% endif %}
 {% endif %}
 </div>

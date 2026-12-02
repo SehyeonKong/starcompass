@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 # 자료 종류(SRS items.kind) → 3D 화면 모양(web·doc·memo·photo·song)
 KIND_LINK, KIND_NOTE, KIND_FILE = "link", "note", "file"
+KIND_DOC = "doc"            # 스타컴퍼스에서 직접 쓴 문서(마크다운, 고칠 수 있음)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 
 # 단계 상태(SRS: extract_state·ai_state·index_state)
@@ -105,6 +106,8 @@ def type_code(kind: str, file_name: str | None) -> str:
         return "web"
     if kind == KIND_NOTE:
         return "memo"
+    if kind == KIND_DOC:
+        return "doc"
     if file_name and any(file_name.lower().endswith(e) for e in IMAGE_EXTS):
         return "photo"
     return "doc"
