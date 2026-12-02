@@ -584,3 +584,8 @@ details.low > summary::-webkit-details-marker { display: none; }
 .cl-edit-row { display: flex; gap: 6px; align-items: center; }
 .cl-edit-row input, .cl-edit-row select { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: calc(13px * var(--fs)); }
 .cl-edit-row .pill { height: 32px; padding: 0 12px; font-size: calc(12px * var(--fs)); white-space: nowrap; }
+
+/* 자동 허용 */
+.ok.auto { width: auto; padding: 0 10px; font-size: calc(11px * var(--fs)); color: var(--t3); }
+.job.off .job-name { color: var(--t3); text-decoration: line-through; }
+.warn-line { color: var(--warn); }

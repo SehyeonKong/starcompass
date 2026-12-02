@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS ai_calls(
   id INTEGER PRIMARY KEY, task TEXT NOT NULL, model TEXT, lane TEXT NOT NULL DEFAULT 'bg', at REAL NOT NULL, sec REAL,
   input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cost_usd REAL, ok INTEGER NOT NULL DEFAULT 1, error_kind TEXT);
 CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls(at);
+-- 자동 허용(FR-G7~9): (누가 제안했나 × 무엇을) 규칙. 끌 때까지 유지
+CREATE TABLE IF NOT EXISTS auto_rules(
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, action TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  use_count INTEGER NOT NULL DEFAULT 0, last_used_at REAL, created_at REAL NOT NULL, UNIQUE(source, action));
 -- 예약 작업 실행 기록(FR-M8): 정해진 시각 일은 예정 시각(slot)마다 한 줄, 주기 일은 slot='interval' 한 줄을 고쳐 씀
 CREATE TABLE IF NOT EXISTS schedule_runs(
   id INTEGER PRIMARY KEY, job TEXT NOT NULL, slot TEXT NOT NULL, status TEXT NOT NULL, started_at REAL NOT NULL,
@@ -193,6 +197,8 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "source" not in {r[1] for r in db.execute("PRAGMA table_info(proposals)")}:
+                db.execute("ALTER TABLE proposals ADD COLUMN source TEXT NOT NULL DEFAULT 'ai'")   # 누가 제안했나
             if "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN deleted_at REAL")        # 휴지통(FR-E5): 30일 뒤 정해진 청소가 지움
             if "canonical_url" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
@@ -521,9 +527,10 @@ class Store:
         if cur is None:   # op 밖에서 바뀌면 그 한 번을 op 하나로
             cur = dict(id=None, actor="user", kind=f"{entity}.{field}", summary="", at=0.0, meta=None, proposal_id=None)
         if cur["id"] is None:
-            cur["id"] = db.execute("INSERT INTO ops(actor, kind, summary, meta_json, proposal_id, reverts_op_id, at) VALUES(?,?,?,?,?,?,?)",
+            cur["id"] = db.execute("""INSERT INTO ops(actor, kind, summary, meta_json, proposal_id, reverts_op_id, auto_rule_id, at)
+                                      VALUES(?,?,?,?,?,?,?,?)""",
                                    (cur["actor"], cur["kind"], cur["summary"], json.dumps(cur["meta"], ensure_ascii=False) if cur["meta"] else None,
-                                    cur["proposal_id"], cur.get("reverts"), cur["at"])).lastrowid
+                                    cur["proposal_id"], cur.get("reverts"), cur.get("auto_rule_id"), cur["at"])).lastrowid
             cur["made_in"] = db
         db.execute("INSERT INTO history(op_id, entity, entity_id, field, before, after, at) VALUES(?,?,?,?,?,?,?)",
                    (cur["id"], entity, eid, field, _enc(before), _enc(after), cur["at"]))
@@ -940,13 +947,47 @@ class Store:
             return [dict(r) for r in db.execute(q + " ORDER BY start_at", (a, b))]
 
     # ---- 제안(승인 대기, SRS proposals) ----
-    def add_proposal(self, action: str, payload: dict, now: float, item_id: int | None = None, dedupe_key: str | None = None) -> int | None:
+    on_proposal = None      # 제안이 생기면 부름(자동 허용 규칙 보기)
+
+    def add_proposal(self, action: str, payload: dict, now: float, item_id: int | None = None, dedupe_key: str | None = None,
+                     source: str = "ai") -> int | None:
         with self.conn() as db:
             try:
-                return db.execute("INSERT INTO proposals(action, payload_json, item_id, dedupe_key, created_at) VALUES(?,?,?,?,?)",
-                                  (action, json.dumps(payload, ensure_ascii=False), item_id, dedupe_key, now)).lastrowid
+                pid = db.execute("INSERT INTO proposals(action, payload_json, item_id, dedupe_key, created_at, source) VALUES(?,?,?,?,?,?)",
+                                 (action, json.dumps(payload, ensure_ascii=False), item_id, dedupe_key, now, source)).lastrowid
             except sqlite3.IntegrityError:
                 return None   # 같은 제안은 한 번만
+        if self.on_proposal:
+            self.on_proposal(pid)
+        return pid
+
+    # ---- 자동 허용 규칙 ----
+    def auto_rule(self, source: str, action: str) -> dict | None:
+        with self.conn() as db:
+            r = db.execute("SELECT * FROM auto_rules WHERE source = ? AND action = ? AND enabled = 1", (source, action)).fetchone()
+            return dict(r) if r else None
+
+    def add_auto_rule(self, source: str, action: str, now: float) -> int:
+        with self.conn() as db:
+            db.execute("""INSERT INTO auto_rules(source, action, created_at) VALUES(?,?,?)
+                          ON CONFLICT(source, action) DO UPDATE SET enabled = 1""", (source, action, now))
+            return db.execute("SELECT id FROM auto_rules WHERE source = ? AND action = ?", (source, action)).fetchone()[0]
+
+    def auto_rules(self) -> list[dict]:
+        with self.conn() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM auto_rules ORDER BY enabled DESC, last_used_at DESC, id")]
+
+    def set_auto_rule(self, rid: int, enabled: bool) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE auto_rules SET enabled = ? WHERE id = ?", (int(enabled), rid))
+
+    def used_auto_rule(self, rid: int, now: float) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE auto_rules SET use_count = use_count + 1, last_used_at = ? WHERE id = ?", (now, rid))
+
+    def auto_runs_since(self, since: float) -> int:
+        with self.conn() as db:
+            return db.execute("SELECT COUNT(*) FROM ops WHERE auto_rule_id IS NOT NULL AND at >= ?", (since,)).fetchone()[0]
 
     def proposals(self, status: str = "pending") -> list[dict]:
         with self.conn() as db:

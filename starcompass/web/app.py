@@ -42,6 +42,7 @@ from ..ports import RateLimited
 from ..scheduler import Job, Scheduler
 from ..outbound import GuardedAnswerer, Outbound
 from ..smart_search import SmartSearch, Superseded, wants_claude
+from ..autoallow import ACTION_LABEL, AutoAllow
 from ..subproposals import SubProposals
 from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
 from ..workqueue import P_NEW, P_REDO, P_RETRY, WorkQueue
@@ -234,6 +235,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             jobs.append(Job("redo_rule", "예전 자료 다시 정리", lambda: (f"{n}개 넣음" if (n := queue.redo_rule_items()) else None),
                             every=3600, show=False))
         jobs.append(Job("claude_recheck", "Claude 확인 다시", lambda: job_claude() if vcheck.problem() else None, every=3600, show=False))
+    # 자동 허용(FR-G7~9): 제안이 생길 때 켜진 규칙이 있으면 바로(1시간 20건 넘으면 멈춤)
+    autoallow = AutoAllow(store, clock, {"add_event": lambda pid: (deadlines.approve(pid), phone_kick()),
+                                         "create_subcategory": lambda pid: (subs.approve(pid), sync_rules())}, notifier)
+    store.on_proposal = autoallow.on_proposal
     sched = Scheduler(store, clock, jobs)
     app_tick = sched.tick
 
@@ -330,6 +335,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     app.state.tick = app_tick
     app.state.sched = sched
     app.state.queue = queue
+    app.state.autoallow = autoallow
     app.state.smart = smart
     if lane:
         sched.on_wake = lane.reset          # 잠자기 뒤 미리 띄운 검색 Claude는 버리고 새로(SP-7)
@@ -659,7 +665,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return tpl.TemplateResponse(request, "_event.html", ctx(request, e=e, related=related))
 
     @app.post("/proposals/{pid}/ok", response_class=HTMLResponse)
-    def proposal_ok(pid: int):
+    def proposal_ok(pid: int, remember: int = Form(0)):
+        """승인: [이번만](remember=0) · [앞으로 자동 허용](remember=1, 같은 출처·같은 일은 다음부터 바로)."""
+        if remember:
+            try:
+                autoallow.remember(pid)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
         p = store.get_proposal(pid)
         if p and p["action"] == "create_subcategory":     # 새 소분류: 만들고 자료를 옮김(한 op)
             try:
@@ -671,6 +683,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         deadlines.approve(pid)
         phone_kick()
         return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-cal": true}'})
+
+    @app.get("/f/autoallow", response_class=HTMLResponse)
+    def autoallow_fragment(request: Request):
+        rows = [dict(r, label=ACTION_LABEL.get(r["action"], r["action"]), when=ago(r["last_used_at"], clock.now()) if r["last_used_at"] else "아직 안 씀")
+                for r in store.auto_rules()]
+        return tpl.TemplateResponse(request, "_autoallow.html", ctx(request, rules=rows, paused=autoallow.paused()))
+
+    @app.post("/api/auto-allow/{rid}", response_class=HTMLResponse)
+    def autoallow_toggle(request: Request, rid: int, on: int = Form(0)):
+        """자동 허용 끄기·다시 켜기(브라우저 화면에서만: 같은 출처 검사가 앞에서 막음)."""
+        store.set_auto_rule(rid, bool(on))
+        return autoallow_fragment(request)
 
     @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
     def proposal_no(pid: int):

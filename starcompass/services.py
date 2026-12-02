@@ -705,7 +705,7 @@ class Deadlines:
         n = 0
         for pl in payloads:
             key = f"item:{iid}:{pl['day']}:{normalize(pl['title'])}"
-            if self.store.add_proposal("add_event", pl, self.clock.now(), item_id=iid, dedupe_key=key):
+            if self.store.add_proposal("add_event", pl, self.clock.now(), item_id=iid, dedupe_key=key, source="자료 속 기한"):
                 n += 1
         return n
 

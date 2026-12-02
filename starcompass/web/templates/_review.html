@@ -24,6 +24,7 @@
   </button>
   {% if d.kind == 'proposal' %}
   <form hx-post="/proposals/{{ d.id }}/ok" hx-swap="none"><button class="ok" type="submit" aria-label="달력에 넣기" title="달력에 넣기"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></form>
+  <form hx-post="/proposals/{{ d.id }}/ok" hx-vals='{"remember": 1}' hx-swap="none"><button class="ok auto" type="submit" aria-label="앞으로 자동 허용" title="이번 것 넣고, 같은 곳에서 온 기한은 앞으로 바로 달력에">자동</button></form>
   <form hx-post="/proposals/{{ d.id }}/no" hx-swap="none"><button class="ok" type="submit" aria-label="빼기" title="빼기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></form>
   {% else %}
   <form hx-post="/events/{{ d.id }}/done" hx-swap="none"><button class="ok" type="submit" aria-label="끝냄" title="끝냄"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
@@ -39,6 +40,7 @@
   <div class="phone-ask-row">
     <span class="fine"></span>
     <button class="pill" type="button" hx-post="/proposals/{{ p.id }}/no" hx-swap="none">안 만들기</button>
+    <button class="pill" type="button" hx-post="/proposals/{{ p.id }}/ok" hx-vals='{"remember": 1}' hx-swap="none" title="Claude가 새 소분류를 제안하면 다음부터 바로 만들어요">앞으로 자동</button>
     <button class="pill accent" type="button" hx-post="/proposals/{{ p.id }}/ok" hx-swap="none">만들기</button>
   </div>
 </div>

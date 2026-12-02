@@ -183,6 +183,9 @@
   </div>
   {% endif %}
   <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">자동 허용</p>
+  <div id="autoallow" hx-get="/f/autoallow" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  <div class="pop-line" aria-hidden="true"></div>
   <p class="pop-h">뒤에서 하는 일</p>
   <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
 </div>
