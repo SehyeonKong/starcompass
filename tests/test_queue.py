@@ -116,3 +116,20 @@ def test_redo_rule_items_low_priority(env):
     q = WorkQueue(st, clock, rec)
     assert q.redo_rule_items() == 3 and priv not in q._best and all(q._best[i] == P_REDO for i in ids)
     assert st.get(ids[0])["ai_state"] == "pending"
+
+
+def test_restart_keeps_redo_low_priority(tmp_path):
+    """다시 켤 때: 예전 자료 다시 정리(정리 결과가 이미 있음)는 낮은 우선순위로 → 예산·양보를 지킴."""
+    from starcompass.web.app import create_app
+    from starcompass.workqueue import P_REDO as REDO
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765"):
+        old = app.state.ingest.add_text("예전 메모")
+    st.set_state(old, 1.0, ai_state="pending")
+    app2 = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=True, quiet=True,
+                      enricher=__import__("starcompass.adapters.rule_enricher", fromlist=["RuleEnricher"]).RuleEnricher())
+    q = app2.state.queue
+    q.run_forever = lambda stop, tick=60: None                     # 뒤 일꾼은 안 돌림(넣기만 봄)
+    with TestClient(app2, base_url="http://127.0.0.1:8765"):
+        assert q._best.get(old) == REDO

@@ -42,7 +42,7 @@ from ..scheduler import Job, Scheduler
 from ..outbound import GuardedAnswerer, Outbound
 from ..subproposals import SubProposals
 from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
-from ..workqueue import P_NEW, P_RETRY, WorkQueue
+from ..workqueue import P_NEW, P_REDO, P_RETRY, WorkQueue
 from ..store import Store
 
 log = logging.getLogger("starcompass")
@@ -244,7 +244,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if pool:   # 켤 때 덜 끝난 자료 이어서 정리(방금 저장한 것보다 뒤로)
             ids = store.unfinished()
             for iid in ids:
-                queue.put(iid, P_RETRY)
+                it = store.get(iid) or {}
+                # 이미 정리 결과(흉내 포함)가 있는 자료의 '다시 정리'는 원래대로 낮은 우선순위(예산·양보를 지킴)
+                queue.put(iid, P_REDO if it.get("model") and it.get("extract_state") != "pending" else P_RETRY)
         else:
             ids = [None] * ingest.resume()
         if ids:
