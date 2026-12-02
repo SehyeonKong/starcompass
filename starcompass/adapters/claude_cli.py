@@ -68,7 +68,30 @@ class ClaudeCliAnswerer:
 
 
 # ---------- 구조화된 작업(정리 등): claude -p --json-schema (SRS §6.2, AI-1·2·3·4·10) ----------
-LIMIT_WORDS = ("usage limit", "rate limit", "rate_limit", "limit reached", "429", "overloaded", "too many requests")
+LIMIT_WORDS = ("usage limit", "rate limit", "rate_limit", "limit reached", "429", "overloaded", "too many requests",
+               "hit your", "5-hour limit", "weekly limit", "usage credits")
+# 2026-12-02 실제 문구(SP-1): "You've hit your 5-hour limit · resets 1:10am (Asia/Seoul) · out of usage credits"
+RESET_RE = __import__("re").compile(r"(?i)resets\s+(?:([A-Z][a-z]{2})\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)")
+MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+
+
+def reset_time(msg: str, now: float) -> float | None:
+    """'resets 1:10am' · 'resets Dec 3, 5pm' → 그 시각(맥의 현지 시간, 지났으면 다음 날)."""
+    from datetime import datetime, timedelta
+    m = RESET_RE.search(msg or "")
+    if not m:
+        return None
+    mon, day, hh, mm, ap = m.groups()
+    h = int(hh) % 12 + (12 if ap.lower() == "pm" else 0)
+    base = datetime.fromtimestamp(now)
+    t = base.replace(hour=h, minute=int(mm or 0), second=0, microsecond=0)
+    if mon and mon.lower() in MONTHS:
+        t = t.replace(month=MONTHS[mon.lower()], day=int(day))
+        if t.timestamp() < now - 86400:
+            t = t.replace(year=t.year + 1)
+    elif t.timestamp() <= now:
+        t += timedelta(days=1)
+    return t.timestamp()
 
 
 class ClaudeJsonRunner:
@@ -117,8 +140,9 @@ def parse_json_result(stdout: str, stderr: str, code: int, sec: float, now: floa
     if not isinstance(d, dict) or d.get("is_error") or d.get("subtype") not in (None, "success"):
         low = msg.lower()
         if any(w in low for w in LIMIT_WORDS):
+            now = now or time.time()
             m = re.search(r"\|(\d{10})\b", msg)          # 'limit reached|1764000000' 모양이면 그때까지
-            until = float(m.group(1)) if m and float(m.group(1)) > (now or time.time()) else None
+            until = float(m.group(1)) if m and float(m.group(1)) > now else reset_time(msg, now)
             raise RateLimited(msg[:200], until)
         raise LLMError((msg or f"claude가 멈췄어요({code})")[:300])
     if d.get("structured_output") is None:
