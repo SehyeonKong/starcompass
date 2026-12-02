@@ -52,6 +52,7 @@
   function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
   function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
   function easeInOut(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  function easeGlide(t) { return (1 - Math.cos(Math.PI * t)) / 2; }   // 카메라: 살며시 출발해 살며시 멈춤(12/02 '더 천천히, 우아하게')
   function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
   function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
   function lin(hex) { return new T.Color(hex).convertSRGBToLinear(); }
@@ -1517,6 +1518,7 @@
       if (starField) starField.rotation.set(cam.pitch * 0.5, cam.yaw * 0.12, 0);
     }
     function animateTo(to, dur) {
+      zoomGoal = null;
       anim = { from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target.clone() }, to: to, t0: t, dur: reduced ? 0.2 : dur };
       anim.to.yaw = anim.from.yaw + wrapAngle(to.yaw - anim.from.yaw);
     }
@@ -1542,7 +1544,7 @@
       touch();
       focused = true; focusedCat = ci; itemView = null; subView = null;
       if (isSolar) revF = 0;
-      animateTo(catViewFor(ci), 0.8);
+      animateTo(catViewFor(ci), 1.3);
     }
     /* 자료 하나: 화면 한쪽(기본 왼쪽)에 두고 다가감. 반대쪽엔 상세가 뜸. 보는 동안 움직임 멈춤 */
     function focusItem(i, base) {
@@ -1556,7 +1558,7 @@
       var d = isSolar ? 22 : 26;
       var halfW = d * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
       var sx = typeof opts.itemScreenX === 'function' ? opts.itemScreenX() : (opts.itemScreenX != null ? opts.itemScreenX : -0.33);
-      animateTo({ yaw: base.yaw, pitch: base.pitch, dist: d, target: wp.add(new T.Vector3(-sx * halfW, 0, 0)) }, 0.8);
+      animateTo({ yaw: base.yaw, pitch: base.pitch, dist: d, target: wp.add(new T.Vector3(-sx * halfW, 0, 0)) }, 1.3);
     }
     function sideView(world, d, base) {   // world 점을 화면 한쪽(서랍 반대편)에 두는 시점
       var halfW = d * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
@@ -1574,7 +1576,7 @@
       spinner.rotation.y = base.yaw; pivot.rotation.x = base.pitch; scene.updateMatrixWorld(true);
       var wp = content.localToWorld(sb.center.clone());
       spinner.rotation.y = sy; pivot.rotation.x = sp; scene.updateMatrixWorld(true);
-      animateTo(sideView(wp, isSolar ? 16 : 20, base), 0.8);
+      animateTo(sideView(wp, isSolar ? 16 : 20, base), 1.3);
       if (!silent && opts.onSubSelect) {
         var c = M.cats[sb.cat];
         opts.onSubSelect({ ref: sb.ref, name: sb.name, cat: c.name, count: sb.items.length });
@@ -1584,18 +1586,18 @@
     function backToCat() {
       itemView = null; subView = null;
       quietDeselect();
-      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 0.7); }
+      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15); }
     }
     function unfocusItem() {
       if (!itemView) return;
       itemView = null;
       quietDeselect();
       if (subView) { focusSub(subView.g, true); return; }   // 소분류에서 왔으면 소분류로
-      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 0.7); }
+      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15); }
     }
     function reset() {
       touch(); focused = false; focusedCat = -1; itemView = null; subView = null;
-      animateTo({ yaw: cam.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() }, 0.8);
+      animateTo({ yaw: cam.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() }, 1.3);
     }
     function touch() { lastInteract = t; spinF = 0; }
 
@@ -1658,7 +1660,7 @@
       canvas.focus({ preventScroll: true });
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, pan: e.shiftKey || e.button === 2, moved: false };
-      anim = null; touch();
+      anim = null; zoomGoal = null; touch();
       canvas.style.cursor = 'grabbing';
     }
     function onMove(e) {
@@ -1686,15 +1688,20 @@
       canvas.style.cursor = hovered >= 0 || hoverCat !== -1 ? 'pointer' : '';   // 누를 수 있는 것 위에서만 손가락, 평소엔 화살표
     }
     function onLeave() { hoverReq = null; if (hovered >= 0 && opts.onHover) opts.onHover(null); hovered = -1; hoverCat = -1; }
+    var zoomGoal = null;   // 확대·축소 목표 거리(매 장면 조금씩 다가감)
+    function zoomBy(f) {
+      zoomGoal = clamp((zoomGoal != null ? zoomGoal : cam.dist) * f, V.minDist, V.maxDist);
+      if (reduced) { cam.dist = zoomGoal; zoomGoal = null; }
+      anim = null; touch();
+    }
     function onWheel(e) {
       e.preventDefault();
-      cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0012), V.minDist, V.maxDist);
-      anim = null; touch();
+      zoomBy(Math.exp(e.deltaY * 0.0012));
     }
     function onKey(e) {
       if (e.key === 'Escape') { select(null); reset(); e.preventDefault(); }
-      else if (e.key === '+' || e.key === '=') { cam.dist = clamp(cam.dist * 0.88, V.minDist, V.maxDist); touch(); }
-      else if (e.key === '-') { cam.dist = clamp(cam.dist / 0.88, V.minDist, V.maxDist); touch(); }
+      else if (e.key === '+' || e.key === '=') zoomBy(0.88);
+      else if (e.key === '-') zoomBy(1 / 0.88);
       else if (e.key === 'ArrowLeft') { cam.yaw -= 0.12; touch(); e.preventDefault(); }
       else if (e.key === 'ArrowRight') { cam.yaw += 0.12; touch(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { cam.pitch = clamp(cam.pitch - 0.08, -1.3, 1.3); touch(); e.preventDefault(); }
@@ -1769,7 +1776,7 @@
       if (forced == null || reduced) {   // 예시 화면(또는 움직임 줄이기): 짧게 곧장
         var dir = end.clone(); if (dir.lengthSq() < 1) dir.set(0, 0, 1); dir.normalize();
         var start = end.clone().addScaledVector(dir, 34).add(new T.Vector3(0, 14, 0));
-        newcomer = { i: i, start: start, end: end, t0: t, dur: reduced ? 0.4 : 1.4 };
+        newcomer = { i: i, start: start, end: end, t0: t, dur: reduced ? 0.4 : 1.9 };
         return;
       }
       // 실제로 넣은 자료: 궤도 바깥에서 자기 행성으로 날아와 둘레를 세 바퀴 돌고, 다른 자료처럼 위성 무리로 들어감(사용자 요청 12/02)
@@ -1857,20 +1864,24 @@
       lastT = now;
       var idle = t - lastInteract > 60;
       frameNo++;
-      var busy = anim || mixAnim || newcomer || fx.length || drag;
+      var busy = anim || mixAnim || newcomer || fx.length || drag || zoomGoal != null;
       var every = busy ? 1 : background ? (idle ? 4 : 2) : (idle ? 2 : 1);   // 배경 30fps(가만히 15), 지도 탭 60fps(가만히 30)
       if (every > 1 && frameNo % every) { skipped += dt; return; }
       dt = Math.min(0.4, dt + skipped); skipped = 0;
       t += dt;
 
       if (anim) {
-        var k = clamp((t - anim.t0) / anim.dur, 0, 1), e = (anim.ease || easeOut)(k);
+        var k = clamp((t - anim.t0) / anim.dur, 0, 1), e = (anim.ease || easeGlide)(k);
         cam.yaw = anim.from.yaw + (anim.to.yaw - anim.from.yaw) * e;
         cam.pitch = anim.from.pitch + (anim.to.pitch - anim.from.pitch) * e;
         cam.dist = anim.from.dist + (anim.to.dist - anim.from.dist) * e;
         cam.target.lerpVectors(anim.from.target, anim.to.target, e);
         if (k >= 1) anim = null;
-      } else if (!drag && !focused && !reduced) {
+      } else if (zoomGoal != null) {
+        cam.dist += (zoomGoal - cam.dist) * (1 - Math.exp(-dt * 7));
+        if (Math.abs(zoomGoal - cam.dist) < 0.01) { cam.dist = zoomGoal; zoomGoal = null; }
+      }
+      if (!anim && !drag && !focused && !reduced) {
         var since = t - lastInteract;
         spinF = since < 5 ? 0 : clamp((since - 5) / 1.5, 0, 1);
         cam.yaw += dt * Math.PI * 2 / cfg.rev * easeInOut(spinF);

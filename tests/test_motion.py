@@ -1,0 +1,39 @@
+"""움직임 다듬기(12/02 사용자 요청 '더 천천히, 부드럽게, 우아하게'): 정한 기준값이 화면 파일에 남아 있는지."""
+import re
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[1] / "starcompass" / "web" / "static"
+CSS = (STATIC / "app.css").read_text(encoding="utf-8")
+JS = (STATIC / "app.js").read_text(encoding="utf-8")
+ENGINE = (STATIC / "3d" / "sc-engine.js").read_text(encoding="utf-8")
+
+
+def _secs(token):
+    return float(re.search(r"--" + token + r":\s*([\d.]+)s", CSS).group(1))
+
+
+def test_motion_tokens_are_calm():
+    assert _secs("t-quick") >= 0.3 and _secs("t-calm") >= 0.6 and _secs("t-slow") >= 0.9
+    assert _secs("t-exit") < _secs("t-slow")            # 닫힘은 열림보다 짧게
+
+
+def test_no_hardcoded_quick_transitions_left():
+    fast = re.findall(r"(?:transition|animation):[^;]*?\b0?\.[1-3]\d?s", CSS)
+    assert not fast, fast
+
+
+def test_things_leave_gently_not_instantly():
+    for sel in (".drawer.leaving", ".toast.leaving", "details.unfolding[open]", "#drawer-body.fresh", ".read-txt.moving", "@keyframes pop-in"):
+        assert sel in CSS, sel
+    assert "vanish($('drawer'))" in JS and "vanish(el)" in JS
+    assert "$('drawer').hidden = true" not in JS and "$('drawer').hidden = false" not in JS
+
+
+def test_reduced_motion_still_respected():
+    assert re.search(r"prefers-reduced-motion: reduce\)\s*\{\s*\*, \*::before, \*::after \{ animation-duration: \.01ms", CSS)
+    assert "if (reduced) { cam.dist = zoomGoal; zoomGoal = null; }" in ENGINE
+
+
+def test_camera_glides():
+    assert "(anim.ease || easeGlide)" in ENGINE
+    assert not re.search(r"animateTo\([^;]*,\s*0\.[0-9]\)", ENGINE)   # 카메라 이동은 1초 넘게

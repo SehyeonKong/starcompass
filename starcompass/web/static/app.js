@@ -7,6 +7,15 @@
   var view = { shape: prefs.shape || 'solar', look: 'rich' };   // 화려하게 고정(11/26 사용자)
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
+  /* ---------- 움직임: 사라질 때도 천천히(.leaving 움직임이 끝나면 숨김, 12/02 사용자 요청) ---------- */
+  function appear(el) { clearTimeout(el._leaveT); el.classList.remove('leaving'); el.hidden = false; }
+  function vanish(el, then) {
+    if (el.hidden || el.classList.contains('leaving')) return;
+    el.classList.add('leaving');
+    var ms = (parseFloat(getComputedStyle(el).animationDuration) || 0) * 1000;   // animationend는 안 올 때가 있어 시간으로
+    el._leaveT = setTimeout(function () { el.hidden = true; el.classList.remove('leaving'); if (then) then(); }, ms);
+  }
+  function leaving(el) { return el.hidden || el.classList.contains('leaving'); }
   var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
   /* ---------- 탭 ---------- */
@@ -37,13 +46,13 @@
   /* ---------- 알림 ---------- */
   var toastT;
   function toast(t, act) {   // act = { label, run }: 알림 옆 버튼(되돌리기 등), 그땐 조금 더 오래 보임
-    var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT);
+    var el = $('toast'); appear(el); el.textContent = t; clearTimeout(toastT);
     if (act) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = act.label;
-      b.addEventListener('click', function () { el.hidden = true; clearTimeout(toastT); act.run(); });
+      b.addEventListener('click', function () { vanish(el); clearTimeout(toastT); act.run(); });
       el.appendChild(b);
     }
-    toastT = setTimeout(function () { el.hidden = true; }, act ? 9000 : 2600);
+    toastT = setTimeout(function () { vanish(el); }, act ? 9000 : 2600);
   }
 
   /* ---------- 넣기 ---------- */
@@ -264,11 +273,27 @@
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-more]'); if (!b) return;
-    var r = b.closest('[data-clamp]'), open = r.classList.toggle('clamped');
+    var r = b.closest('[data-clamp]'), t = r.querySelector('.read-txt'), from = t.offsetHeight;
+    var open = r.classList.toggle('clamped');   // true = 다시 접음
     b.textContent = open ? '더 보기' : '접기';
+    var to = open ? t.offsetHeight : t.scrollHeight;   // 바뀐 뒤 높이까지 천천히(끝나면 원래 규칙으로)
+    t.classList.remove('moving'); t.style.maxHeight = from + 'px'; void t.offsetHeight;
+    t.classList.add('moving'); t.style.maxHeight = to + 'px';
+    clearTimeout(t._mt); t._mt = setTimeout(function () { t.classList.remove('moving'); t.style.maxHeight = ''; }, 1000);
   });
+  // 접힌 칸(details)을 눌러 펼칠 때만 내용이 살짝 내려오며 나타남(목록을 새로 그릴 땐 그대로)
+  document.addEventListener('click', function (e) {
+    var sm = e.target.closest('summary'), d = sm && sm.parentNode; if (!d || d.tagName !== 'DETAILS') return;
+    d.classList.add('unfolding'); clearTimeout(d._uT); d._uT = setTimeout(function () { d.classList.remove('unfolding'); }, 800);
+  });
+  var drawerFresh = false, freshT;
   document.body.addEventListener('htmx:afterSwap', function (e) {
     if (e.detail.target.id !== 'drawer-body') return;
+    if (drawerFresh) {
+      var db = e.detail.target; drawerFresh = false;
+      db.classList.remove('fresh'); void db.offsetWidth; db.classList.add('fresh');
+      clearTimeout(freshT); freshT = setTimeout(function () { db.classList.remove('fresh'); }, 800);
+    }
     clampRead(e.detail.target);
     var sh = e.detail.target.querySelector('.it');
     if (sh && optsFor && sh.dataset.itemId === optsFor) setOpts(sh, true);
@@ -277,14 +302,14 @@
     optsFor = null;
     fromSub = sub || null;
     $('drawer-back').hidden = !fromSub; if (fromSub) $('drawer-back-name').textContent = fromSub.name;
-    $('drawer').hidden = false; body.classList.add('drawer-open');
+    appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open');
     var req = htmx.ajax('GET', '/f/item/' + id, { target: '#drawer-body', swap: 'innerHTML' });
     if (loc !== null && loc !== undefined && req && req.then) req.then(function () { jumpToLoc(loc); });
     if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([id]);
   }
   function openSubDrawer(subId) {
     fromSub = null; $('drawer-back').hidden = true;
-    $('drawer').hidden = false; body.classList.add('drawer-open');
+    appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open');
     htmx.ajax('GET', '/f/sub/' + subId, { target: '#drawer-body', swap: 'innerHTML' });
   }
   $('drawer-back').addEventListener('click', function () {   // 자료 → 소분류 목록으로
@@ -293,8 +318,8 @@
     if (ctrl && body.dataset.tab === 'map') ctrl.unfocusItem();
   });
   function closeDrawer() {
-    if ($('drawer').hidden) return;
-    $('drawer').hidden = true; body.classList.remove('drawer-open'); fromSub = null; curSub = null; $('drawer-back').hidden = true;
+    if (leaving($('drawer'))) return;
+    vanish($('drawer')); drawerFresh = false; body.classList.remove('drawer-open'); fromSub = null; curSub = null; $('drawer-back').hidden = true;
     if (ctrl && body.dataset.tab === 'map') ctrl.backToCat();   // 카테고리 화면으로 돌아감
     if (ctrl && body.dataset.tab === 'find') highlightResults();
     else if (ctrl && body.dataset.tab !== 'map') ctrl.highlightRefs([]);
@@ -317,7 +342,7 @@
   });
   // 새 문서(D36): 서랍에 빈 편집기 → 저장하면 그 문서 서랍으로
   $('new-doc').addEventListener('click', function () {
-    $('drawer').hidden = false; body.classList.add('drawer-open'); $('drawer-back').hidden = true;
+    appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open'); $('drawer-back').hidden = true;
     htmx.ajax('GET', '/f/newdoc', { target: '#drawer-body', swap: 'innerHTML' }).then(function () { var t = $('nd-title'); if (t) t.focus(); });
   });
   document.addEventListener('submit', function (e) {
@@ -410,7 +435,7 @@
   });
   function openEventDrawer(id) {
     fromSub = null; $('drawer-back').hidden = true;
-    $('drawer').hidden = false; body.classList.add('drawer-open');
+    appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open');
     htmx.ajax('GET', '/f/event/' + id, { target: '#drawer-body', swap: 'innerHTML' });
   }
 
