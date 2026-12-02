@@ -300,6 +300,12 @@
   }
   $('drawer-close').addEventListener('click', closeDrawer);
   document.body.addEventListener('sc-close', closeDrawer);
+  document.body.addEventListener('htmx:responseError', function (e) {   // 막힌 버튼(폰에서 맥 전용 등)도 이유를 알림으로
+    var x = e.detail && e.detail.xhr; if (!x) return;
+    var msg = '하지 못했어요';
+    try { msg = JSON.parse(x.responseText).detail || msg; } catch (err) { /* 글자 그대로 */ }
+    toast(msg);
+  });
   document.body.addEventListener('sc-toast', function (e) {   // 서버가 보낸 알림(되돌리기 = 그 op 되돌리기)
     var d = e.detail || {};
     toast(d.text || '', d.op ? { label: '되돌리기', run: function () {
