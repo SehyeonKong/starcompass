@@ -52,7 +52,7 @@ def test_install_status_uninstall(tmp_path, fake):
     assert os.path.exists(path) and (data / "logs").is_dir()
     with open(path, "rb") as fh:
         assert plistlib.load(fh)["Label"] == service.LABEL
-    assert [c[0] for c in fake.calls] == ["bootout", "enable", "bootstrap"]
+    assert [c[0] for c in fake.calls] == ["bootout", "print", "enable", "bootstrap"]   # 다 내려간 걸 보고 올림
     st = service.status()
     assert st == dict(installed=True, loaded=True, running=True, pid=4242, last_exit="(never exited)")
     assert service.uninstall() and not os.path.exists(path)
