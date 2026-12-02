@@ -56,10 +56,12 @@ class BasicExtractor:
         """쪽마다 글(pypdf). 글이 거의 없는 쪽(스캔)은 맥 PDFKit로 그려 글자 인식. 쪽 사이는 \\f(나중에 '3쪽' 위치용)."""
         from pypdf import PdfReader
         reader = PdfReader(path)
-        if reader.is_encrypted:
+        if reader.is_encrypted:     # 빈 암호(보기만 잠근 것)면 열림, 진짜 암호면 안내
             try:
-                reader.decrypt("")
+                ok = reader.decrypt("")
             except Exception:
+                ok = 0
+            if not ok:
                 return Extracted(stem, "", "failed", "암호가 걸린 PDF라 글을 못 꺼냈어요(원본은 저장됨)")
         pages = []
         for page in reader.pages[:500]:
@@ -153,6 +155,8 @@ class BasicExtractor:
         stem, ext = os.path.splitext(file_name)
         ext = ext.lower()
         try:
+            if ext in ZIP_EXTS and (why := zip_trouble(path)):
+                return Extracted(stem, "", "failed", why)
             if ext in TEXT_EXTS:
                 with open(path, "rb") as f:
                     text = _decode(f.read(MAX_TEXT * 2))[:MAX_TEXT]
@@ -189,6 +193,29 @@ class BasicExtractor:
         except Exception as e:  # 깨진 파일도 저장은 됨
             return Extracted(stem, "", "failed", f"글을 꺼내지 못함: {type(e).__name__}")
         return Extracted(stem, "", "none", "이 형식은 아직 글을 꺼내지 않아요(원본은 저장됨, 이름·메모로 찾을 수 있어요)")
+
+
+ZIP_EXTS = {".docx", ".pptx", ".xlsx", ".xlsm", ".hwpx", ".odt"}
+ZIP_MAX_TOTAL = 400 * 1024 * 1024       # 풀었을 때 합
+ZIP_MAX_RATIO = 200                     # 압축률(압축 폭탄은 수천 배)
+ZIP_MAX_FILES = 20_000
+
+
+def zip_trouble(path: str) -> str | None:
+    """zip 묶음 문서(docx·pptx·xlsx·hwpx·odt)를 풀기 전에 압축 폭탄·깨진 파일인지 봄. 문제면 이유."""
+    import zipfile
+    if not zipfile.is_zipfile(path):
+        return "깨졌거나 이름과 형식이 다른 파일이에요(원본은 저장됨)"
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return "깨진 파일이라 못 열었어요(원본은 저장됨)"
+    total = sum(i.file_size for i in infos)
+    packed = max(1, sum(i.compress_size for i in infos))
+    if len(infos) > ZIP_MAX_FILES or total > ZIP_MAX_TOTAL or total / packed > ZIP_MAX_RATIO:
+        return "풀면 지나치게 커지는 파일이라 열지 않았어요(압축 폭탄일 수 있음, 원본은 저장됨)"
+    return None
 
 
 MAGIC = {".docx": (b"PK\x03\x04",), ".odt": (b"PK\x03\x04",), ".doc": (b"\xd0\xcf\x11\xe0", b"{\\rtf"), ".rtf": (b"{\\rtf",),

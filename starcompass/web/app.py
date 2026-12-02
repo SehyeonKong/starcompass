@@ -99,7 +99,11 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     ocr = VisionOCR(os.path.join(data_dir, "bin")) if background else None   # 시험(background=False)에선 끔
     if enricher is None:
         enricher = make_enricher(store, clock, data_dir) if background else RuleEnricher()
-    ingest = Ingest(store, fetcher or UrllibFetcher(), BasicExtractor(ocr), enricher, clock, os.path.join(data_dir, "files"),
+    extractor = BasicExtractor(ocr)
+    if background:   # 파일 글 꺼내기는 따로 떨어진 프로세스에서(시간 제한·메모리 상한, 이상한 파일 10종 시험)
+        from ..adapters.isolated import IsolatedExtractor
+        extractor = IsolatedExtractor(extractor, os.path.join(data_dir, "bin"))
+    ingest = Ingest(store, fetcher or UrllibFetcher(), extractor, enricher, clock, os.path.join(data_dir, "files"),
                     fallback=None if isinstance(enricher, RuleEnricher) else RuleEnricher())
     gdl = os.path.join(os.path.dirname(sys.executable), "gallery-dl")
     if background and os.path.exists(gdl):   # 인스타 게시물 읽기(맥 크롬 로그인 쿠키, 시험에선 끔)
@@ -802,14 +806,14 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/text")
     def add_text(text: str = Form(...), as_note: int = Form(0), private: int = Form(0)):
         try:
-            iid = ingest.add_text(text, as_note=bool(as_note), private=bool(private))
+            iid, dup = ingest.save_text(text, as_note=bool(as_note), private=bool(private))
         except ValueError as e:
             raise HTTPException(400, str(e))
-        return {"id": iid}
+        return {"id": iid, "dup": dup}
 
     @app.post("/api/files")
     async def add_files(files: list[UploadFile] = File(...), private: int = Form(0)):
-        ids, events = [], 0
+        ids, events, dups = [], 0, []
         for f in files[:50]:
             data = await f.read()
             if (f.filename or "").lower().endswith(".ics"):   # 달력 파일은 일정으로 가져옴
@@ -819,10 +823,11 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                     raise HTTPException(400, "달력 파일을 읽지 못했어요")
                 continue
             try:
-                ids.append(ingest.add_file(f.filename or "file", data, private=bool(private)))
+                iid, dup = ingest.save_file(f.filename or "file", data, private=bool(private))
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return {"ids": ids, "events": events}
+            (dups if dup else ids).append(iid)
+        return {"ids": ids, "events": events, "dups": dups}
 
     @app.get("/api/enter")
     def enter_mode(text: str = ""):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import unicodedata
@@ -190,6 +191,14 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "canonical_url" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN canonical_url TEXT")      # 같은 링크 알아보기(FR-C5)
+                for iid, url in db.execute("SELECT id, source_url FROM items WHERE source_url IS NOT NULL").fetchall():
+                    db.execute("UPDATE items SET canonical_url = ? WHERE id = ?", (canonical_url(url), iid))
+            db.execute("CREATE INDEX IF NOT EXISTS items_canon ON items(canonical_url)")
+            if "content_hash" not in {r[1] for r in db.execute("PRAGMA table_info(contents)")}:
+                db.execute("ALTER TABLE contents ADD COLUMN content_hash TEXT")    # 같은 파일 알아보기(sha256)
+            db.execute("CREATE INDEX IF NOT EXISTS contents_hash ON contents(content_hash)")
             if "locs_json" not in {r[1] for r in db.execute("PRAGMA table_info(contents)")}:
                 db.execute("ALTER TABLE contents ADD COLUMN locs_json TEXT")   # \f로 나눈 부분의 이름('3쪽'·'슬라이드 5')
             have = {r[1] for r in db.execute("PRAGMA table_info(enrichments)")}
@@ -551,8 +560,8 @@ class Store:
     # ---- 자료 ----
     def create_item(self, kind: str, now: float, channel: str, raw: str | None = None, source_url: str | None = None, private: bool = False) -> int:
         with self.conn() as db:
-            iid = db.execute("INSERT INTO items(kind, source_url, private, created_at, updated_at) VALUES(?,?,?,?,?)",
-                             (kind, source_url, int(private), now, now)).lastrowid
+            iid = db.execute("INSERT INTO items(kind, source_url, canonical_url, private, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+                             (kind, source_url, canonical_url(source_url) if source_url else None, int(private), now, now)).lastrowid
             db.execute("INSERT INTO captures(item_id, channel, raw_payload, captured_at) VALUES(?,?,?,?)", (iid, channel, raw, now))
             return iid
 
@@ -569,6 +578,25 @@ class Store:
     def clear_error(self, iid: int) -> None:
         with self.conn() as db:
             db.execute("UPDATE items SET error = NULL, ai_tries = 0 WHERE id = ?", (iid,))
+
+    def find_same(self, url: str | None = None, content_hash: str | None = None) -> int | None:
+        """같은 링크(정규화한 주소) 또는 같은 파일(내용 해시)로 이미 저장한 자료."""
+        with self.conn() as db:
+            if url:
+                r = db.execute("SELECT id FROM items WHERE canonical_url = ? ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
+            else:
+                r = db.execute("SELECT item_id FROM contents WHERE content_hash = ? ORDER BY item_id LIMIT 1", (content_hash,)).fetchone()
+            return r[0] if r else None
+
+    def add_capture(self, iid: int, now: float, channel: str, raw: str | None = None) -> int:
+        """같은 자료를 또 저장: 새 자료 대신 저장 기록만 더함. 몇 번 저장했는지."""
+        with self.conn() as db:
+            db.execute("INSERT INTO captures(item_id, channel, raw_payload, captured_at) VALUES(?,?,?,?)", (iid, channel, raw, now))
+            return db.execute("SELECT COUNT(*) FROM captures WHERE item_id = ?", (iid,)).fetchone()[0]
+
+    def set_hash(self, iid: int, h: str) -> None:
+        with self.conn() as db:
+            db.execute("UPDATE contents SET content_hash = ? WHERE item_id = ?", (h, iid))
 
     def bump_ai_tries(self, iid: int) -> None:
         with self.conn() as db:
@@ -903,6 +931,24 @@ class Store:
                 rows = db.execute("""SELECT item_id FROM items_fts WHERE title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\'
                                      OR summary LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\' OR note LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'""", (like,))
             return {r[0] for r in rows}
+
+
+TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|igshid|igsh|si|mc_cid|mc_eid|ref_src|spm|from)$", re.I)
+
+
+def canonical_url(url: str) -> str:
+    """같은 링크 알아보기: 대소문자·www·끝 / ·#조각·추적 꼬리(utm_*·fbclid·igshid 등)를 무시."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        s = urlsplit((url or "").strip())
+    except ValueError:
+        return (url or "").strip()
+    host = (s.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    if s.port and s.port not in (80, 443):
+        host += f":{s.port}"
+    q = urlencode(sorted((k, v) for k, v in parse_qsl(s.query, keep_blank_values=True) if not TRACKING.match(k)))
+    path = s.path.rstrip("/") or ""
+    return urlunsplit(("https" if s.scheme in ("http", "https") else s.scheme.lower(), host, path, q, ""))
 
 
 def sub_key(name: str) -> str:

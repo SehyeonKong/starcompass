@@ -55,7 +55,9 @@
     fetch('/api/text', { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '저장하지 못했어요'); return d; });
     }).then(function (d) {
-      add.value = ''; grow(add); pendingFly.push(d.id);
+      add.value = ''; grow(add);
+      if (d.dup) { toast('이미 저장한 링크예요', { label: '열기', run: function () { openDrawer(d.id); } }); changed(); return; }
+      pendingFly.push(d.id);
       toast('저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
@@ -76,7 +78,10 @@
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '올리지 못했어요'); return d; });
     }).then(function (d) {
       pendingFly = pendingFly.concat(d.ids);
-      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (d.events ? (d.ids.length ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''));
+      var dn = (d.dups || []).length;
+      toast((d.ids.length ? '파일 ' + d.ids.length + '개 저장됨' : '') + (dn ? (d.ids.length ? ' · ' : '') + '이미 있는 파일 ' + dn + '개' : '') +
+            (d.events ? (d.ids.length || dn ? ' · ' : '') + '일정 ' + d.events + '개 추가됨' : '') + (priv ? ' · 비공개' : ''),
+            dn === 1 && !d.ids.length ? { label: '열기', run: function () { openDrawer(d.dups[0]); } } : null);
       if (d.events) htmx.trigger(document.body, 'sc-cal');
       if (body.dataset.tab !== 'add') show('add');
       changed();

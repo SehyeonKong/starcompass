@@ -52,6 +52,10 @@ class Ingest:
 
     # ---- 받기 (접수와 처리를 나눔: 받는 즉시 저장하고, 정리는 뒤에서) ----
     def add_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> int:
+        return self.save_text(text, as_note, private, channel)[0]
+
+    def save_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> tuple[int, bool]:
+        """(자료 id, 이미 있던 것인지). 같은 링크면 새로 만들지 않고 저장 기록만 더함(FR-C5, PRD §6.1)."""
         t = (text or "").strip()
         if not t:
             raise ValueError("빈 글은 저장하지 않아요")
@@ -59,16 +63,28 @@ class Ingest:
             raise ValueError("글이 너무 길어요(10만 자까지)")
         now = self.clock.now()
         if URL_RE.match(t) and not as_note:
+            if (old := self.store.find_same(url=t)) is not None:
+                self.store.add_capture(old, now, channel, raw=t)
+                return old, True
             iid = self.store.create_item(KIND_LINK, now, channel, raw=t, source_url=t, private=private)
         else:
             iid = self.store.create_item(KIND_NOTE, now, channel, raw=t, private=private)
         self.run(self.process, iid)
-        return iid
+        return iid, False
 
     def add_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> int:
+        return self.save_file(file_name, data, private, channel)[0]
+
+    def save_file(self, file_name: str, data: bytes, private: bool = False, channel: str = "drop") -> tuple[int, bool]:
+        """(자료 id, 이미 있던 것인지). 내용이 똑같은 파일이면 새로 만들지 않고 저장 기록만 더함."""
         if len(data) > MAX_FILE:
             raise ValueError("파일이 너무 커요(200MB까지)")
+        import hashlib
+        h = hashlib.sha256(data).hexdigest()
         now = self.clock.now()
+        if (old := self.store.find_same(content_hash=h)) is not None:
+            self.store.add_capture(old, now, channel, raw=safe_name(file_name))
+            return old, True
         name = safe_name(file_name)
         lt = time.localtime(now)
         folder = os.path.join(self.files_dir, f"{lt.tm_year:04d}", f"{lt.tm_mon:02d}")
@@ -80,8 +96,9 @@ class Ingest:
         iid = self.store.create_item(KIND_FILE, now, channel, raw=name, private=private)
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         self.store.save_content(iid, Extracted(os.path.splitext(name)[0], "", "pending"), now, path, name, mime, len(data))
+        self.store.set_hash(iid, h)
         self.run(self.process, iid)
-        return iid
+        return iid, False
 
     def add_prefetched(self, url: str, title: str, text: str, channel: str = "seed") -> int:
         """예시 자료용: 받아 온 것처럼 제목·본문을 넣고 분류·색인만 돌림."""
