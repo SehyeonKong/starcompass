@@ -2,8 +2,16 @@
 <html lang="ko" data-text="{{ text_size }}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>스타컴퍼스</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="스타컴퍼스">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#03060D">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 <script src="/static/vendor/htmx.min.js" defer></script>
@@ -11,7 +19,7 @@
 <script src="/static/3d/sc-engine.js?v={{ asset_v }}" defer></script>
 <script src="/static/app.js?v={{ asset_v }}" defer></script>
 </head>
-<body data-tab="add" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}">
+<body data-tab="add" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}"{% if phone_mode %} class="phone"{% endif %}>
 <div id="stage" class="stage"><canvas id="sky" tabindex="-1" aria-label="내 자료 지도"></canvas></div>
 <div class="scrim" aria-hidden="true"></div>
 
@@ -156,6 +164,7 @@
     <button type="button" data-shape="stars" aria-pressed="false">별</button>
     <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
   </div>
+  <div class="mac-only">
   <button class="textbtn" id="seed" type="button" {% if counts.total %}hidden{% endif %}>예시 자료 넣어 보기</button>
   <div class="pop-line" aria-hidden="true"></div>
   <form id="lms-form" class="lms">
@@ -195,9 +204,10 @@
   <div class="pop-line" aria-hidden="true"></div>
   <p class="pop-h">뒤에서 하는 일</p>
   <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
+  </div>
 </div>
 
-<button class="round add-cat" id="add-cat" type="button" aria-label="분류 추가·지우기" title="분류 추가·지우기" aria-expanded="false">
+<button class="round add-cat mac-only" id="add-cat" type="button" aria-label="분류 추가·지우기" title="분류 추가·지우기" aria-expanded="false">
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 </button>
 <form id="cat-pop" class="pop cat-pop" hidden>

@@ -67,7 +67,8 @@ def service_cmd(a) -> int:
         if problem := start_problem(a.data, default_dir()):
             print(problem, file=sys.stderr)
             return 2
-        path = service.install(a.data, a.port)
+        hosts = ",".join(h for h in [os.environ.get("STARCOMPASS_ALLOWED_HOSTS", ""), *(a.allow_host or [])] if h)
+        path = service.install(a.data, a.port, env={"STARCOMPASS_ALLOWED_HOSTS": hosts} if hosts else None)
         print(f"launchd에 올림: {path}\n  로그인하면 켜지고, 멈추면 다시 켜져요. 로그: {a.data}/logs/")
         return 0
     if a.action == "uninstall":
@@ -126,6 +127,7 @@ def main(argv=None) -> int:
     sv = sub.add_parser("service", help="launchd로 늘 켜 두기", parents=[common])
     sv.add_argument("action", choices=["install", "uninstall", "status", "probe"])
     sv.add_argument("--claude", action="store_true", help="probe: 구독 Claude 짧은 호출도 시험")
+    sv.add_argument("--allow-host", action="append", help="install: 폰 접속용 이름(tailscale의 …ts.net). 여러 번 써도 됨")
     pr = sub.add_parser("probe-run", help=argparse.SUPPRESS, parents=[common])
     pr.add_argument("--out", required=True)
     pr.add_argument("--claude", action="store_true")
