@@ -12,7 +12,7 @@ from ..domain import Extracted
 
 
 class IsolatedExtractor:
-    def __init__(self, inner, bin_dir: str | None = None, timeout: float = 180):
+    def __init__(self, inner, bin_dir: str | None = None, timeout: float = 600):   # 스캔 PDF 30쪽 글자 인식 ≈ 90초(D24)
         self.inner, self.bin_dir, self.timeout = inner, bin_dir, timeout
         self.ocr = getattr(inner, "ocr", None)          # 인스타 사진 글자 읽기 등은 그대로 씀
 

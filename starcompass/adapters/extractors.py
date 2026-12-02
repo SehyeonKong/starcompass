@@ -54,7 +54,9 @@ class BasicExtractor:
 
     def extract_pdf(self, path: str, stem: str) -> Extracted:
         """쪽마다 글(pypdf). 글이 거의 없는 쪽(스캔)은 맥 PDFKit로 그려 글자 인식. 쪽 사이는 \\f(나중에 '3쪽' 위치용)."""
+        import logging
         from pypdf import PdfReader
+        logging.getLogger("pypdf").setLevel(logging.ERROR)     # 글꼴 경고(fontTools 없음)가 로그를 덮지 않게
         reader = PdfReader(path)
         if reader.is_encrypted:     # 빈 암호(보기만 잠근 것)면 열림, 진짜 암호면 안내
             try:
