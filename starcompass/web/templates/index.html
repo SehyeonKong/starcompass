@@ -176,6 +176,7 @@
       <button class="pill" type="button" id="lms-sync" {% if not lms.url %}hidden{% endif %}>지금</button>
     </div>
   </form>
+  <div id="lms-sub">{% include "_lms_sub.html" %}</div>
   {% if phone %}
   <div class="pop-line" aria-hidden="true"></div>
   <div class="phone" id="phone-box">{% include "_phone.html" %}</div>

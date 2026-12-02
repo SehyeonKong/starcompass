@@ -31,11 +31,12 @@ from ..adapters.vision_ocr import VisionOCR
 from ..adapters.fetcher import UrllibFetcher
 from ..adapters.rule_enricher import RuleEnricher
 from ..domain import DEFAULT_TREE, FAILED, FALLBACK, PENDING, type_code
+from ..lms_status import LmsSubmissions
 from ..assistant import AUTO_PREP_PER_DAY, BRIEF_HOUR, WEEKLY_AT, Briefing, Chat, DeadlineAlerts, Prep, reset_interrupted, running
 from ..inbox import Inbox, default_dir as default_inbox_dir
 from ..phonecal import PhoneCalendar
 from ..ports import CalendarError
-from ..services import parse_filt, filt_labels, passes
+from ..services import parse_filt, filt_labels, passes, split_more
 from ..services import Ask, Calendar, Deadlines, Graph, Ingest, LmsSync, Search, dday, decide_enter, looks_like_request, parse_view, date_scope
 from .mdtext import render_md
 from ..ports import RateLimited
@@ -99,7 +100,8 @@ def make_enricher(store: Store, clock, data_dir: str):
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
-               inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None, quiet: bool = False) -> FastAPI:
+               inbox_dir: str | None = None, notifier=None, device_calendar=None, secrets=None, quiet: bool = False,
+               lms_submissions=None) -> FastAPI:
     """quiet=True: 시험 서버(데이터 복사본)용. 정리 큐·Claude는 돌고, 맥 밖으로 닿는 일(받은 폴더·아이폰 달력·LMS·알림·예약)은 끔."""
     os.makedirs(data_dir, exist_ok=True)
     store = Store(os.path.join(data_dir, "starcompass.db"))
@@ -166,6 +168,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         except Exception:
             log.warning("키체인을 쓸 수 없어 비밀값을 DB에 둠", exc_info=True)
     lms = LmsSync(store, ingest.fetcher, clock, secrets)
+    lmsw = lms_submissions or LmsSubmissions(store, clock, lms.secrets, lms_url=lms.url)   # 제출 확인(무들 앱 통로)
     from ..adapters.keychain import SettingsSecrets
     bk_secrets = secrets or SettingsSecrets(store, "secret:")      # 백업 암호(키체인, 시험에선 DB)
     offsite_dir = os.environ.get("STARCOMPASS_OFFSITE_DIR") or (None if background and not quiet else os.path.join(data_dir, "offsite-test"))
@@ -214,6 +217,15 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return None
         return lms.sync()["note"]
 
+    def job_lms_done() -> str | None:
+        """3시간마다: 제출·응시·이수가 확인된 LMS 마감을 끝냄으로."""
+        if not lmsw.status()["due"]:
+            return None
+        r = lmsw.check()
+        if r.get("done"):
+            phone_kick()
+        return r["note"]
+
     def job_claude() -> str:
         """Claude Code 버전: 켤 때와 하루 한 번(실패면 1시간마다). 바뀌었으면 짧은 정리 호출로 확인하고, 통과해야 정리를 이어 함(AI-17)."""
         v, old = claude_version(), store.get_setting("claude_version")
@@ -236,6 +248,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("brief_weekly", "주간 회고", job_brief("weekly"), at=(WEEKLY_AT[1], 0), weekday=WEEKLY_AT[0], late=16 * 3600,
             again=lambda: brief.needs("weekly")),
         Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
+        Job("lms_done", "LMS 제출 확인", job_lms_done, every=1800, show=lambda: bool(lmsw.token())),
         Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
     def job_backup() -> str:
@@ -365,6 +378,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     if lane:
         sched.on_wake = lane.reset          # 잠자기 뒤 미리 띄운 검색 Claude는 버리고 새로(SP-7)
     app.state.phone = phone
+    app.state.ask, app.state.brief = ask, brief
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
     tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
     static_dir = os.path.join(HERE, "static")
@@ -372,6 +386,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                                              for r, _, fs in os.walk(static_dir) for f in fs)))
     tpl.env.globals.update(TYPE_LABEL=TYPE_LABEL, type_code=type_code)
     tpl.env.filters["mdtext"] = render_md
+    tpl.env.filters["split_more"] = split_more
     tpl.env.filters["date"] = lambda ts: time.strftime("%Y.%m.%d", time.localtime(ts)) if ts else ""
     tpl.env.filters["md"] = lambda ts: time.strftime("%m.%d", time.localtime(ts)).lstrip("0") if ts else ""
     tpl.env.filters["hm"] = lambda ts: time.strftime("%H:%M", time.localtime(ts)) if ts else ""
@@ -454,7 +469,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
         st = lms.status()
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, inbox=inbox_status(),
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, lw=lmsw.status(), inbox=inbox_status(),
                                                                 text_size=store.get_setting("ui_text", "l"), jobs=job_rows(),
                                                                 phone=phone.state() if phone else None))
 
@@ -645,7 +660,17 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         for kind in ("weekly", "morning"):
             if brief.visible(kind):
                 cards.append({**brief.start(kind, bg), "kind": kind})   # 있으면 그대로, 없거나 멈췄으면 새로
-        return tpl.TemplateResponse(request, "_brief.html", ctx(request, cards=cards, run=any(c["status"] == "run" for c in cards)))
+        past = not any(c["kind"] == "weekly" for c in cards) and bool(brief.weeklies())
+        return tpl.TemplateResponse(request, "_brief.html", ctx(request, cards=cards, run=any(c["status"] == "run" for c in cards), past=past))
+
+    @app.get("/f/weekly", response_class=HTMLResponse)
+    def weekly_fragment(request: Request, i: int = 0):
+        """지난 주간 회고 다시 보기: i=0 가장 최근, 1 그 전 … (i<0이면 닫기)."""
+        ws = brief.weeklies()
+        if i < 0 or not ws:
+            return HTMLResponse("")
+        i = min(i, len(ws) - 1)
+        return tpl.TemplateResponse(request, "_weekly.html", ctx(request, w=ws[i], i=i, n=len(ws)))
 
     @app.post("/api/brief/{kind}", response_class=HTMLResponse)
     def brief_again(request: Request, kind: str):
@@ -815,9 +840,51 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/lms/sync")
     def lms_sync():
         try:
-            return lms.sync()
+            r = lms.sync()
         except ValueError as e:
             raise HTTPException(400, str(e))
+        if lmsw.token():                       # 가져온 김에 제출 확인도
+            d = lmsw.check()
+            if d.get("done"):
+                phone_kick()
+                r["note"] += f" · 제출 확인 {d['done']}개 끝냄"
+        return r
+
+    # 제출 확인: 비밀번호는 LMS에만 보내고 버림(로그에도 안 남김), 앱 열쇠만 키체인에
+    @app.get("/f/lms-sub", response_class=HTMLResponse)
+    def lms_sub_fragment(request: Request, err: str = ""):
+        return tpl.TemplateResponse(request, "_lms_sub.html", ctx(request, lw=lmsw.status(), err=err))
+
+    @app.post("/api/lms/login", response_class=HTMLResponse)
+    def lms_login(request: Request, username: str = Form(""), password: str = Form("")):
+        try:
+            r = lmsw.login(username, password)
+        except ValueError as e:
+            return lms_sub_fragment(request, err=str(e))
+        finally:
+            password = ""
+        if r.get("done"):
+            phone_kick()
+        resp = lms_sub_fragment(request)
+        resp.headers["HX-Trigger"] = json.dumps({"sc-changed": True, "sc-cal": True})
+        return resp
+
+    @app.post("/api/lms/check", response_class=HTMLResponse)
+    def lms_check(request: Request):
+        try:
+            r = lmsw.check()
+        except ValueError as e:
+            return lms_sub_fragment(request, err=str(e))
+        if r.get("done"):
+            phone_kick()
+        resp = lms_sub_fragment(request)
+        resp.headers["HX-Trigger"] = json.dumps({"sc-changed": True, "sc-cal": True})
+        return resp
+
+    @app.post("/api/lms/logout", response_class=HTMLResponse)
+    def lms_logout(request: Request):
+        lmsw.logout()
+        return lms_sub_fragment(request)
 
     # ---------- 아이폰 달력 ----------
     def need_phone() -> PhoneCalendar:

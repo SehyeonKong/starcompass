@@ -5,11 +5,13 @@
     <div class="brief-h">
       <span class="brief-k">{{ '주간 회고' if c.kind == 'weekly' else '오늘' }}</span>
       {% if c.counts %}<span class="brief-n num">{% if c.kind == 'weekly' %}자료 {{ c.counts['items'] }} · 끝낸 마감 {{ c.counts['done'] }} · 다음 주 {{ c.counts['next'] }}{% else %}마감 {{ c.counts['due3'] }} · 새 자료 {{ c.counts['new'] }} · 확인 {{ c.counts['review'] }}{% endif %}</span>{% endif %}
+      {% if past and c.kind == 'morning' %}<button type="button" class="textbtn brief-past" hx-get="/f/weekly" hx-target="#weekly-past" hx-swap="innerHTML">지난 회고</button>{% endif %}
       {% if c.status == 'done' %}<button type="button" class="textbtn brief-again" hx-post="/api/brief/{{ c.kind }}" hx-target="closest .briefs" hx-swap="outerHTML" title="다시 만들기">다시</button>{% endif %}
     </div>
     {% if c.status == 'run' %}<p class="live"><i aria-hidden="true"></i>{{ '이번 주를 돌아보는 중' if c.kind == 'weekly' else '오늘을 정리하는 중' }}</p>
     {% else %}<div class="brief-body">{{ c.text|mdtext }}</div>{% endif %}
   </section>
   {% endfor %}
+  <div id="weekly-past"></div>
 </div>
 {% endif %}

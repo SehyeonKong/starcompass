@@ -26,6 +26,7 @@
     if (tab === 'cal') loadCal(calState.ym, calState.day);
     if (ctrl) {
       ctrl.setLabels(tab === 'map');   // 배경일 땐 이름표를 숨겨 가운데 글씨와 안 겹치게
+      if (ctrl.setBackground) ctrl.setBackground(tab !== 'map');   // 배경일 땐 아껴 그리기(CPU)
       if (tab === 'map') { closeDrawer(); ctrl.highlightRefs([]); renderCats(); }
       else if (tab !== 'find') ctrl.highlightRefs([]);
       else highlightResults();
@@ -695,7 +696,7 @@
       ctrl = window.StarcompassScene.mount(cv, $('stage'), {
         onFirstFrame: retire,
         variant: variant(), data: graphData, density: devDensity(), quality: QUALITY[prefs.quality] || '보통',
-        rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map',
+        rev: 240, drift: 0.35, stars: 0.7, bloom: 0.85, orbit: true, view: v, labels: body.dataset.tab === 'map', background: body.dataset.tab !== 'map',
         prev: extra && extra.prev, enter: extra && extra.enter, arrive: extra && extra.arrive,   // 분류가 생기고 없어질 때 이어지는 움직임
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,

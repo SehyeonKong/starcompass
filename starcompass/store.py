@@ -1111,6 +1111,12 @@ class Store:
             r = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
             return r["value"] if r else default
 
+    def setting_keys(self, prefix: str) -> list[str]:
+        """prefix로 시작하는 설정 이름들(최근 것 먼저 — 날짜가 든 이름이면 날짜 거꾸로)."""
+        with self.conn() as db:
+            return [r["key"] for r in db.execute(
+                "SELECT key FROM settings WHERE substr(key, 1, ?) = ? ORDER BY key DESC", (len(prefix), prefix))]
+
     def set_setting(self, key: str, value: str) -> None:
         with self.conn() as db:
             db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (key, value))
