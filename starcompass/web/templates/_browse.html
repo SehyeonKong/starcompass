@@ -8,5 +8,6 @@
   <button type="button" class="cat" data-view="cat:{{ c.id }}"><span><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i>{{ c.name }}</span><span class="n">{{ c.count }}</span></button>
   {% endfor %}
 </div>
+{% if counts.trash %}<p class="trash-link"><button type="button" class="textbtn" data-trash>휴지통 <span class="num">{{ counts.trash }}</span></button></p>{% endif %}
 {% endif %}
 </div>

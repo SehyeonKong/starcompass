@@ -226,6 +226,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         Job("lms", "LMS 가져오기", job_lms, every=1800, show=lambda: bool(lms.url())),
         Job("ai_retry", "정리 다시 해 보기", lambda: (f"{n}개 다시" if (n := queue.retry_failed()) else None), every=600, show=False),
     ]
+    jobs.append(Job("cleanup", "정해진 청소(휴지통 30일)", lambda: (f"{n}개 영구 삭제" if (n := ingest.purge_trash()) else "지울 것 없음"),
+                    at=(3, 30), late=None))
     if background:
         jobs.append(Job("claude", "Claude Code 버전", job_claude, every=86400))
         if claude_on:   # 흉내로만 정리된 예전 자료를 천천히 Claude로(D13)
@@ -925,8 +927,31 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.post("/items/{iid}/delete", response_class=HTMLResponse)
     def delete(iid: int):
-        ingest.delete(iid)
-        return HTMLResponse("", headers={"HX-Trigger": '{"sc-changed": true, "sc-close": true}'})
+        """지우기 = 휴지통으로(30일). 알림에 [되돌리기](op 되돌리기)."""
+        ingest.trash(iid)
+        op = store.ops(limit=1)[0]["id"] if store.ops(limit=1) else None
+        trig = {"sc-changed": True, "sc-close": True, "sc-toast": {"text": "휴지통으로 옮겼어요 · 30일 뒤 지워져요", "op": op}}
+        return HTMLResponse("", headers={"HX-Trigger": json.dumps(trig)})   # 헤더는 라틴-1만 → 한글은 \\u로
+
+    @app.get("/f/trash", response_class=HTMLResponse)
+    def trash_fragment(request: Request):
+        now = clock.now()
+        rows = [dict(r, left=max(0, int(store.TRASH_DAYS - (now - r["deleted_at"]) / 86400))) for r in store.trashed()]
+        return tpl.TemplateResponse(request, "_trash.html", ctx(request, rows=rows))
+
+    @app.post("/trash/{iid}/restore", response_class=HTMLResponse)
+    def trash_restore(request: Request, iid: int):
+        store.restore(iid, clock.now())
+        r = trash_fragment(request)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/trash/{iid}/purge", response_class=HTMLResponse)
+    def trash_purge(request: Request, iid: int):
+        """지금 영구 삭제(사용자가 직접): 원본 파일까지."""
+        if any(r["id"] == iid for r in store.trashed(limit=10000)):
+            ingest.delete(iid)
+        return trash_fragment(request)
 
     @app.post("/review/{iid}", response_class=HTMLResponse)
     def review_answer(request: Request, iid: int, sub_id: int = Form(...), pick: int | None = Form(None)):

@@ -89,7 +89,8 @@ LEFT JOIN field_overrides fc ON fc.item_id = i.id AND fc.field = 'category_id'
 LEFT JOIN field_overrides fs ON fs.item_id = i.id AND fs.field = 'summary'
 LEFT JOIN field_overrides fg ON fg.item_id = i.id AND fg.field = 'tags'
 LEFT JOIN field_overrides fv ON fv.item_id = i.id AND fv.field = 'stale_ok'
-LEFT JOIN notes n ON n.item_id = i.id;
+LEFT JOIN notes n ON n.item_id = i.id
+WHERE i.deleted_at IS NULL;
 """
 # Claude 정리(M1)로 늘어난 칸: 예전 DB에 붙임
 ENRICH_COLS = (("summary_long", "TEXT"), ("phrases_json", "TEXT"), ("item_type", "TEXT"), ("lang", "TEXT"), ("stale", "TEXT"),
@@ -113,7 +114,7 @@ TRACKED = {
     "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
-    "items": ("items", ("private",)),
+    "items": ("items", ("private", "deleted_at")),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
     "override": ("field_overrides", "item_id", "value"),
@@ -192,6 +193,8 @@ class Store:
                 db.execute("ALTER TABLE items ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0")   # Claude 정리 실패 횟수
             if "has_secret" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")   # 비밀값 같은 부분을 가리고 보냄(AI-18)
+            if "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
+                db.execute("ALTER TABLE items ADD COLUMN deleted_at REAL")        # 휴지통(FR-E5): 30일 뒤 정해진 청소가 지움
             if "canonical_url" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
                 db.execute("ALTER TABLE items ADD COLUMN canonical_url TEXT")      # 같은 링크 알아보기(FR-C5)
                 for iid, url in db.execute("SELECT id, source_url FROM items WHERE source_url IS NOT NULL").fetchall():
@@ -486,6 +489,8 @@ class Store:
                 raise ValueError("없는 기록이에요")
             if o["reverted_by_op_id"]:
                 raise ValueError("이미 되돌렸어요")
+            if o["kind"] == "trash_purge":
+                raise ValueError("휴지통에서 영구 삭제한 건 되돌릴 수 없어요")
             rows = db.execute("SELECT * FROM history WHERE op_id = ? ORDER BY id DESC", (op_id,)).fetchall()
             clash = [r for r in rows if not _same(self._get(db, r["entity"], r["entity_id"], r["field"]), _dec(r["after"]))]
             moving = {r["entity_id"] for r in rows if r["entity"] == "override" and r["field"] == "category_id"}   # 이 op가 같이 되돌리는 자료
@@ -584,9 +589,10 @@ class Store:
         """같은 링크(정규화한 주소) 또는 같은 파일(내용 해시)로 이미 저장한 자료."""
         with self.conn() as db:
             if url:
-                r = db.execute("SELECT id FROM items WHERE canonical_url = ? ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
+                r = db.execute("SELECT id FROM items WHERE canonical_url = ? AND deleted_at IS NULL ORDER BY id LIMIT 1", (canonical_url(url),)).fetchone()
             else:
-                r = db.execute("SELECT item_id FROM contents WHERE content_hash = ? ORDER BY item_id LIMIT 1", (content_hash,)).fetchone()
+                r = db.execute("""SELECT c.item_id FROM contents c JOIN items i ON i.id = c.item_id
+                                  WHERE c.content_hash = ? AND i.deleted_at IS NULL ORDER BY c.item_id LIMIT 1""", (content_hash,)).fetchone()
             return r[0] if r else None
 
     def add_capture(self, iid: int, now: float, channel: str, raw: str | None = None) -> int:
@@ -730,6 +736,42 @@ class Store:
             db.execute("DELETE FROM items WHERE id = ?", (iid,))
             return self._abs(r["file_path"]) if r else None
 
+    # ---- 휴지통(FR-E5): 지우면 30일 보관, 그동안 검색·지도·목록에서 빠지고 되살릴 수 있음 ----
+    TRASH_DAYS = 30
+
+    def trash(self, iid: int, now: float) -> bool:
+        with self.op("user", "item_trash", "휴지통으로", now=now), self.conn() as db:
+            r = db.execute("SELECT deleted_at FROM items WHERE id = ?", (iid,)).fetchone()
+            if not r or r[0] is not None:
+                return False
+            self._change(db, "items", iid, "deleted_at", now)
+            db.execute("DELETE FROM items_fts WHERE rowid = ?", (iid,))
+            if self.bigram:
+                db.execute("DELETE FROM items_bi WHERE rowid = ?", (iid,))
+        return True
+
+    def restore(self, iid: int, now: float) -> bool:
+        with self.op("user", "item_restore", "휴지통에서 되살림", now=now), self.conn() as db:
+            r = db.execute("SELECT deleted_at FROM items WHERE id = ?", (iid,)).fetchone()
+            if not r or r[0] is None:
+                return False
+            self._change(db, "items", iid, "deleted_at", None)
+        self.reindex(iid)
+        return True
+
+    def trashed(self, limit: int = 200) -> list[dict]:
+        with self.conn() as db:
+            return [dict(r) for r in db.execute(
+                """SELECT i.id, i.kind, i.deleted_at, i.created_at, COALESCE(ft.value, NULLIF(c.title, ''), i.source_url, '') AS title, c.file_name
+                   FROM items i LEFT JOIN contents c ON c.item_id = i.id
+                   LEFT JOIN field_overrides ft ON ft.item_id = i.id AND ft.field = 'title'
+                   WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC LIMIT ?""", (limit,))]
+
+    def expired_trash(self, now: float) -> list[int]:
+        with self.conn() as db:
+            return [r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                                             (now - self.TRASH_DAYS * 86400,))]
+
     def get(self, iid: int) -> dict | None:
         with self.conn() as db:
             r = db.execute(ITEM_SELECT + " WHERE v.id = ?", (iid,)).fetchone()
@@ -766,13 +808,14 @@ class Store:
     def counts(self) -> dict:
         with self.conn() as db:
             return dict(
-                total=db.execute("SELECT COUNT(*) FROM items").fetchone()[0],
+                total=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL").fetchone()[0],
+                trash=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NOT NULL").fetchone()[0],
                 review=db.execute("SELECT COUNT(*) FROM review_queue WHERE resolved_at IS NULL").fetchone()[0],
-                working=db.execute("SELECT COUNT(*) FROM items WHERE 'pending' IN (extract_state, ai_state, index_state)").fetchone()[0])
+                working=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state)").fetchone()[0])
 
     def unfinished(self) -> list[int]:
         with self.conn() as db:
-            return [r[0] for r in db.execute("SELECT id FROM items WHERE 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
+            return [r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state) ORDER BY id")]
 
     # ---- 일정 (provider='local'. iCloud는 2단계에 같은 모양으로) ----
     def add_event(self, title: str, start: float, end: float, all_day: bool, now: float, note: str = "",

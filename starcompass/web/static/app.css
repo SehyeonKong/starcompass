@@ -572,3 +572,9 @@ details.low > summary::-webkit-details-marker { display: none; }
 #filt-btn.on::after { content: ""; position: absolute; top: 8px; right: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 #filt-btn { position: relative; }
 .filt-h { margin: 0 4px 10px; font-size: calc(12px * var(--fs)); color: var(--t3); }
+
+/* 휴지통 */
+.trash-link { margin: 16px 4px 0; }
+.trash-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 16px; border-radius: 14px; background: var(--surface); margin-bottom: 8px; }
+.trash-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: calc(14px * var(--fs)); }
+.pill.danger { color: var(--warn); }

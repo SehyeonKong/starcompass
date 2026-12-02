@@ -266,8 +266,23 @@ class Ingest:
         self.store.set_override(iid, "title", title.strip(), self.clock.now())
         self.store.reindex(iid)
 
+    def trash(self, iid: int) -> bool:
+        """지우기 = 휴지통으로(30일 보관, 되살릴 수 있음). 원본 파일은 그대로 둠."""
+        return self.store.trash(iid, self.clock.now())
+
+    def purge_trash(self) -> int:
+        """정해진 청소(FR-G11, actor=cleanup): 휴지통에 30일 넘게 있던 자료를 원본 파일까지 영구 삭제."""
+        ids = self.store.expired_trash(self.clock.now())
+        for iid in ids:
+            self.delete(iid)
+        if ids:
+            with self.store.op("cleanup", "trash_purge", f"휴지통 {len(ids)}개 영구 삭제", now=self.clock.now(), meta=dict(items=ids)), \
+                    self.store.conn() as db:
+                self.store._rec(db, "items", 0, "purged", None, len(ids))      # 기록만(되살릴 수 없음)
+        return len(ids)
+
     def delete(self, iid: int) -> None:
-        """자료 지우기: 스타컴퍼스 파일 폴더 안의 원본과 인스타 사진 폴더(files/insta/<id>)까지. 폴더 밖 파일은 건드리지 않음."""
+        """영구 삭제: 스타컴퍼스 파일 폴더 안의 원본과 인스타 사진 폴더(files/insta/<id>)까지. 폴더 밖 파일은 건드리지 않음."""
         path = self.store.delete(iid)
         root = os.path.realpath(self.files_dir) + os.sep
         if path and os.path.realpath(path).startswith(root) and os.path.isfile(path):

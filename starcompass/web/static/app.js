@@ -300,6 +300,18 @@
   }
   $('drawer-close').addEventListener('click', closeDrawer);
   document.body.addEventListener('sc-close', closeDrawer);
+  document.body.addEventListener('sc-toast', function (e) {   // 서버가 보낸 알림(되돌리기 = 그 op 되돌리기)
+    var d = e.detail || {};
+    toast(d.text || '', d.op ? { label: '되돌리기', run: function () {
+      fetch('/api/ops/' + d.op + '/revert', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (x) {
+        toast(x.detail || '되돌렸어요'); htmx.trigger(document.body, 'sc-changed');
+      });
+    } } : null);
+  });
+  document.addEventListener('click', function (e) {   // 찾기 첫 화면 → 휴지통
+    if (!e.target.closest('[data-trash]')) return;
+    htmx.ajax('GET', '/f/trash', { target: '#results', swap: 'innerHTML' });
+  });
 
   /* ---------- 클릭 모음 ---------- */
   document.addEventListener('click', function (e) {
