@@ -23,7 +23,7 @@ def test_manifest_and_meta(tmp_path, monkeypatch):
         assert c.get("/static/icons/icon-180.png").status_code == 200
 
 
-def test_phone_can_view_search_save_but_not_approve(tmp_path, monkeypatch):
+def test_phone_can_do_everything(tmp_path, monkeypatch):
     app = phone_app(tmp_path, monkeypatch)
     st = app.state.store
     with TestClient(app, base_url=f"https://{PHONE}") as c:
@@ -32,11 +32,12 @@ def test_phone_can_view_search_save_but_not_approve(tmp_path, monkeypatch):
         assert "폰에서 저장한 메모" in c.get("/f/search", params={"q": "폰에서"}).text
         assert c.post(f"/items/{iid}/note", data={"body": "메모 달기"}).status_code == 200
         pid = st.add_proposal("add_event", dict(title="과제 마감", day="2025-12-01", start="", kind="deadline"), 1.0)
-        r = c.post(f"/proposals/{pid}/ok")
-        assert r.status_code == 403 and "맥에서" in r.json()["detail"]                  # 승인은 맥에서만
-        assert c.post(f"/items/{iid}/delete").status_code == 403
-        assert c.post("/api/ops/1/revert").status_code == 403
-        assert c.post("/api/settings/text", data={"size": "xl"}).status_code == 200      # 글씨 크기는 됨
+        assert c.post(f"/proposals/{pid}/ok").status_code == 200                       # 승인도 폰에서(사용자 결정 12/02)
+        assert st.get_proposal(pid)["status"] != "pending"
+        assert c.post(f"/items/{iid}/delete").status_code != 403                       # 지우기도(휴지통)
+        assert c.post("/api/settings/text", data={"size": "xl"}).status_code == 200
+        html = c.get("/f/review").text
+        assert "mac-only" not in html
 
 
 def test_phone_hides_map_tab(tmp_path, monkeypatch):

@@ -624,7 +624,7 @@ details.low > summary::-webkit-details-marker { display: none; }
   #gear-pop { right: 12px; left: 12px; width: auto; }
 }
 /* 폰에서 들어왔을 때(맥 밖): 승인·설정·되돌리기 같은 건 맥에서만 → 화면에서도 숨김 */
-body.phone .mac-only, body.phone .no-phone { display: none !important; }
+body.phone .no-phone { display: none !important; }
 body.phone .tabs { grid-template-columns: repeat(4, 1fr); }   /* 폰: 지도 탭 없이 넷(사용자 요청 12/02) */
 .check.ro select, .check.ro .ok, .check.ro .cands, .check.ro label { display: none; }
 .check.ro { grid-template-columns: 1fr; }

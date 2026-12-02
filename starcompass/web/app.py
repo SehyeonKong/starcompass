@@ -60,11 +60,8 @@ ACTIVE_TYPES = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml
                 "application/javascript")
 
 
-# 폰(맥 밖, tailscale 이름으로 들어온 요청)에서 되는 바꾸기: 저장·묻기·메모·보기 설정만(PRD §4·§8.2 '폰에서는 보기·검색·저장만').
-# 승인·자동 허용·되돌리기·분류 고치기·지우기·백업·설정 연결은 맥 화면에서만.
-PHONE_POST_OK = re.compile(r"^/(api/(text|files|docs|ask|settings/(text|graph))|f/chat|items/\d+/(note|ask)|f/search)")
-
-
+# 폰(맥 밖, tailscale 이름으로 들어온 요청): 화면만 폰 폭으로(지도 탭 없음). 할 수 있는 일은 맥과 같음
+# (사용자 결정 12/02 — Tailscale 사설망이라 내 기기만 들어옴. PRD D15 갱신).
 def is_phone(host: str | None) -> bool:
     return (host or "").split(":")[0] not in DEFAULT_HOSTS
 
@@ -380,13 +377,6 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     tpl.env.filters["hm"] = lambda ts: time.strftime("%H:%M", time.localtime(ts)) if ts else ""
     tpl.env.filters["datetime"] = lambda ts: time.strftime("%Y.%m.%d %H:%M", time.localtime(ts)) if ts else ""
     tpl.env.filters["size"] = lambda n: "" if not n else f"{n / 1024:.0f}KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f}MB"
-
-    @app.middleware("http")
-    async def phone_limits(request: Request, call_next):
-        """폰에서 온 요청: 보기·검색·저장·묻기만. 그 밖의 바꾸기는 맥에서(403)."""
-        if request.method not in ("GET", "HEAD") and is_phone(request.headers.get("host")) and not PHONE_POST_OK.match(request.url.path):
-            return JSONResponse({"detail": "이건 맥에서 해 주세요(폰에서는 보기·검색·저장만)"}, status_code=403)
-        return await call_next(request)
 
     @app.get("/manifest.webmanifest")
     def manifest():
