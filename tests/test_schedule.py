@@ -138,9 +138,10 @@ def test_ics_file_drop_imports_events(app_env):
 
 
 def test_item_deadline_becomes_proposal_then_event(app_env):
-    """직접 쓴 메모가 아닌 자료(여기선 .txt 파일)는 확인 탭 제안 → 승인하면 달력."""
+    """직접 쓴 메모가 아닌 자료(여기선 .txt 파일)는 확인 탭 제안 → 승인하면 달력.
+    남이 쓴 글일 수 있어 달·날이 적힌 날짜만('오늘 발표는…'은 D-day 아님, 12/03)."""
     c, _ = app_env
-    body = "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 금요일 오후 2시".encode()
+    body = "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 11/27 오후 2시\n오늘 발표는 이런 흐름으로 준비했습니다.".encode()
     iid = c.post("/api/files", files=[("files", ("소켓 과제 정리.txt", body, "text/plain"))]).json()["ids"][0]
     page = c.get("/f/review").text
     assert "과제 마감" in page and "D-8" in page and "다음 회의" in page and "D-2" in page

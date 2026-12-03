@@ -669,7 +669,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             return HTMLResponse("")
         if job["mode"] == "item" and job["status"] == "done" and "todos_done" not in job:
             it = store.get(job["iid"])
-            job["todos"] = deadlines.candidates(it, todo_section(job["text"])) if it else []
+            job["todos"] = deadlines.candidates(it, todo_section(job["text"]), explicit_only=False) if it else []   # 방금 Claude가 쓴 할 일이라 '오늘'도 믿음
             job["todos_done"] = True
         return tpl.TemplateResponse(request, "_answer.html", ctx(request, job=job))
 

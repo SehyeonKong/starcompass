@@ -839,13 +839,16 @@ class Deadlines:
                             kind=d.get("kind", "deadline"), line="", item_title=it["title"]))
         return self.propose(iid, out, source="Claude가 찾은 기한")
 
-    def candidates(self, it: dict, text: str) -> list[dict]:
-        """글에서 기한·약속 후보(아직 저장 안 함). 지난 날짜는 뺌."""
+    def candidates(self, it: dict, text: str, explicit_only: bool | None = None) -> list[dict]:
+        """글에서 기한·약속 후보(아직 저장 안 함). 지난 날짜는 뺌.
+        메모·직접 쓴 문서가 아니면(웹 글·사진 등 남이 쓴 글) 달·날이 적힌 날짜만(12/03 엉뚱한 D-day)."""
+        if explicit_only is None:
+            explicit_only = it["kind"] not in (KIND_NOTE, KIND_DOC)
         base = _dt.fromtimestamp(it["created_at"]).date()
         today = _dt.fromtimestamp(self.clock.now()).date()
         return [dict(title=m.title, day=m.day.isoformat(), start=f"{m.start[0]:02d}:{m.start[1]:02d}" if m.start else None,
                      kind=m.kind, line=m.line[:160], item_title=it["title"])
-                for m in find_mentions(it["title"], text, base, today)]
+                for m in find_mentions(it["title"], text, base, today, explicit_only)]
 
     def propose(self, iid: int, payloads: list[dict], source: str = "자료 속 기한") -> int:
         """확인 탭에 제안으로 올림(승인해야 달력에). 같은 건 한 번만."""
