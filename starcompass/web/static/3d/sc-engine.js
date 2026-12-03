@@ -1459,6 +1459,9 @@
     var cam = { yaw: V.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() };
     if (opts.view) { cam.yaw = opts.view.yaw; cam.pitch = opts.view.pitch; cam.dist = clamp(opts.view.dist, V.minDist, V.maxDist); }
     var anim = null, mixAnim = null, mix = 0, timeView = false, focused = false;
+    // 보고 있는 것(행성·위성·자료)의 기준점: { get: 지금 그 점(content 좌표), off: 화면 쪽 비켜 둔 만큼 }.
+    // 이게 있으면 끌어 돌리는 동안에도 그 점을 계속 바라봄 → 장면은 태양 기준으로 돌아도 화면에선 그 행성을 중심으로 돎(12/03)
+    var anchor = null;
     var catFirst = !!opts.catFirst, focusedCat = -1, itemView = null, subView = null;   // catFirst: 전체 화면에선 카테고리만, 들어간 뒤에 자료
     var selected = null, searchSet = null, flash = new Float32Array(CAP);
     var typeOn = [true, true, true, true, true];
@@ -1518,11 +1521,20 @@
       camera.lookAt(cam.target);
       if (starField) starField.rotation.set(cam.pitch * 0.5, cam.yaw * 0.12, 0);
     }
-    function animateTo(to, dur) {
-      zoomGoal = null;
+    function worldAt(local, yaw, pitch) {   // content 좌표의 점이 (yaw, pitch)로 돌렸을 때 어디 있나(장면 전체를 다시 계산하지 않음)
+      var sy = spinner.rotation.y, sp = pivot.rotation.x;
+      spinner.rotation.y = yaw; pivot.rotation.x = pitch; content.updateWorldMatrix(true, false);
+      var w = content.localToWorld(local.clone());
+      spinner.rotation.y = sy; pivot.rotation.x = sp; content.updateWorldMatrix(true, false);
+      return w;
+    }
+    function animateTo(to, dur, get) {   // get: 도착한 뒤 기준점으로 삼을 점(없으면 기준점 없음)
+      zoomGoal = null; anchor = null;
       anim = { from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target.clone() }, to: to, t0: t, dur: reduced ? 0.2 : dur };
+      if (get) anim.anchor = { get: get, off: to.target.clone().sub(worldAt(get(), to.yaw, to.pitch)) };
       anim.to.yaw = anim.from.yaw + wrapAngle(to.yaw - anim.from.yaw);
     }
+    function anchorTarget(a, yaw, pitch) { return worldAt(a.get(), yaw, pitch).add(a.off); }
     function catViewFor(ci) {
       var c = M.cats[ci];
       var p = c.center.clone();
@@ -1540,12 +1552,13 @@
       spinner.rotation.y = sy; pivot.rotation.x = sp; scene.updateMatrixWorld(true);
       return { yaw: yaw, pitch: pitch, dist: V.focusDist, target: wp };
     }
+    function catPoint(ci) { return function () { return M.cats[ci].center; }; }
     function focusCat(ci) {
       if (!M.cats[ci]) return;
       touch();
       focused = true; focusedCat = ci; itemView = null; subView = null;
       if (isSolar) revF = 0;
-      animateTo(catViewFor(ci), 1.3);
+      animateTo(catViewFor(ci), 1.3, catPoint(ci));
     }
     /* 자료 하나: 화면 한쪽(기본 왼쪽)에 두고 다가감. 반대쪽엔 상세가 뜸. 보는 동안 움직임 멈춤 */
     function focusItem(i, base) {
@@ -1559,7 +1572,8 @@
       var d = isSolar ? 22 : 26;
       var halfW = d * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
       var sx = typeof opts.itemScreenX === 'function' ? opts.itemScreenX() : (opts.itemScreenX != null ? opts.itemScreenX : -0.33);
-      animateTo({ yaw: base.yaw, pitch: base.pitch, dist: d, target: wp.add(new T.Vector3(-sx * halfW, 0, 0)) }, 1.3);
+      animateTo({ yaw: base.yaw, pitch: base.pitch, dist: d, target: wp.add(new T.Vector3(-sx * halfW, 0, 0)) }, 1.3,
+        function () { return new T.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); });
     }
     function sideView(world, d, base) {   // world 점을 화면 한쪽(서랍 반대편)에 두는 시점
       var halfW = d * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
@@ -1577,7 +1591,7 @@
       spinner.rotation.y = base.yaw; pivot.rotation.x = base.pitch; scene.updateMatrixWorld(true);
       var wp = content.localToWorld(sb.center.clone());
       spinner.rotation.y = sy; pivot.rotation.x = sp; scene.updateMatrixWorld(true);
-      animateTo(sideView(wp, isSolar ? 16 : 20, base), 1.3);
+      animateTo(sideView(wp, isSolar ? 16 : 20, base), 1.3, function () { return sb.center; });
       if (!silent && opts.onSubSelect) {
         var c = M.cats[sb.cat];
         opts.onSubSelect({ ref: sb.ref, name: sb.name, cat: c.name, count: sb.items.length });
@@ -1587,14 +1601,14 @@
     function backToCat() {
       itemView = null; subView = null;
       quietDeselect();
-      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15); }
+      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15, catPoint(focusedCat)); }
     }
     function unfocusItem() {
       if (!itemView) return;
       itemView = null;
       quietDeselect();
       if (subView) { focusSub(subView.g, true); return; }   // 소분류에서 왔으면 소분류로
-      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15); }
+      if (focusedCat >= 0) { touch(); animateTo(catViewFor(focusedCat), 1.15, catPoint(focusedCat)); }
     }
     function reset() {
       touch(); focused = false; focusedCat = -1; itemView = null; subView = null;
@@ -1661,6 +1675,7 @@
       canvas.focus({ preventScroll: true });
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, pan: e.shiftKey || e.button === 2, moved: false };
+      if (anim && anim.anchor) anchor = anim.anchor;   // 날아가는 중에 잡아도 그 대상을 중심으로
       anim = null; zoomGoal = null; touch();
       canvas.style.cursor = 'grabbing';
     }
@@ -1671,8 +1686,8 @@
         drag.x = e.clientX; drag.y = e.clientY;
         if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 4) drag.moved = true;
         if (drag.pan) {
-          var k = cam.dist * 0.0011;
-          cam.target.x -= dx * k; cam.target.y += dy * k;
+          var k = cam.dist * 0.0011, tg = anchor ? anchor.off : cam.target;   // 기준점이 있으면 비켜 둔 만큼을 옮김
+          tg.x -= dx * k; tg.y += dy * k;
         } else {
           cam.yaw += dx * 0.005;
           cam.pitch = clamp(cam.pitch + dy * 0.004, -1.3, 1.3);
@@ -1877,8 +1892,9 @@
         cam.yaw = anim.from.yaw + (anim.to.yaw - anim.from.yaw) * e;
         cam.pitch = anim.from.pitch + (anim.to.pitch - anim.from.pitch) * e;
         cam.dist = anim.from.dist + (anim.to.dist - anim.from.dist) * e;
+        if (anim.anchor) anim.to.target = anchorTarget(anim.anchor, anim.to.yaw, anim.to.pitch);   // 가는 동안 공전해도 그 자리로
         cam.target.lerpVectors(anim.from.target, anim.to.target, e);
-        if (k >= 1) anim = null;
+        if (k >= 1) { anchor = anim.anchor || null; anim = null; }
       } else if (zoomGoal != null) {
         cam.dist += (zoomGoal - cam.dist) * (1 - Math.exp(-dt * 7));
         if (Math.abs(zoomGoal - cam.dist) < 0.01) { cam.dist = zoomGoal; zoomGoal = null; }
@@ -1888,6 +1904,7 @@
         spinF = since < 5 ? 0 : clamp((since - 5) / 1.5, 0, 1);
         cam.yaw += dt * Math.PI * 2 / cfg.rev * easeInOut(spinF);
       }
+      if (!anim && anchor) cam.target.copy(anchorTarget(anchor, cam.yaw, cam.pitch));
       applyCamera();
 
       // 위성(소분류)이 행성 둘레를 천천히 돎
