@@ -469,17 +469,56 @@
     '  gl_FragColor = vec4(col * glowv * uGain * uAmt, 1.0); }'
   ].join('\n');
   var TRI = 'float tri(vec3 p, vec3 w){ return texture2D(uNoise, p.yz).r * w.x + texture2D(uNoise, p.zx).r * w.y + texture2D(uNoise, p.xy).r * w.z; }';
-  /* 해 표면: 쌀알 무늬(대류) + 가장자리 어둡고 붉게(주연 감광) */
+  /* 해 표면(12/03 디테일): 쌀알 무늬(밝은 알갱이 + 어두운 골, 3D 세포 노이즈로 직접 계산해 확대해도 안 뭉개짐) · 더 큰 얼룩(중·초쌀알)
+     · 흑점(어두운 본영 + 결 있는 반영, 해와 같이 돎) · 가장자리 쪽 흑점 둘레 백반 · 주연 감광(가장자리 어둡고 붉게).
+     밝기는 ACES에서 하얗게 날아가지 않을 만큼만(빨강만 넘치고 초록·파랑으로 무늬가 보임). 화면에서 작으면 잔무늬를 줄여 지글거리지 않게 */
   var SUN_FS = [
-    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain;',
+    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain; uniform float uCells; uniform float uHot;',
     'varying vec3 vN; varying vec3 vP; varying vec3 vO;', TRI,
+    'vec3 h3(vec3 p){ p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6))); return fract(sin(p) * 43758.5453); }',
+    'vec3 cells(vec3 p, float tm){ vec3 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0, id = 0.0;',
+    '  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {',
+    '    vec3 g = vec3(float(x), float(y), float(z)), h = h3(i + g);',
+    '    vec3 r = g + 0.5 + 0.38 * sin(tm + 6.2831 * h) - f; float d = dot(r, r);',
+    '    if (d < d1) { d2 = d1; d1 = d; id = h.x; } else if (d < d2) { d2 = d; } }',
+    '  return vec3(sqrt(d1), sqrt(d2), id); }',
+    'float spot(vec3 o, vec3 c, float R, inout float pen, inout float fac){',
+    '  vec3 s = normalize(c); float d = length(o - s);',
+    '  fac = max(fac, exp(-pow(d / (R * 3.4), 2.0)));',
+    '  if (d > R * 1.3) return 1.0;',
+    '  vec3 t1 = normalize(cross(s, vec3(0.0, 1.0, 0.0))), t2 = cross(s, t1), q = o - s * dot(o, s);',
+    '  float ang = atan(dot(q, t2), dot(q, t1)) / 6.2831;',
+    '  float fil = texture2D(uNoise, vec2(ang * 11.0, d / R * 0.18)).r;',
+    '  float p = 1.0 - smoothstep(R * 0.82, R * 1.04, d + (fil - 0.5) * R * 0.3);',
+    '  float u = 1.0 - smoothstep(R * 0.36, R * 0.5, d + (fil - 0.5) * R * 0.14);',
+    '  pen = max(pen, p);',
+    '  return mix(1.0, mix(0.6 + 0.26 * fil, 0.12, u), p); }',
     'void main(){ vec3 N = normalize(vN), V = normalize(-vP); float mu = max(dot(N, V), 0.0);',
     '  vec3 o = normalize(vO); vec3 w = pow(abs(o), vec3(4.0)); w /= (w.x + w.y + w.z);',
-    '  float big = tri(o * 2.2 + vec3(uTime * 0.002), w), fine = tri(o * 13.0 - vec3(uTime * 0.006), w);',
-    '  float cells = smoothstep(0.25, 0.8, fine * 0.7 + big * 0.3);',
-    '  float limb = 0.22 + 0.78 * pow(mu, 0.5);',
-    '  vec3 col = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.64, 0.28), pow(mu, 0.5)) * limb * (0.7 + 0.45 * cells) * (1.0 + 0.55 * pow(mu, 3.0));',
-    '  col += vec3(1.0, 0.36, 0.12) * pow(1.0 - mu, 5.0) * 0.9;',
+    '  float GF = 40.0, det = 1.0 - smoothstep(0.12, 0.45, length(fwidth(o)) * GF);',
+    '  float gran = 1.0;',
+    '  if (det > 0.01 && uCells < 0.5) {',   // 절전: 세포 계산(27칸) 대신 가벼운 노이즈 무늬
+    '    gran = mix(1.0, 0.8 + 0.36 * smoothstep(0.25, 0.8, tri(o * 18.0 - vec3(uTime * 0.006), w)), det);',
+    '  } else if (det > 0.01) {',
+    '    vec3 wp = vec3(tri(o * 4.0, w), tri(o * 4.0 + vec3(0.37), w), tri(o * 4.0 + vec3(0.71), w)) - 0.5;',   // 칸 경계를 휘게(벌집처럼 곧지 않게)
+    '    vec3 c = cells(o * GF + wp * 2.2, uTime * 0.03);',
+    '    float lane = smoothstep(0.0, 0.16, c.y - c.x);',          // 가늘고 옅은 골
+    '    float g = (0.84 + 0.3 * c.z) * (1.0 - 0.3 * c.x * c.x) * mix(0.74, 1.0, lane);',
+    '    gran = mix(1.0, g * 1.06, det); }',
+    '  float mott = 0.86 + 0.2 * tri(o * 5.0 + vec3(uTime * 0.001), w) + 0.06 * tri(o * 1.6 - vec3(uTime * 0.0006), w);',
+    '  float pen = 0.0, fac = 0.0, sp = 1.0;',
+    '  sp *= spot(o, vec3(0.62, 0.30, 0.72), 0.075, pen, fac);',
+    '  sp *= spot(o, vec3(0.71, 0.26, 0.65), 0.038, pen, fac);',
+    '  sp *= spot(o, vec3(-0.55, -0.24, 0.80), 0.052, pen, fac);',
+    '  sp *= spot(o, vec3(-0.32, 0.20, -0.93), 0.065, pen, fac);',
+    '  sp *= spot(o, vec3(0.22, -0.30, -0.93), 0.034, pen, fac);',
+    '  float ld = mix(0.2 + 0.98 * mu - 0.18 * mu * mu, 0.7 + 0.34 * mu, uHot * 0.75);',   // 작게 보일 땐 가장자리도 눈부시게(둘레 빛보다 어둡지 않게)
+    '  float facul = fac * smoothstep(0.45, 0.8, tri(o * 9.0, w)) * pow(1.0 - mu, 1.3) * 0.8;',
+    '  float I = ld * gran * mott * sp + facul;',
+    '  vec3 col = mix(vec3(1.0, 0.11, 0.02), vec3(1.0, 0.30, 0.075), smoothstep(0.25, 1.05, I)) * I;',
+    '  col = mix(col, vec3(1.0, 0.8, 0.56) * (1.3 + 0.5 * mu) * mix(1.0, sp, 0.3), uHot * 0.92);',   // uHot: 멀리서 작게 보일수록 1(사진처럼 하얗게 날아감), 확대하면 0(쌀알 무늬)
+    '  col = mix(col, vec3(1.0, 0.16, 0.03) * I, pen * 0.4);',
+    '  col += vec3(1.0, 0.16, 0.03) * pow(1.0 - mu, 8.0) * 0.35;',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
   ].join('\n');
   /* 해 둘레 빛: 가장자리에서 매끈하게 줄어드는 세 겹 + 아주 옅은 코로나 줄기. 판 끝에서 정확히 0 */
@@ -491,8 +530,8 @@
     '  float st = texture2D(uNoise, vec2(ang * 3.0 + uTime * 0.0012, x * 0.25 - uTime * 0.002)).r;',
     '  float st2 = texture2D(uNoise, vec2(ang * 6.0 - uTime * 0.0008, x * 0.4)).g;',
     '  float streak = smoothstep(0.4, 0.9, st * 0.6 + st2 * 0.4) * exp(-x * 9.0) * 0.16;',
-    '  float glow = exp(-x * 34.0) * 0.9 + exp(-x * 10.0) * 0.2 + exp(-x * 3.2) * 0.035;',
-    '  vec3 near = vec3(1.0, 0.8, 0.52), far = vec3(1.0, 0.46, 0.16);',
+    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.1 + exp(-x * 3.2) * 0.012;',   // 넓은 노을빛은 옅게(둘레는 까만 우주)
+    '  vec3 near = vec3(1.0, 0.68, 0.42), far = vec3(1.0, 0.42, 0.16);',
     '  vec3 col = mix(far, near, exp(-x * 9.0)) * (glow + streak);',
     '  col *= (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(uR * 0.9, uR * 1.01, r);',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -580,12 +619,51 @@
     '    + S(-1.0, -1.0) + S(1.0, -1.0) + S(-1.0, 1.0) + S(1.0, 1.0);',
     '  gl_FragColor = vec4(c / 16.0, 1.0); }'
   ].join('\n');
-  /* 마무리: 장면 + 번짐 → 필름 톤매핑(ACES) → 가장자리 살짝 어둡게 → 감마 → 아주 옅은 입자감(띠 무늬 방지) */
+  /* 렌즈 플레어(12/03, 사용자 참고 사진 = 우주정거장에서 찍은 해): 작고 하얗게 날아간 빛 + 날카롭고 긴 빛줄기(끝으로 갈수록 무지갯빛)
+     + 가는 잔줄기 + 해→화면 가운데 선 위의 작은 색 점 잔상. 넓은 노을빛 X(둘레는 까만 우주 그대로).
+     해 화면 위치·크기·보이는 정도(uSun, uFlare)는 매 프레임 JS가 계산(화면 밖·행성 뒤·크게 확대하면 꺼짐) */
+  var FLARE_GLSL = [
+    'uniform vec3 uSun; uniform float uFlare; uniform float uAspect;',
+    'float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }',
+    'vec3 spec(float h){ return 0.55 + 0.45 * cos(6.2831 * (h + vec3(0.0, 0.33, 0.67))); }',
+    'vec3 bokeh(vec2 q, vec2 c, float r, vec3 tint){ float d = length(q - c) - r;',
+    '  return tint * (1.0 - smoothstep(-r * 0.4, r * 0.1, d)) * (0.55 + 0.45 * smoothstep(-r, 0.0, d)); }',   // 가장자리가 살짝 밝은 둥근 점
+    'vec3 flare(vec2 uv){',
+    '  vec2 asp = vec2(uAspect, 1.0), q = uv * asp, sc = uSun.xy * asp, dv = q - sc;',
+    '  float R = uSun.z, r = length(dv), a = atan(dv.y, dv.x), ex = max(r - R * 0.9, 0.0);',
+    '  float sz = 1.0 - smoothstep(0.06, 0.24, R), outer = smoothstep(R * 0.6, R * 1.05, r);',   // 해가 화면에서 크면 줄기를 줄이고, 원판 안엔 안 그림
+    '  vec3 col = vec3(1.0, 0.93, 0.84) * exp(-ex / (0.005 + R * 0.1)) * 0.8 * (1.0 - smoothstep(0.1, 0.3, R));',   // 바짝 붙은 흰 눈부심
+    '  vec3 sp = vec3(0.0);',
+    '  for (int i = 0; i < 14; i++) { float fi = float(i);',   // 큰 빛줄기 14개: 길이·굵기·세기 제각각, 끝으로 갈수록 가늘고 무지갯빛
+    '    float th = fi * 0.448799 + 0.21 + (h1(fi + 3.0) - 0.5) * 0.14; vec2 dir = vec2(cos(th), sin(th));',
+    '    float al = dot(dv, dir), pe = abs(dv.x * dir.y - dv.y * dir.x);',
+    '    float L = 0.09 + 0.3 * h1(fi + 11.0), t = clamp((al - R * 0.9) / L, 0.0, 1.0);',
+    '    float w = (0.0007 + 0.0011 * h1(fi + 23.0)) * (1.0 - t) + 0.0002;',
+    '    float v = step(0.0, al) * (exp(-pow(pe / w, 2.0)) + 0.12 * exp(-pe / (w * 5.0))) * pow(1.0 - t, 2.4) * (0.45 + 0.55 * h1(fi + 31.0));',   // 가는 심 + 옅은 번짐(선 그은 것처럼 안 보이게)
+    '    sp += mix(vec3(1.0), spec(h1(fi + 47.0)), smoothstep(0.2, 0.85, t) * 0.75) * v; }',
+    '  float fa = a / 6.2831853 * 96.0, id = floor(fa), f = fract(fa) - 0.5, cw = r * 6.2831853 / 96.0, fine = 0.0;',
+    '  for (int k = -1; k <= 1; k++) { float j = mod(id + float(k), 96.0);',   // 가는 잔줄기 96개(이웃 칸도 더해 경계에서 안 끊기게)
+    '    float L2 = R * 0.3 + 0.012 + 0.07 * pow(h1(j + 31.7), 3.0), sh = (h1(j + 13.1) - 0.5) * 0.4;',
+    '    float w2 = 0.0006 + 0.0008 * h1(j + 71.3);',
+    '    fine += exp(-pow((f - float(k) - sh) * cw / w2, 2.0)) * pow(h1(j), 3.0) * exp(-ex / L2); }',
+    '  col += (sp * 1.5 + vec3(1.0, 0.9, 0.8) * fine * 0.35) * sz * outer;',
+    '  vec2 tc = (vec2(0.5) - uSun.xy) * asp; float ga = smoothstep(0.05, 0.22, length(tc));',   // 해가 가운데면 잔상이 해 위에 겹치니 숨김
+    '  vec3 gh = bokeh(q, sc + tc * 0.34, 0.006, vec3(1.0, 0.55, 0.2))',
+    '    + bokeh(q, sc + tc * 0.58, 0.011, vec3(0.62, 0.42, 1.0))',
+    '    + bokeh(q, sc + tc * 0.86, 0.004, vec3(0.3, 0.8, 1.0))',
+    '    + bokeh(q, sc + tc * 1.32, 0.017, vec3(0.4, 0.9, 0.55)) * 0.6',
+    '    + bokeh(q, sc + tc * 1.7, 0.008, vec3(1.0, 0.6, 0.25))',
+    '    + bokeh(q, sc - tc * 0.3, 0.012, vec3(0.35, 0.5, 1.0));',
+    '  return (col + gh * 0.07 * ga) * uFlare; }'
+  ].join('\n');
+  /* 마무리: 장면 + 번짐 + 렌즈 플레어 → 필름 톤매핑(ACES) → 가장자리 살짝 어둡게 → 감마 → 아주 옅은 입자감(띠 무늬 방지) */
   var COMP_FS = [
     'uniform sampler2D tScene; uniform sampler2D tBloom; uniform float uBloom; uniform float uExposure; uniform float uTime; uniform vec2 uRes; uniform float uGrain; uniform float uVignette; varying vec2 vUv;',
+    FLARE_GLSL,
     'vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
     'float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
     'void main(){ vec3 c = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloom;',
+    '  if (uFlare > 0.002) c += flare(vUv);',
     '  c = aces(c * uExposure);',
     '  vec2 q = vUv - 0.5; c *= 1.0 - uVignette * dot(q, q) * 2.2;',
     '  c = pow(c, vec3(1.0 / 2.2));',
@@ -610,7 +688,8 @@
     var down = sm(DOWN_FS, { tSrc: { value: null }, uTexel: { value: new T.Vector2() }, uFirst: { value: 1 }, uThreshold: { value: 0.9 }, uKnee: { value: 0.6 } });
     var up = sm(UP_FS, { tSrc: { value: null }, uTexel: { value: new T.Vector2() } }, T.AdditiveBlending);
     var comp = sm(COMP_FS, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: 0 }, uExposure: { value: 1.05 }, uTime: { value: 0 },
-      uRes: { value: new T.Vector2(1, 1) }, uGrain: { value: 0.02 }, uVignette: { value: 0.32 } });
+      uRes: { value: new T.Vector2(1, 1) }, uGrain: { value: 0.02 }, uVignette: { value: 0.32 },
+      uSun: { value: new T.Vector3(0.5, 0.5, 0.05) }, uFlare: { value: 0 }, uAspect: { value: 1 } });
     function pass(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(qs, qc); }
     var api = {
       strength: strength,
@@ -619,8 +698,9 @@
         sceneRT.setSize(w, h);
         var mw = w, mh = h;
         mips.forEach(function (rt) { mw = Math.max(1, mw >> 1); mh = Math.max(1, mh >> 1); rt.setSize(mw, mh); });
-        comp.uniforms.uRes.value.set(w, h);
+        comp.uniforms.uRes.value.set(w, h); comp.uniforms.uAspect.value = w / h;
       },
+      flare: function (x, y, r, amt) { comp.uniforms.uSun.value.set(x, y, r); comp.uniforms.uFlare.value = amt; },
       render: function (t) {
         var ac = renderer.autoClear; renderer.autoClear = false;
         renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.render(scene, camera);
@@ -1041,7 +1121,7 @@
     }
 
     /* A-2 궤도 맞춤: 한 평면의 동심원 궤도 + 행성마다 기울어진 적도면의 위성 궤도 */
-    var sunMesh = null, belt = null;
+    var sunMesh, belt;   // 값은 위의 buildSolarDecor()가 넣음 — 여기서 '= null'을 주면 만든 해·띠를 지워 자전이 멈춰 있었음(12/03 고침)
     function trailLine(radius, col, base, trail, len) {
       var n = 256, p = new Float32Array((n + 1) * 3), a = new Float32Array(n + 1);
       for (var k = 0; k <= n; k++) { var t = k / n * Math.PI * 2; p[k * 3] = Math.cos(t) * radius; p[k * 3 + 2] = Math.sin(t) * radius; a[k] = t; }
@@ -1062,10 +1142,47 @@
       }
       return m;
     }
+    /* 렌즈 플레어: 해가 화면 어디에 얼마나 크게 보이는지 + 행성에 가려진 정도. 갑자기 켜지고 꺼지지 않게 천천히 따라감 */
+    var flareAmt = 0, _sw = new T.Vector3(), _sv = new T.Vector3(), _sp = new T.Vector3(), _pc = new T.Vector3(), _rd = new T.Vector3(), _cr = new T.Vector3(), _cu = new T.Vector3();
+    function updateFlare(dt) {
+      sunMesh.getWorldPosition(_sw);
+      var Rw = sunMesh.geometry.parameters.radius * sunMesh.matrixWorld.getMaxScaleOnAxis();
+      _sv.copy(_sw).applyMatrix4(camera.matrixWorldInverse);
+      var goal = 0, x = 0.5, y = 0.5, r = 0.05;
+      if (_sv.z < -Rw) {
+        var depth = -_sv.z, th = Math.tan(camera.fov * Math.PI / 360);
+        _sp.copy(_sw).project(camera); x = _sp.x * 0.5 + 0.5; y = _sp.y * 0.5 + 0.5;
+        r = Rw / (depth * th) * 0.5;
+        var edge = Math.min(x * camera.aspect, (1 - x) * camera.aspect, y, 1 - y);   // 세로 길이 단위
+        goal = clamp((edge + r * 0.5) / (r + 0.06), 0, 1) * (1 - clamp((r - 0.3) / 0.2, 0, 1));   // 화면 밖·해가 화면을 거의 채움 → 끔
+        if (goal > 0) {   // 해 가운데와 둘레 네 점 중 행성에 안 가린 비율
+          var cp = camera.getWorldPosition(_cw), seen = 0;
+          _cr.setFromMatrixColumn(camera.matrixWorld, 0); _cu.setFromMatrixColumn(camera.matrixWorld, 1);
+          for (var k = 0; k < 5; k++) {
+            var ox = k === 1 ? 0.6 : k === 2 ? -0.6 : 0, oy = k === 3 ? 0.6 : k === 4 ? -0.6 : 0;
+            _rd.copy(_sw).addScaledVector(_cr, ox * Rw).addScaledVector(_cu, oy * Rw).sub(cp);
+            var len = _rd.length(); _rd.divideScalar(len);
+            var hit = planets.some(function (p) {
+              if (!p.visible) return false;
+              p.getWorldPosition(_pc); var pr = p.geometry.parameters.radius * p.matrixWorld.getMaxScaleOnAxis();
+              _pc.sub(cp); var tc = _pc.dot(_rd);
+              return tc > 0 && tc < len && _pc.lengthSq() - tc * tc < pr * pr;
+            });
+            if (!hit) seen++;
+          }
+          goal *= seen / 5;
+        }
+      }
+      var hk = clamp((r - 0.06) / 0.2, 0, 1);
+      sunMesh.material.uniforms.uHot.value = 1 - hk * hk * (3 - 2 * hk);   // 해가 작게 보일수록 가운데를 하얗게
+      flareAmt += (goal - flareAmt) * (1 - Math.exp(-dt * 10));
+      post.flare(x, y, r, flareAmt);
+    }
     function addSun(R, withDisk) {
       R = R || 3.8; var k = glow ? 1 : 0;
       sunMesh = new T.Mesh(new T.SphereGeometry(R, 96, 48), new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: SUN_FS,
-        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.5 : 1.35 } } }));
+        extensions: { derivatives: true },   // fwidth: 화면에서 작을 땐 쌀알 무늬를 줄임
+        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.6 : 1.45 }, uCells: { value: Q.qp >= 0.8 ? 1 : 0 }, uHot: { value: 0 } } }));
       decor.add(sunMesh);
       var uR = 0.11, span = R / uR;
       var halo = new T.Mesh(new T.PlaneGeometry(span * 2, span * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: SUNGLOW_FS,
@@ -1953,6 +2070,7 @@
       if (planets.length) planetLight.value.setFromMatrixPosition(content.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
       var qi = content.getWorldQuaternion(new T.Quaternion()).invert();
       billboards.forEach(function (o) { o.quaternion.copy(qi); });
+      if (post && sunMesh) updateFlare(dt);
 
       catLabels.forEach(function (l) { l.visible = labelsOn && !itemView && !subView; });
       if (!labelsOn) subLabels.forEach(function (l) { l.visible = false; });
