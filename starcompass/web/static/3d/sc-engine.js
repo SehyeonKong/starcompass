@@ -495,7 +495,7 @@
     '  return mix(1.0, mix(0.6 + 0.26 * fil, 0.12, u), p); }',
     'void main(){ vec3 N = normalize(vN), V = normalize(-vP); float mu = max(dot(N, V), 0.0);',
     '  vec3 o = normalize(vO); vec3 w = pow(abs(o), vec3(4.0)); w /= (w.x + w.y + w.z);',
-    '  float GF = 40.0, det = 1.0 - smoothstep(0.12, 0.45, length(fwidth(o)) * GF);',
+    '  float GF = 90.0, det = 1.0 - smoothstep(0.12, 0.45, length(fwidth(o)) * GF);',
     '  float gran = 1.0;',
     '  if (det > 0.01 && uCells < 0.5) {',   // 절전: 세포 계산(27칸) 대신 가벼운 노이즈 무늬
     '    gran = mix(1.0, 0.8 + 0.36 * smoothstep(0.25, 0.8, tri(o * 18.0 - vec3(uTime * 0.006), w)), det);',
@@ -503,7 +503,7 @@
     '    vec3 wp = vec3(tri(o * 4.0, w), tri(o * 4.0 + vec3(0.37), w), tri(o * 4.0 + vec3(0.71), w)) - 0.5;',   // 칸 경계를 휘게(벌집처럼 곧지 않게)
     '    vec3 c = cells(o * GF + wp * 2.2, uTime * 0.03);',
     '    float lane = smoothstep(0.0, 0.16, c.y - c.x);',          // 가늘고 옅은 골
-    '    float g = (0.84 + 0.3 * c.z) * (1.0 - 0.3 * c.x * c.x) * mix(0.74, 1.0, lane);',
+    '    float g = (0.88 + 0.22 * c.z) * (1.0 - 0.22 * c.x * c.x) * mix(0.8, 1.0, lane);',
     '    gran = mix(1.0, g * 1.06, det); }',
     '  float mott = 0.86 + 0.2 * tri(o * 5.0 + vec3(uTime * 0.001), w) + 0.06 * tri(o * 1.6 - vec3(uTime * 0.0006), w);',
     '  float pen = 0.0, fac = 0.0, sp = 1.0;',
@@ -516,7 +516,7 @@
     '  float facul = fac * smoothstep(0.45, 0.8, tri(o * 9.0, w)) * pow(1.0 - mu, 1.3) * 0.8;',
     '  float I = ld * gran * mott * sp + facul;',
     '  vec3 col = mix(vec3(1.0, 0.11, 0.02), vec3(1.0, 0.30, 0.075), smoothstep(0.25, 1.05, I)) * I;',
-    '  col = mix(col, vec3(1.0, 0.8, 0.56) * (1.3 + 0.5 * mu) * mix(1.0, sp, 0.3), uHot * 0.92);',   // uHot: 멀리서 작게 보일수록 1(사진처럼 하얗게 날아감), 확대하면 0(쌀알 무늬)
+    '  col = mix(col, vec3(1.0, 0.92, 0.82) * (1.7 + 0.6 * mu) * mix(1.0, sp, 0.3), uHot * 0.95);',   // uHot: 멀리서 작게 보일수록 1(사진처럼 하얗게 날아감), 확대하면 0(쌀알 무늬)
     '  col = mix(col, vec3(1.0, 0.16, 0.03) * I, pen * 0.4);',
     '  col += vec3(1.0, 0.16, 0.03) * pow(1.0 - mu, 8.0) * 0.35;',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -530,8 +530,8 @@
     '  float st = texture2D(uNoise, vec2(ang * 3.0 + uTime * 0.0012, x * 0.25 - uTime * 0.002)).r;',
     '  float st2 = texture2D(uNoise, vec2(ang * 6.0 - uTime * 0.0008, x * 0.4)).g;',
     '  float streak = smoothstep(0.4, 0.9, st * 0.6 + st2 * 0.4) * exp(-x * 9.0) * 0.16;',
-    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.1 + exp(-x * 3.2) * 0.012;',   // 넓은 노을빛은 옅게(둘레는 까만 우주)
-    '  vec3 near = vec3(1.0, 0.68, 0.42), far = vec3(1.0, 0.42, 0.16);',
+    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.05 + exp(-x * 3.2) * 0.005;',   // 넓은 노을빛은 아주 옅게(카메라 사진처럼 둘레는 까만 우주)
+    '  vec3 near = vec3(1.0, 0.84, 0.68), far = vec3(1.0, 0.66, 0.42);',
     '  vec3 col = mix(far, near, exp(-x * 9.0)) * (glow + streak);',
     '  col *= (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(uR * 0.9, uR * 1.01, r);',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -619,42 +619,42 @@
     '    + S(-1.0, -1.0) + S(1.0, -1.0) + S(-1.0, 1.0) + S(1.0, 1.0);',
     '  gl_FragColor = vec4(c / 16.0, 1.0); }'
   ].join('\n');
-  /* 렌즈 플레어(12/03, 사용자 참고 사진 = 우주정거장에서 찍은 해): 작고 하얗게 날아간 빛 + 날카롭고 긴 빛줄기(끝으로 갈수록 무지갯빛)
-     + 가는 잔줄기 + 해→화면 가운데 선 위의 작은 색 점 잔상. 넓은 노을빛 X(둘레는 까만 우주 그대로).
-     해 화면 위치·크기·보이는 정도(uSun, uFlare)는 매 프레임 JS가 계산(화면 밖·행성 뒤·크게 확대하면 꺼짐) */
+  var AP_BLADES = 7, AP_ROT = 0.3;   // 카메라 조리개: 날 7장(빛줄기 14개), 기울기. 아래 플레어 셰이더 문자열이 바로 쓰므로 먼저 선언
+  /* 렌즈 플레어(12/03 '카메라로 찍은 것처럼'): ① 빛 갈라짐 = 조리개 회절 텍스처(getStarburst)를 해 위치에 — 아주 밝은 가운데는
+     하얗게 날아가 해 원판 테두리를 덮고(공처럼 안 보이게), 가늘고 긴 줄기가 제각각 뻗음. 화면에 고정(카메라를 돌려도 줄기 방향 그대로)
+     ② 잔상 = 렌즈 알 사이 반사로 생기는 조리개 모양(칠각형) 빛 조각: 해 → 화면 가운데 → 반대편 선 위에 크기·색(코팅 빛깔)·세기가
+     제각각, 아주 옅게. 색마다 크기가 조금 달라 가장자리에 색 번짐. 해 위치·크기·보이는 정도(uSun, uFlare)는 매 프레임 JS가 계산 */
   var FLARE_GLSL = [
-    'uniform vec3 uSun; uniform float uFlare; uniform float uAspect;',
-    'float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }',
-    'vec3 spec(float h){ return 0.55 + 0.45 * cos(6.2831 * (h + vec3(0.0, 0.33, 0.67))); }',
-    'vec3 bokeh(vec2 q, vec2 c, float r, vec3 tint){ float d = length(q - c) - r;',
-    '  return tint * (1.0 - smoothstep(-r * 0.4, r * 0.1, d)) * (0.55 + 0.45 * smoothstep(-r, 0.0, d)); }',   // 가장자리가 살짝 밝은 둥근 점
+    'uniform vec3 uSun; uniform float uFlare; uniform float uAspect; uniform sampler2D tStar; uniform vec4 uStar; uniform float uGhost;',
+    'float pgon(vec2 p){ float a = atan(p.y, p.x) - ' + AP_ROT.toFixed(3) + ', sg = ' + (2 * Math.PI / AP_BLADES).toFixed(6) + ';',
+    '  a = mod(a + sg * 0.5, sg) - sg * 0.5; return length(p) * cos(a) / ' + Math.cos(Math.PI / AP_BLADES).toFixed(6) + '; }',   // 칠각형 '반지름'
+    'vec3 ghost(vec2 q, vec2 c, float r, vec3 tint, float rim){',
+    '  vec2 p = q - c; if (dot(p, p) > r * r * 1.7) return vec3(0.0);',
+    '  float g = pgon(p), s = r * 0.1 + 0.0015; vec3 d = vec3(g) - r * vec3(1.03, 1.0, 0.97);',
+    '  vec3 fill = 1.0 - smoothstep(-s, s, d);',
+    '  vec3 edge = exp(-d * d / (s * s * 0.8)) * rim;',
+    '  vec2 sd = normalize(c - uSun.xy * vec2(uAspect, 1.0) + 1e-5);',   // 해 쪽 가장자리가 조금 더 밝게(실제 잔상처럼 고르지 않게)
+    '  float side = 0.75 + 0.25 * dot(normalize(p + 1e-5), -sd) * smoothstep(0.3 * r, r, g);',
+    '  return tint * (fill * (0.4 + 0.6 * smoothstep(0.0, r, g)) + edge) * side; }',   // 가운데는 비고 테두리 쪽이 밝음
     'vec3 flare(vec2 uv){',
     '  vec2 asp = vec2(uAspect, 1.0), q = uv * asp, sc = uSun.xy * asp, dv = q - sc;',
-    '  float R = uSun.z, r = length(dv), a = atan(dv.y, dv.x), ex = max(r - R * 0.9, 0.0);',
-    '  float sz = 1.0 - smoothstep(0.06, 0.24, R), outer = smoothstep(R * 0.6, R * 1.05, r);',   // 해가 화면에서 크면 줄기를 줄이고, 원판 안엔 안 그림
-    '  vec3 col = vec3(1.0, 0.93, 0.84) * exp(-ex / (0.005 + R * 0.1)) * 0.8 * (1.0 - smoothstep(0.1, 0.3, R));',   // 바짝 붙은 흰 눈부심
-    '  vec3 sp = vec3(0.0);',
-    '  for (int i = 0; i < 14; i++) { float fi = float(i);',   // 큰 빛줄기 14개: 길이·굵기·세기 제각각, 끝으로 갈수록 가늘고 무지갯빛
-    '    float th = fi * 0.448799 + 0.21 + (h1(fi + 3.0) - 0.5) * 0.14; vec2 dir = vec2(cos(th), sin(th));',
-    '    float al = dot(dv, dir), pe = abs(dv.x * dir.y - dv.y * dir.x);',
-    '    float L = 0.09 + 0.3 * h1(fi + 11.0), t = clamp((al - R * 0.9) / L, 0.0, 1.0);',
-    '    float w = (0.0007 + 0.0011 * h1(fi + 23.0)) * (1.0 - t) + 0.0002;',
-    '    float v = step(0.0, al) * (exp(-pow(pe / w, 2.0)) + 0.12 * exp(-pe / (w * 5.0))) * pow(1.0 - t, 2.4) * (0.45 + 0.55 * h1(fi + 31.0));',   // 가는 심 + 옅은 번짐(선 그은 것처럼 안 보이게)
-    '    sp += mix(vec3(1.0), spec(h1(fi + 47.0)), smoothstep(0.2, 0.85, t) * 0.75) * v; }',
-    '  float fa = a / 6.2831853 * 96.0, id = floor(fa), f = fract(fa) - 0.5, cw = r * 6.2831853 / 96.0, fine = 0.0;',
-    '  for (int k = -1; k <= 1; k++) { float j = mod(id + float(k), 96.0);',   // 가는 잔줄기 96개(이웃 칸도 더해 경계에서 안 끊기게)
-    '    float L2 = R * 0.3 + 0.012 + 0.07 * pow(h1(j + 31.7), 3.0), sh = (h1(j + 13.1) - 0.5) * 0.4;',
-    '    float w2 = 0.0006 + 0.0008 * h1(j + 71.3);',
-    '    fine += exp(-pow((f - float(k) - sh) * cw / w2, 2.0)) * pow(h1(j), 3.0) * exp(-ex / L2); }',
-    '  col += (sp * 1.5 + vec3(1.0, 0.9, 0.8) * fine * 0.35) * sz * outer;',
-    '  vec2 tc = (vec2(0.5) - uSun.xy) * asp; float ga = smoothstep(0.05, 0.22, length(tc));',   // 해가 가운데면 잔상이 해 위에 겹치니 숨김
-    '  vec3 gh = bokeh(q, sc + tc * 0.34, 0.006, vec3(1.0, 0.55, 0.2))',
-    '    + bokeh(q, sc + tc * 0.58, 0.011, vec3(0.62, 0.42, 1.0))',
-    '    + bokeh(q, sc + tc * 0.86, 0.004, vec3(0.3, 0.8, 1.0))',
-    '    + bokeh(q, sc + tc * 1.32, 0.017, vec3(0.4, 0.9, 0.55)) * 0.6',
-    '    + bokeh(q, sc + tc * 1.7, 0.008, vec3(1.0, 0.6, 0.25))',
-    '    + bokeh(q, sc - tc * 0.3, 0.012, vec3(0.35, 0.5, 1.0));',
-    '  return (col + gh * 0.07 * ga) * uFlare; }'
+    '  float R = uSun.z, sz = 1.0 - smoothstep(0.1, 0.32, R);',
+    '  vec3 sb = texture2D(tStar, dv / (2.0 * uStar.x) + 0.5 + uStar.w, uStar.z).rgb; sb *= sb * sb * sb * sb;',
+    '  vec3 col = sb * uStar.y * sz;',
+    '  float rr = length(dv), ex = max(rr - R, 0.0), hot = 1.0 - smoothstep(0.06, 0.26, R);',   // 눈부심: 원판 테두리가 빛에 묻혀 공처럼 안 보이게
+    '  col += vec3(1.0, 0.95, 0.88) * (exp(-ex / (0.003 + R * 0.12)) * 1.1 + exp(-ex / (0.015 + R * 0.5)) * 0.07) * hot;',
+    '  vec2 cc = 0.5 * asp, ax = sc - cc;',   // 잔상: 화면 가운데 cc + ax * k (k=1 해, 0 가운데, 음수 반대편)
+    '  vec3 gh = ghost(q, cc + ax * 0.7, 0.010, vec3(1.0, 0.72, 0.42), 0.3) * 0.32',
+    '    + ghost(q, cc + ax * 0.42, 0.034, vec3(0.66, 1.0, 0.72), 0.6) * 0.055',
+    '    + ghost(q, cc + ax * 0.16, 0.062, vec3(0.8, 0.72, 1.0), 0.8) * 0.024',
+    '    + ghost(q, cc - ax * 0.12, 0.014, vec3(0.5, 0.85, 1.0), 0.4) * 0.16',
+    '    + ghost(q, cc - ax * 0.25, 0.005, vec3(1.0, 0.95, 0.9), 0.0) * 0.5',
+    '    + ghost(q, cc - ax * 0.36, 0.092, vec3(0.72, 1.0, 0.8), 1.0) * 0.016',
+    '    + ghost(q, cc - ax * 0.56, 0.028, vec3(1.0, 0.66, 0.88), 0.5) * 0.065',
+    '    + ghost(q, cc - ax * 0.82, 0.16, vec3(1.0, 0.8, 0.55), 1.2) * 0.009',
+    '    + ghost(q, cc - ax * 1.06, 0.046, vec3(0.62, 0.78, 1.0), 0.6) * 0.045',
+    '    + ghost(q, cc - ax * 1.36, 0.021, vec3(1.0, 0.75, 0.45), 0.3) * 0.09;',
+    '  return (col + gh * 0.42 * uGhost) * uFlare; }'
   ].join('\n');
   /* 마무리: 장면 + 번짐 + 렌즈 플레어 → 필름 톤매핑(ACES) → 가장자리 살짝 어둡게 → 감마 → 아주 옅은 입자감(띠 무늬 방지) */
   var COMP_FS = [
@@ -689,7 +689,10 @@
     var up = sm(UP_FS, { tSrc: { value: null }, uTexel: { value: new T.Vector2() } }, T.AdditiveBlending);
     var comp = sm(COMP_FS, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: 0 }, uExposure: { value: 1.05 }, uTime: { value: 0 },
       uRes: { value: new T.Vector2(1, 1) }, uGrain: { value: 0.02 }, uVignette: { value: 0.32 },
-      uSun: { value: new T.Vector3(0.5, 0.5, 0.05) }, uFlare: { value: 0 }, uAspect: { value: 1 } });
+      uSun: { value: new T.Vector3(0.5, 0.5, 0.05) }, uFlare: { value: 0 }, uAspect: { value: 1 },
+      tStar: { value: null }, uStar: { value: new T.Vector4(0.6, 0, 0, 0) }, uGhost: { value: 1 } });
+    var SN = 512, rtH = 1;
+    setTimeout(function () { comp.uniforms.tStar.value = getStarburst(SN); comp.uniforms.uStar.value.w = 0.5 / SN; }, 0);   // 첫 화면을 막지 않게 한 박자 뒤에(≈0.2초, 한 번만)
     function pass(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(qs, qc); }
     var api = {
       strength: strength,
@@ -698,9 +701,16 @@
         sceneRT.setSize(w, h);
         var mw = w, mh = h;
         mips.forEach(function (rt) { mw = Math.max(1, mw >> 1); mh = Math.max(1, mh >> 1); rt.setSize(mw, mh); });
-        comp.uniforms.uRes.value.set(w, h); comp.uniforms.uAspect.value = w / h;
+        comp.uniforms.uRes.value.set(w, h); comp.uniforms.uAspect.value = w / h; rtH = h;
       },
-      flare: function (x, y, r, amt) { comp.uniforms.uSun.value.set(x, y, r); comp.uniforms.uFlare.value = amt; },
+      flare: function (x, y, r, amt) {
+        var cu = comp.uniforms, st = cu.uStar.value, ready = !!cu.tStar.value;
+        cu.uSun.value.set(x, y, r); cu.uFlare.value = amt;
+        // 텍스처 반 폭 = 화면 높이 0.6배. 해가 커지면 줄기를 조금 흐리게(큰 광원은 빛줄기도 뭉개짐) — 밉맵 단계를 bias로
+        st.x = 0.6; st.y = ready ? 2500 : 0;
+        st.z = Math.log2(2 * st.x * rtH / SN) + clamp((r - 0.04) / 0.04, 0, 1.6);
+        st.y *= 1 + clamp((r - 0.02) / 0.05, 0, 1.5);   // 원판이 크면 빛이 많아 줄기도 길게
+      },
       render: function (t) {
         var ac = renderer.autoClear; renderer.autoClear = false;
         renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.render(scene, camera);
@@ -767,6 +777,108 @@
     noiseTex.magFilter = T.LinearFilter; noiseTex.minFilter = T.LinearFilter;
     noiseTex.needsUpdate = true;
     return noiseTex;
+  }
+
+  /* 해 빛 갈라짐(12/03 '카메라로 찍은 것처럼'): 렌즈 조리개(날 7장 칠각형 + 먼지·가는 긁힘) 모양을 푸리에 변환하면
+     실제 카메라가 만드는 회절 빛줄기가 그대로 나옴(날카로운 큰 줄기 14개 + 제각각인 잔줄기). 파장마다 무늬 크기가 조금씩 달라
+     끝으로 갈수록 무지갯빛. 처음 한 번만 계산(512칸 ≈ 0.1초)해 텍스처로 씀. 밝기 범위가 아주 넓어 8비트에 v^(1/5)로 담고
+     셰이더에서 5제곱으로 되돌림. 잔상(렌즈 반사)도 같은 칠각형 모양(AP_*)을 씀 */
+  var starTex = {};
+  function fftLine(re, im, n, rev, cs, sn) {
+    var i, j, t;
+    for (i = 0; i < n; i++) { j = rev[i]; if (j > i) { t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (var size = 2; size <= n; size <<= 1) {
+      var half = size >> 1, step = n / size;
+      for (var s = 0; s < n; s += size) for (var k = 0; k < half; k++) {
+        var a = s + k, b = a + half, c = cs[k * step], d = -sn[k * step];
+        var tr = re[b] * c - im[b] * d, ti = re[b] * d + im[b] * c;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+  function getStarburst(N) {
+    if (starTex[N]) return starTex[N];
+    var r = rng(9173), n2 = N * N, h = N / 2, u = N / 512, rad = N * 0.28, i, k, x, y;
+    var re = new Float64Array(n2), im = new Float64Array(n2);
+    // 조리개: 칠각형(날 각도 살짝 고르지 않게), 가장자리 반 칸 부드럽게(계단 무늬 → 가짜 십자 줄 방지)
+    var ap = rad * Math.cos(Math.PI / AP_BLADES), ex = [], ey = [];
+    for (k = 0; k < AP_BLADES; k++) { var e = AP_ROT + 2 * Math.PI * k / AP_BLADES + (r() - 0.5) * 0.08; ex.push(Math.cos(e)); ey.push(Math.sin(e)); }
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+      var px = x + 0.5 - h, py = y + 0.5 - h, d = -1e9;
+      for (k = 0; k < AP_BLADES; k++) d = Math.max(d, px * ex[k] + py * ey[k]);
+      re[y * N + x] = clamp(ap - d + 0.5, 0, 1);
+    }
+    var x0 = Math.floor(h - rad - 2), x1 = Math.ceil(h + rad + 2);
+    for (i = 0; i < 40; i++) {   // 먼지 점 → 사방으로 옅은 무지갯빛 얼룩
+      var cx = (r() * 2 - 1) * rad, cy = (r() * 2 - 1) * rad, rr = (0.6 + r() * 1.6) * u;
+      for (y = x0; y < x1; y++) for (x = x0; x < x1; x++) {
+        var dx = x + 0.5 - h - cx, dy = y + 0.5 - h - cy;
+        if (dx * dx + dy * dy < rr * rr) re[y * N + x] = 0;
+      }
+    }
+    for (i = 0; i < 14; i++) {   // 가는 긁힘·머리카락 → 제각각인 가는 잔줄기
+      var an = r() * Math.PI, sx = Math.sin(an), sy = -Math.cos(an), lx = Math.cos(an), ly = Math.sin(an);
+      var ox = (r() * 2 - 1) * rad * 0.6, oy = (r() * 2 - 1) * rad * 0.6, hw = (0.4 + r() * 0.8) * u, hl = rad * (0.3 + r() * 0.7), keep = r() * 0.6;
+      for (y = x0; y < x1; y++) for (x = x0; x < x1; x++) {
+        var qx = x + 0.5 - h - ox, qy = y + 0.5 - h - oy;
+        if (Math.abs(qx * sx + qy * sy) < hw && Math.abs(qx * lx + qy * ly) < hl) re[y * N + x] *= keep;
+      }
+    }
+    // 2차원 FFT(가로줄 → 세로줄)
+    var rev = new Uint32Array(N), bits = Math.round(Math.log2(N)), cs = new Float64Array(h), sn = new Float64Array(h);
+    for (i = 0; i < N; i++) { var b = 0; for (k = 0; k < bits; k++) b |= ((i >> k) & 1) << (bits - 1 - k); rev[i] = b; }
+    for (i = 0; i < h; i++) { cs[i] = Math.cos(2 * Math.PI * i / N); sn[i] = Math.sin(2 * Math.PI * i / N); }
+    var lr = new Float64Array(N), li = new Float64Array(N);
+    for (y = 0; y < N; y++) {
+      for (x = 0; x < N; x++) { lr[x] = re[y * N + x]; li[x] = im[y * N + x]; }
+      fftLine(lr, li, N, rev, cs, sn);
+      for (x = 0; x < N; x++) { re[y * N + x] = lr[x]; im[y * N + x] = li[x]; }
+    }
+    for (x = 0; x < N; x++) {
+      for (y = 0; y < N; y++) { lr[y] = re[y * N + x]; li[y] = im[y * N + x]; }
+      fftLine(lr, li, N, rev, cs, sn);
+      for (y = 0; y < N; y++) { re[y * N + x] = lr[y]; im[y * N + x] = li[y]; }
+    }
+    var P = new Float32Array(n2);   // 세기 = |F|², 가운데로 옮김
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+      var j = ((y + h) % N) * N + ((x + h) % N);
+      P[y * N + x] = re[j] * re[j] + im[j] * im[j];
+    }
+    for (var pass = 0; pass < 2; pass++) {   // [1 2 1] 흐림 두 번: 해는 점이 아니라 원판이라 줄기의 잔물결(사다리 무늬)이 실제론 뭉개짐
+      var B = new Float32Array(n2);
+      for (y = 0; y < N; y++) for (x = 1; x < N - 1; x++) B[y * N + x] = (P[y * N + x - 1] + 2 * P[y * N + x] + P[y * N + x + 1]) * 0.25;
+      for (y = 1; y < N - 1; y++) for (x = 0; x < N; x++) P[y * N + x] = (B[(y - 1) * N + x] + 2 * B[y * N + x] + B[(y + 1) * N + x]) * 0.25;
+    }
+    // 파장별로 크기를 바꿔 더함(빨강일수록 크게) → 줄기 끝 무지갯빛
+    var out = new Float32Array(n2 * 3), ws = [0, 0, 0], WL = 16;
+    function g(l, c, w) { return Math.exp(-((l - c) / w) * ((l - c) / w)); }
+    for (var l = 0; l < WL; l++) {
+      var lam = 410 + 280 * l / (WL - 1), inv = 550 / lam, i2 = inv * inv;
+      var wr = g(lam, 600, 40) + 0.25 * g(lam, 440, 20), wg = g(lam, 545, 42), wb = g(lam, 455, 30);
+      ws[0] += wr; ws[1] += wg; ws[2] += wb;
+      for (y = 0; y < N; y++) {
+        var Y = clamp((y - h) * inv + h, 0, N - 1.001), yi = Math.floor(Y), ty = Y - yi;
+        for (x = 0; x < N; x++) {
+          var X = clamp((x - h) * inv + h, 0, N - 1.001), xi = Math.floor(X), tx = X - xi, o = yi * N + xi;
+          var v = ((P[o] * (1 - tx) + P[o + 1] * tx) * (1 - ty) + (P[o + N] * (1 - tx) + P[o + N + 1] * tx) * ty) * i2, q = (y * N + x) * 3;
+          out[q] += v * wr; out[q + 1] += v * wg; out[q + 2] += v * wb;
+        }
+      }
+    }
+    var mx = 0;
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) {   // 텍스처 끝으로 갈수록 0(사각 경계 안 보이게)
+      var rr2 = Math.sqrt((x - h) * (x - h) + (y - h) * (y - h)) / h, f = clamp((1 - rr2) / 0.5, 0, 1); f *= f;
+      for (k = 0; k < 3; k++) { var q2 = (y * N + x) * 3 + k; out[q2] *= f / ws[k]; mx = Math.max(mx, out[q2]); }
+    }
+    var data = new Uint8Array(n2 * 4);
+    for (i = 0; i < n2; i++) {
+      for (k = 0; k < 3; k++) data[i * 4 + k] = Math.round(Math.pow(out[i * 3 + k] / mx, 0.2) * 255);
+      data[i * 4 + 3] = 255;
+    }
+    var t = new T.DataTexture(data, N, N, T.RGBAFormat);
+    t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.wrapS = t.wrapT = T.ClampToEdgeWrapping; t.needsUpdate = true;
+    return (starTex[N] = t);
   }
 
   function buildStars(count, uniforms, glow, qp, mw, bandQ) {
@@ -1121,7 +1233,7 @@
     }
 
     /* A-2 궤도 맞춤: 한 평면의 동심원 궤도 + 행성마다 기울어진 적도면의 위성 궤도 */
-    var sunMesh, belt;   // 값은 위의 buildSolarDecor()가 넣음 — 여기서 '= null'을 주면 만든 해·띠를 지워 자전이 멈춰 있었음(12/03 고침)
+    var sunMesh, sunHalo, belt;   // 값은 위의 buildSolarDecor()가 넣음 — 여기서 '= null'을 주면 만든 해·띠를 지워 자전이 멈춰 있었음(12/03 고침)
     function trailLine(radius, col, base, trail, len) {
       var n = 256, p = new Float32Array((n + 1) * 3), a = new Float32Array(n + 1);
       for (var k = 0; k <= n; k++) { var t = k / n * Math.PI * 2; p[k * 3] = Math.cos(t) * radius; p[k * 3 + 2] = Math.sin(t) * radius; a[k] = t; }
@@ -1174,7 +1286,9 @@
         }
       }
       var hk = clamp((r - 0.06) / 0.2, 0, 1);
-      sunMesh.material.uniforms.uHot.value = 1 - hk * hk * (3 - 2 * hk);   // 해가 작게 보일수록 가운데를 하얗게
+      var hot = 1 - hk * hk * (3 - 2 * hk);
+      sunMesh.material.uniforms.uHot.value = hot;   // 해가 작게 보일수록 가운데를 하얗게
+      if (sunHalo) sunHalo.material.uniforms.uGain.value = 1.5 * (0.2 + 0.8 * hot);   // 크게 확대하면 필터 끼운 해 사진처럼 둘레 빛을 줄임
       flareAmt += (goal - flareAmt) * (1 - Math.exp(-dt * 10));
       post.flare(x, y, r, flareAmt);
     }
@@ -1188,11 +1302,11 @@
       var halo = new T.Mesh(new T.PlaneGeometry(span * 2, span * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: SUNGLOW_FS,
         transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uR: { value: uR }, uGain: { value: glow ? 1.5 : 0.85 } } }));
-      halo.renderOrder = 1; decor.add(halo); billboards.push(halo);
+      halo.renderOrder = 1; decor.add(halo); billboards.push(halo); sunHalo = halo;
       var DR = withDisk === false ? 0 : M.geo.extent;
       var disk = new T.Mesh(new T.PlaneGeometry(DR * 2, DR * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: DISK_FS,
         transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
-        uniforms: { uNoise: { value: getNoise() }, uR: { value: DR }, uGain: { value: glow ? 0.3 : 0.25 } } }));
+        uniforms: { uNoise: { value: getNoise() }, uR: { value: DR }, uGain: { value: glow ? 0.12 : 0.25 } } }));
       disk.rotation.x = -Math.PI / 2; disk.renderOrder = 0; if (DR > 0) decor.add(disk);
       if (!glow) {   // 차분한 모습에만 나침반 고리
         var cr = R * 1.55, compass = new T.Group(), tk = [];
