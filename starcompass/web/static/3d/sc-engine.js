@@ -512,12 +512,11 @@
     '  sp *= spot(o, vec3(-0.55, -0.24, 0.80), 0.052, pen, fac);',
     '  sp *= spot(o, vec3(-0.32, 0.20, -0.93), 0.065, pen, fac);',
     '  sp *= spot(o, vec3(0.22, -0.30, -0.93), 0.034, pen, fac);',
-    '  float ld = 0.2 + 0.98 * mu - 0.18 * mu * mu;',
+    '  float ld = mix(0.2 + 0.98 * mu - 0.18 * mu * mu, 0.7 + 0.34 * mu, uHot * 0.75);',   // 작게 보일 땐 가장자리도 눈부시게(둘레 빛보다 어둡지 않게)
     '  float facul = fac * smoothstep(0.45, 0.8, tri(o * 9.0, w)) * pow(1.0 - mu, 1.3) * 0.8;',
     '  float I = ld * gran * mott * sp + facul;',
     '  vec3 col = mix(vec3(1.0, 0.11, 0.02), vec3(1.0, 0.30, 0.075), smoothstep(0.25, 1.05, I)) * I;',
-    '  float core = pow(mu, 1.5) * sp;',   // 가운데일수록 뜨겁게(흑점은 빼고): 해가 둘레 빛보다 밝아야 빛을 내는 것처럼 보임
-    '  col = mix(col, vec3(1.0, 0.62, 0.3) * I * 1.25, core * (0.05 + 0.75 * uHot)) * (1.0 + 0.5 * uHot * core);',   // uHot: 멀리서 작게 보일수록 1(하얗게 달굼), 확대하면 0(무늬)
+    '  col = mix(col, vec3(1.0, 0.8, 0.56) * (1.3 + 0.5 * mu) * mix(1.0, sp, 0.3), uHot * 0.92);',   // uHot: 멀리서 작게 보일수록 1(사진처럼 하얗게 날아감), 확대하면 0(쌀알 무늬)
     '  col = mix(col, vec3(1.0, 0.16, 0.03) * I, pen * 0.4);',
     '  col += vec3(1.0, 0.16, 0.03) * pow(1.0 - mu, 8.0) * 0.35;',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -531,8 +530,8 @@
     '  float st = texture2D(uNoise, vec2(ang * 3.0 + uTime * 0.0012, x * 0.25 - uTime * 0.002)).r;',
     '  float st2 = texture2D(uNoise, vec2(ang * 6.0 - uTime * 0.0008, x * 0.4)).g;',
     '  float streak = smoothstep(0.4, 0.9, st * 0.6 + st2 * 0.4) * exp(-x * 9.0) * 0.16;',
-    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.2 + exp(-x * 3.2) * 0.035;',
-    '  vec3 near = vec3(1.0, 0.5, 0.2), far = vec3(1.0, 0.36, 0.1);',   // 호박색: 해 원판(가운데 흰 금빛)보다 하얗지 않게 — 빛나는 쪽이 해가 되도록
+    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.1 + exp(-x * 3.2) * 0.012;',   // 넓은 노을빛은 옅게(둘레는 까만 우주)
+    '  vec3 near = vec3(1.0, 0.68, 0.42), far = vec3(1.0, 0.42, 0.16);',
     '  vec3 col = mix(far, near, exp(-x * 9.0)) * (glow + streak);',
     '  col *= (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(uR * 0.9, uR * 1.01, r);',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -620,42 +619,42 @@
     '    + S(-1.0, -1.0) + S(1.0, -1.0) + S(-1.0, 1.0) + S(1.0, 1.0);',
     '  gl_FragColor = vec4(c / 16.0, 1.0); }'
   ].join('\n');
-  /* 렌즈 플레어(12/03 사용자 참고 사진): 해 둘레 가는 빛줄기 + 금빛 고리 + 해→화면 가운데 선 위의 육각형·원 잔상.
-     해 화면 위치·크기·보이는 정도(uSun, uFlare)는 매 프레임 JS가 계산(화면 밖·행성 뒤·크게 확대하면 꺼짐).
-     해가 가운데에 있으면 잔상이 해 위에 겹치니 가운데서 멀어질수록만 잔상이 나타남 */
+  /* 렌즈 플레어(12/03, 사용자 참고 사진 = 우주정거장에서 찍은 해): 작고 하얗게 날아간 빛 + 날카롭고 긴 빛줄기(끝으로 갈수록 무지갯빛)
+     + 가는 잔줄기 + 해→화면 가운데 선 위의 작은 색 점 잔상. 넓은 노을빛 X(둘레는 까만 우주 그대로).
+     해 화면 위치·크기·보이는 정도(uSun, uFlare)는 매 프레임 JS가 계산(화면 밖·행성 뒤·크게 확대하면 꺼짐) */
   var FLARE_GLSL = [
     'uniform vec3 uSun; uniform float uFlare; uniform float uAspect;',
     'float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }',
-    'float sdHex(vec2 p, float r){ const vec3 k = vec3(-0.866025404, 0.5, 0.577350269); p = abs(p);',
-    '  p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy; p -= vec2(clamp(p.x, -k.z * r, k.z * r), r); return length(p) * sign(p.y); }',
-    'vec3 ghost(vec2 q, vec2 c, float r, vec3 tint, float hex){',
-    '  vec2 p = mat2(0.966, 0.259, -0.259, 0.966) * (q - c);',
-    '  float d = hex > 0.5 ? sdHex(p, r) : length(p) - r;',
-    '  float fill = 1.0 - smoothstep(-r * 0.5, r * 0.03, d), rim = exp(-abs(d) / (r * 0.05 + 0.0015));',
-    '  return tint * (fill * 0.25 + rim * (0.22 + 0.3 * hex)); }',
+    'vec3 spec(float h){ return 0.55 + 0.45 * cos(6.2831 * (h + vec3(0.0, 0.33, 0.67))); }',
+    'vec3 bokeh(vec2 q, vec2 c, float r, vec3 tint){ float d = length(q - c) - r;',
+    '  return tint * (1.0 - smoothstep(-r * 0.4, r * 0.1, d)) * (0.55 + 0.45 * smoothstep(-r, 0.0, d)); }',   // 가장자리가 살짝 밝은 둥근 점
     'vec3 flare(vec2 uv){',
-    '  vec2 asp = vec2(uAspect, 1.0), q = uv * asp, sc = uSun.xy * asp, dv = q - sc; float R = uSun.z, r = length(dv), a = atan(dv.y, dv.x);',
-    '  float fa = a / 6.2831853 * 96.0, id = floor(fa), f = fract(fa) - 0.5, cw = r * 6.2831853 / 96.0;',   // 빛줄기 96칸: 칸마다 세기·길이·굵기 제각각
-    '  float ray = 0.0, ex = max(r - R, 0.0);',
-    '  for (int k = -1; k <= 1; k++) { float j = mod(id + float(k), 96.0);',   // 이웃 칸도 더해 칸 경계에서 끊기지 않게
-    '    float L = R * (0.25 + 1.1 * pow(h1(j + 31.7), 3.0)) + 0.006, sh = (h1(j + 13.1) - 0.5) * 0.4;',
-    '    float wd = (0.0008 + 0.0014 * h1(j + 71.3)) * (1.0 - 0.6 * ex / (ex + L));',   // 굵기는 화면 기준(1~2px), 끝으로 갈수록 가늘게
-    '    ray += exp(-pow((f - float(k) - sh) * cw / wd, 2.0)) * pow(h1(j), 4.0) * exp(-ex / L); }',
-    '  ray *= smoothstep(R * 0.98, R * 1.06, r);',
-    '  float ringR = R * 1.5 + 0.012, rw = R * 0.03 + 0.0012;',
-    '  float ring = exp(-pow((r - ringR) / rw, 2.0)), ringIn = exp(-pow((r - ringR + rw * 1.6) / rw, 2.0));',   // 바깥 금빛 + 안쪽 옅은 푸른 테(색 번짐)
-    '  float sz = 1.0 - smoothstep(0.06, 0.22, R);',   // 해가 화면에서 크면 빛줄기·고리가 화면을 덮으니 줄임(잔상은 그대로)
-    '  vec3 col = (vec3(1.0, 0.82, 0.58) * ray * 0.45 + vec3(1.0, 0.6, 0.22) * ring * 0.4 + vec3(0.45, 0.6, 1.0) * ringIn * 0.06) * sz;',
-    '  vec2 tc = (vec2(0.5) - uSun.xy) * asp; float ga = smoothstep(0.05, 0.22, length(tc));',
-    '  vec3 gh = ghost(q, sc + tc * 0.42, 0.016, vec3(0.45, 0.62, 1.0), 1.0)',
-    '    + ghost(q, sc + tc * 0.55, 0.026, vec3(0.4, 0.58, 0.95), 1.0)',
-    '    + ghost(q, sc + tc * 0.62, 0.006, vec3(0.85, 0.9, 0.6), 0.0)',
-    '    + ghost(q, sc + tc * 1.28, 0.012, vec3(0.5, 0.85, 0.8), 0.0)',
-    '    + ghost(q, sc + tc * 1.72, 0.105, vec3(0.62, 0.72, 0.42), 1.0)',
-    '    + ghost(q, sc + tc * 1.95, 0.03, vec3(0.95, 0.7, 0.35), 1.0)',
-    '    + ghost(q, sc - tc * 0.32, 0.022, vec3(0.42, 0.62, 1.0), 0.0)',
-    '    + ghost(q, sc - tc * 0.44, 0.011, vec3(0.42, 0.62, 1.0), 0.0);',
-    '  return (col + gh * 0.1 * ga) * uFlare; }'
+    '  vec2 asp = vec2(uAspect, 1.0), q = uv * asp, sc = uSun.xy * asp, dv = q - sc;',
+    '  float R = uSun.z, r = length(dv), a = atan(dv.y, dv.x), ex = max(r - R * 0.9, 0.0);',
+    '  float sz = 1.0 - smoothstep(0.06, 0.24, R), outer = smoothstep(R * 0.6, R * 1.05, r);',   // 해가 화면에서 크면 줄기를 줄이고, 원판 안엔 안 그림
+    '  vec3 col = vec3(1.0, 0.93, 0.84) * exp(-ex / (0.005 + R * 0.1)) * 0.8 * (1.0 - smoothstep(0.1, 0.3, R));',   // 바짝 붙은 흰 눈부심
+    '  vec3 sp = vec3(0.0);',
+    '  for (int i = 0; i < 14; i++) { float fi = float(i);',   // 큰 빛줄기 14개: 길이·굵기·세기 제각각, 끝으로 갈수록 가늘고 무지갯빛
+    '    float th = fi * 0.448799 + 0.21 + (h1(fi + 3.0) - 0.5) * 0.14; vec2 dir = vec2(cos(th), sin(th));',
+    '    float al = dot(dv, dir), pe = abs(dv.x * dir.y - dv.y * dir.x);',
+    '    float L = 0.09 + 0.3 * h1(fi + 11.0), t = clamp((al - R * 0.9) / L, 0.0, 1.0);',
+    '    float w = (0.0007 + 0.0011 * h1(fi + 23.0)) * (1.0 - t) + 0.0002;',
+    '    float v = step(0.0, al) * (exp(-pow(pe / w, 2.0)) + 0.12 * exp(-pe / (w * 5.0))) * pow(1.0 - t, 2.4) * (0.45 + 0.55 * h1(fi + 31.0));',   // 가는 심 + 옅은 번짐(선 그은 것처럼 안 보이게)
+    '    sp += mix(vec3(1.0), spec(h1(fi + 47.0)), smoothstep(0.2, 0.85, t) * 0.75) * v; }',
+    '  float fa = a / 6.2831853 * 96.0, id = floor(fa), f = fract(fa) - 0.5, cw = r * 6.2831853 / 96.0, fine = 0.0;',
+    '  for (int k = -1; k <= 1; k++) { float j = mod(id + float(k), 96.0);',   // 가는 잔줄기 96개(이웃 칸도 더해 경계에서 안 끊기게)
+    '    float L2 = R * 0.3 + 0.012 + 0.07 * pow(h1(j + 31.7), 3.0), sh = (h1(j + 13.1) - 0.5) * 0.4;',
+    '    float w2 = 0.0006 + 0.0008 * h1(j + 71.3);',
+    '    fine += exp(-pow((f - float(k) - sh) * cw / w2, 2.0)) * pow(h1(j), 3.0) * exp(-ex / L2); }',
+    '  col += (sp * 1.5 + vec3(1.0, 0.9, 0.8) * fine * 0.35) * sz * outer;',
+    '  vec2 tc = (vec2(0.5) - uSun.xy) * asp; float ga = smoothstep(0.05, 0.22, length(tc));',   // 해가 가운데면 잔상이 해 위에 겹치니 숨김
+    '  vec3 gh = bokeh(q, sc + tc * 0.34, 0.006, vec3(1.0, 0.55, 0.2))',
+    '    + bokeh(q, sc + tc * 0.58, 0.011, vec3(0.62, 0.42, 1.0))',
+    '    + bokeh(q, sc + tc * 0.86, 0.004, vec3(0.3, 0.8, 1.0))',
+    '    + bokeh(q, sc + tc * 1.32, 0.017, vec3(0.4, 0.9, 0.55)) * 0.6',
+    '    + bokeh(q, sc + tc * 1.7, 0.008, vec3(1.0, 0.6, 0.25))',
+    '    + bokeh(q, sc - tc * 0.3, 0.012, vec3(0.35, 0.5, 1.0));',
+    '  return (col + gh * 0.07 * ga) * uFlare; }'
   ].join('\n');
   /* 마무리: 장면 + 번짐 + 렌즈 플레어 → 필름 톤매핑(ACES) → 가장자리 살짝 어둡게 → 감마 → 아주 옅은 입자감(띠 무늬 방지) */
   var COMP_FS = [
