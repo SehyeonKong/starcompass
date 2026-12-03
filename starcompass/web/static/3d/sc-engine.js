@@ -274,32 +274,34 @@
     var order = M.cats.slice();
     // 고리는 공부 행성에(12/03 사용자: 순서를 바꿔도 공부에). 공부가 없으면(이름을 바꿨으면) 소행성대 바깥 첫 행성에
     var ringed = order.find(function (c) { return c.name === '공부'; }) || order[Math.min(3, order.length - 1)];
+    // 위성 궤도 간격: 8번째까지 0.9, 그 뒤로는 0.6 (12/04 사용자: 행성 사이가 너무 멂 → 위성 많은 행성계를 좁혀 가운데 간격도 줄임)
+    function bandOff(j) { return j <= 7 ? j * 0.9 : 6.3 + (j - 7) * 0.6; }
     M.cats.forEach(function (c) {
       var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
       var b0 = c.ring ? c.ring.b + 0.85 : c.body + 1.25;
       c.subs.forEach(function (s, j) {
-        s.band = b0 + j * 0.9;
+        s.band = b0 + bandOff(j);
         s.spread = Math.min(2.4, 0.25 + 0.11 * Math.sqrt(s.items.length));
         s.ang = j * 2.39996323 + (s.ref != null ? rng(hstr('s' + s.ref))() : r()) * 0.8;
         s.rel = Math.pow(s.band / 4, 1.2);
         s.center = new T.Vector3(); s.orb = null; s.labelLift = 0.9;
       });
-      c.sysR = b0 + (c.subs.length - 1) * 0.9 + 0.45;
+      c.sysR = b0 + bandOff(c.subs.length - 1) + 0.45;
       var axis = new T.Vector3(rc() - 0.5, 0, rc() - 0.5).normalize();
       c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * rc());
       c.center = new T.Vector3();
     });
-    /* 궤도 간격(12/04 사용자: 해~첫째·둘째 행성이 아직 가까움 → 1.8배쯤, 전체도 다듬기)
-       해 ~ 첫 행성계 가장자리 SUN_GAP(10 → 14 → 20 → 40). 궤도선 사이는 적어도 MIN_GAP이고, 이웃 행성계의 위성끼리는 CLEAR만큼 띄움
-       (예전 1.6은 기울어진 위성 원반이 바깥 궤도선에 닿아 보였음). 소행성대 앞뒤도 CLEAR/2 */
-    var SUN_GAP = 40, MIN_GAP = 32, CLEAR = 6;
+    /* 궤도 간격(12/04 사용자: 해~첫째·둘째 행성이 아직 가까움 → 1.8배쯤. 그 뒤 '행성 사이가 너무 멂' → 해~첫째는 두고 사이만 약 20% 줄임)
+       해 ~ 첫 행성계 가장자리 SUN_GAP(10 → 14 → 20 → 40). 궤도선 사이는 적어도 MIN_GAP(32 → 25)이고, 이웃 행성계의 위성끼리는 CLEAR(6 → 3)만큼 띄움
+       (예전 1.6은 기울어진 위성 원반이 바깥 궤도선에 닿아 보였음 — 지금은 MIN_GAP이 그보다 넉넉). 소행성대 앞뒤도 CLEAR/2 */
+    var SUN_GAP = 40, MIN_GAP = 25, CLEAR = 3;
     var R = SUN_GAP, prev = null;
     order.forEach(function (c, k) {
       if (!prev) R += c.sysR;
       else if (k === 3) {   // 가운데쯤에 소행성대 (장식)
         var bIn = prev.orbitR + prev.sysR + CLEAR / 2;
-        M.belt = { a: bIn, b: bIn + 5 };
+        M.belt = { a: bIn, b: bIn + 4 };
         R = Math.max(M.belt.b + CLEAR / 2 + c.sysR, prev.orbitR + MIN_GAP);
       } else R += Math.max(prev.sysR + c.sysR + CLEAR, MIN_GAP);
       c.orbitR = R; c.ang = k * 2.39996323 + 0.5; c.orbitIdx = k;
