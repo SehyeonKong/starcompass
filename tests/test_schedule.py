@@ -221,3 +221,38 @@ def test_lms_url_lives_in_secrets_not_db(tmp_path):
     store2.set_setting("lms_ical_url", url)
     assert not LmsSync(store2, FakeFetcher(), FakeClock(), MemSecrets(fail=True)).migrate_from_db()
     assert store2.get_setting("lms_ical_url") == url             # 못 옮겼으면 지우지 않음
+
+
+class _DocStore:
+    """Deadlines가 쓰는 만큼만: 자료 하나 + 제안 모으기."""
+    def __init__(self, it):
+        self.it, self.props = it, []
+
+    def get(self, iid):
+        return self.it
+
+    def add_proposal(self, action, payload, now, item_id=None, dedupe_key=None, source=None):
+        if any(k == dedupe_key for k, *_ in self.props):
+            return None
+        self.props.append((dedupe_key, payload, source))
+        return len(self.props)
+
+
+def test_document_files_use_claude_dates_not_rules():
+    """발표자료 메모 '오늘 발표는…'·논문 버전 번호 같은 건 규칙이 잡지 않음. 문서는 Claude가 찾은 날짜(지난 건 뺌)만."""
+    from types import SimpleNamespace
+    from starcompass.services import Deadlines
+    deck = dict(id=1, kind="file", file_name="Ganpan(7차 수정본).pptx", private=0, title="Ganpan", note="", created_at=NOW,
+                text="[메모] 오늘 발표는 탑승권을 들고 한국 여행을 떠나는 흐름으로 준비했습니다.\nMSMARCO NLG 과제 v2.1 시험")
+    st = _DocStore(deck)
+    d = Deadlines(st, FakeClock(NOW))
+    assert d.scan(1) == 0 and st.props == []
+    en = SimpleNamespace(dates=[dict(title="발표", start="2026-10-28", kind="event"),          # 지난 것
+                                dict(title="최종 보고서 제출", start="2026-12-10T18:00", kind="deadline")])
+    assert d.from_claude(1, en) == 1
+    _, pl, source = st.props[0]
+    assert pl["title"] == "최종 보고서 제출" and pl["day"] == "2026-12-10" and pl["start"] == "18:00" and source == "Claude가 찾은 기한"
+    memo = dict(deck, kind="note", file_name=None, text="과제 마감 12/3")                         # 직접 쓴 글은 규칙 그대로
+    st2 = _DocStore(memo)
+    d2 = Deadlines(st2, FakeClock(NOW))
+    assert d2.scan(1) == 1 and d2.from_claude(1, en) == 0

@@ -753,6 +753,14 @@ class Calendar:
 # ---------------- 기한·약속 제안 ----------------
 from .deadlines import find_mentions
 
+# 논문·발표자료·보고서 같은 문서 파일: '오늘 발표는…'(만든 날 기준)·버전 번호(v2.1)·참고문헌의 '발표'를
+# 낱말 규칙이 가짜 일정으로 잡음(12/03 간판 PPT·RAG 논문·CareLink 참고문헌) → 규칙은 끄고 Claude가 찾은 날짜만
+DOC_EXTS = {".pdf", ".pptx", ".ppt", ".key", ".docx", ".doc", ".hwp", ".hwpx", ".pages", ".xlsx", ".xls", ".numbers", ".epub"}
+
+
+def is_document(it: dict) -> bool:
+    return it.get("kind") == KIND_FILE and os.path.splitext(it.get("file_name") or "")[1].lower() in DOC_EXTS
+
 
 @dataclass
 class Deadlines:
@@ -762,9 +770,27 @@ class Deadlines:
 
     def scan(self, iid: int) -> int:
         it = self.store.get(iid)
-        if not it or it["private"]:
-            return 0      # 비공개는 건드리지 않음
+        if not it or it["private"] or is_document(it):
+            return 0      # 비공개는 건드리지 않음 · 문서 파일은 from_claude로만
         return self.propose(iid, self.candidates(it, it["text"] or it["note"] or ""))
+
+    def from_claude(self, iid: int, en) -> int:
+        """문서 파일: Claude 정리가 찾은 날짜(정확한 YYYY-MM-DD만, 지난 것 뺌) → 확인 탭 제안."""
+        it = self.store.get(iid)
+        if not it or it["private"] or not is_document(it):
+            return 0
+        today = _dt.fromtimestamp(self.clock.now()).date()
+        out = []
+        for d in getattr(en, "dates", None) or []:
+            try:
+                day = _date.fromisoformat(d["start"][:10])
+            except (KeyError, ValueError):
+                continue
+            if day < today:
+                continue
+            out.append(dict(title=d["title"][:60], day=day.isoformat(), start=d["start"][11:16] or None,
+                            kind=d.get("kind", "deadline"), line="", item_title=it["title"]))
+        return self.propose(iid, out, source="Claude가 찾은 기한")
 
     def candidates(self, it: dict, text: str) -> list[dict]:
         """글에서 기한·약속 후보(아직 저장 안 함). 지난 날짜는 뺌."""
@@ -774,12 +800,12 @@ class Deadlines:
                      kind=m.kind, line=m.line[:160], item_title=it["title"])
                 for m in find_mentions(it["title"], text, base, today)]
 
-    def propose(self, iid: int, payloads: list[dict]) -> int:
+    def propose(self, iid: int, payloads: list[dict], source: str = "자료 속 기한") -> int:
         """확인 탭에 제안으로 올림(승인해야 달력에). 같은 건 한 번만."""
         n = 0
         for pl in payloads:
             key = f"item:{iid}:{pl['day']}:{normalize(pl['title'])}"
-            if self.store.add_proposal("add_event", pl, self.clock.now(), item_id=iid, dedupe_key=key, source="자료 속 기한"):
+            if self.store.add_proposal("add_event", pl, self.clock.now(), item_id=iid, dedupe_key=key, source=source):
                 n += 1
         return n
 

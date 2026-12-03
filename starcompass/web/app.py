@@ -192,6 +192,11 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     if lms.migrate_from_db():
         log.info("LMS 달력 주소(토큰)를 DB에서 키체인으로 옮김")
     ingest.after = deadlines.scan   # 정리가 끝나면 기한·약속 찾기 → 확인 탭 제안
+
+    def enriched(iid, en):
+        subs.note(iid, en)
+        deadlines.from_claude(iid, en)  # 문서 파일은 규칙 대신 Claude가 찾은 날짜로
+    ingest.on_enriched = enriched
     # 밖으로 나가는 글은 한 곳에서: 비밀값 가리기 + 비공개 자료 두 번째 겹(AI-18, FR-G13)
     answer_inner = answerer or ClaudeCliAnswerer(os.path.join(data_dir, "ask"), model=store.get_setting("ai_model_answer", "") or None)
     ask = Ask(store, search, GuardedAnswerer(answer_inner, Outbound(store),
