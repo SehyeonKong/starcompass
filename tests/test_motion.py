@@ -57,10 +57,12 @@ def test_new_item_is_absorbed_without_rebuilding_the_map():
 
 
 def test_recent_list_is_folded_behind_a_button(client=None):
-    """넣기 아래 '최근 넣은 것'은 버튼을 눌러야 펼쳐짐, 정리 중이면 버튼 옆에 표시(12/02 사용자 요청)."""
-    html = (STATIC.parent / "templates" / "index.html").read_text(encoding="utf-8")
-    assert 'id="recent-toggle" aria-expanded="false" aria-controls="recent"' in html
-    assert re.search(r'<div id="recent" class="card-list" hidden ', html)
+    """'최근 넣은 것'은 검색 첫 화면에서 버튼을 눌러야 펼쳐짐(12/02), 정리 중이면 버튼 옆에 표시. 넣기 탭엔 없음(12/03)."""
+    tpl = STATIC.parent / "templates"
+    html = (tpl / "_browse.html").read_text(encoding="utf-8")
+    assert 'data-recent-toggle aria-expanded="false" aria-controls="recent"' in html
+    assert '<div id="recent" class="card-list" hidden>' in html
+    assert "recent-toggle" not in (tpl / "index.html").read_text(encoding="utf-8")
     assert "localStorage.setItem('sc.recentOpen'" in JS and "$('recent-live')" in JS
 
 

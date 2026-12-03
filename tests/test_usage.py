@@ -103,7 +103,7 @@ def test_usage_fragment_counts_and_pause(tmp_path):
         jid = c.post("/api/ask", data={"q": "합주 메모 정리해줘", "force": 1}).json()["id"]
         c.get(f"/f/answer/{jid}")
         html = c.get("/f/usage").text
-        assert "오늘 Claude <span class=\"num\">3</span>번" in html and "정리 1 · 검색 1 · 답 1" in html
+        assert "오늘 <span class=\"num\">3</span>번" in html and "정리 1 · 검색 1 · 답 1" in html
         assert "Claude 사용량" in c.get("/").text
 
 
@@ -128,7 +128,7 @@ def test_model_per_task_in_settings(tmp_path):
     st = app.state.store
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         html = c.get("/f/usage").text
-        assert "뜻으로 찾기" in html and "답·비서" in html and html.count('aria-pressed="true"') == 3
+        assert "검색" in html and ">답<" in html and html.count('aria-pressed="true"') == 3
         html = c.post("/api/settings/model", data={"task": "enrich", "model": "sonnet"}).text
         assert st.get_setting("ai_model_enrich") == "sonnet" and app.state.ingest.enricher.model == "sonnet"
         assert 'aria-pressed="true" hx-post="/api/settings/model" hx-vals=\'{"task": "enrich", "model": "sonnet"}\'' in html

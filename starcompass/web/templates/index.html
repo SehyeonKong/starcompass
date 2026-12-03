@@ -19,7 +19,7 @@
 <script src="/static/3d/sc-engine.js?v={{ asset_v }}" defer></script>
 <script src="/static/app.js?v={{ asset_v }}" defer></script>
 </head>
-<body data-tab="add" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}"{% if phone_mode %} class="phone"{% endif %}>
+<body data-tab="find" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}"{% if phone_mode %} class="phone"{% endif %}>
 <div id="stage" class="stage"><canvas id="sky" tabindex="-1" aria-label="내 자료 지도"></canvas></div>
 <div class="scrim" aria-hidden="true"></div>
 
@@ -29,17 +29,14 @@
     <span>STARCOMPASS</span>
   </a>
   <nav class="tabs" role="tablist" aria-label="화면">
-    <button role="tab" id="t-add" data-tab="add" aria-selected="true" aria-controls="p-add">넣기</button>
-    <button role="tab" id="t-find" data-tab="find" aria-selected="false" aria-controls="p-find">검색</button>
+    <button role="tab" id="t-find" data-tab="find" aria-selected="true" aria-controls="p-find">검색</button>
+    <button role="tab" id="t-add" data-tab="add" aria-selected="false" aria-controls="p-add">넣기</button>
     <button role="tab" id="t-map" class="no-phone" data-tab="map" aria-selected="false" aria-controls="p-map">지도</button>
     <button role="tab" id="t-cal" data-tab="cal" aria-selected="false" aria-controls="p-cal">달력</button>
     <button role="tab" id="t-due" data-tab="due" aria-selected="false" aria-controls="p-due">일정<span class="count" id="due-count" {% if not due_n %}hidden{% endif %}>{{ due_n }}</span></button>
     <button role="tab" id="t-check" data-tab="check" aria-selected="false" aria-controls="p-check">확인<span class="count" id="review-count" {% if not check_n %}hidden{% endif %}>{{ check_n }}</span></button>
   </nav>
   <div class="bar-r">
-  <button class="round assist-btn" id="assist-btn" type="button" aria-label="비서 (⌘J)" title="비서 (⌘J)" aria-expanded="false">
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M5.6 8.4c.6.9 1.4 1.3 2.4 1.3s1.8-.4 2.4-1.3"/><path d="M6 6.2h.01M10 6.2h.01" stroke-width="1.8"/></svg>
-  </button>
   <button class="round list-btn no-phone" id="list-btn" type="button" aria-label="목록으로 보기" title="목록으로 보기" aria-expanded="false">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.6" cy="4" r=".7" fill="currentColor" stroke="none"/><circle cx="2.6" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="2.6" cy="12" r=".7" fill="currentColor" stroke="none"/></svg>
   </button>
@@ -50,7 +47,7 @@
 </header>
 
 <main class="panes">
-  <section id="p-add" class="pane" role="tabpanel" aria-labelledby="t-add">
+  <section id="p-add" class="pane" role="tabpanel" aria-labelledby="t-add" hidden>
     <div class="field hero">
       <label for="add-input" class="sr">넣을 것</label>
       <textarea id="add-input" rows="1" placeholder="링크, 메모, 무엇이든" spellcheck="false"></textarea>
@@ -66,14 +63,9 @@
       </button>
     </div>
     <p class="add-more"><button type="button" class="textbtn" id="new-doc">새 문서 쓰기</button></p>
-    <div id="brief" hx-get="/f/brief" hx-trigger="load" hx-swap="innerHTML"></div>
-    <button type="button" class="recent-toggle" id="recent-toggle" aria-expanded="false" aria-controls="recent">
-      <span>최근 넣은 것</span><span class="live" id="recent-live" hidden><i aria-hidden="true"></i><span id="recent-live-t"></span></span><span class="caret" aria-hidden="true">›</span>
-    </button>
-    <div id="recent" class="card-list" hidden hx-get="/f/recent" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
 
-  <section id="p-find" class="pane" role="tabpanel" aria-labelledby="t-find" hidden>
+  <section id="p-find" class="pane" role="tabpanel" aria-labelledby="t-find">
     <div class="field hero">
       <label for="find-input" class="sr">찾을 말</label>
       <button class="scope-chip" id="scope-chip" type="button" title="전체에서 검색" hidden><span id="scope-name"></span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 2l6 6M8 2 2 8"/></svg></button>
@@ -116,35 +108,16 @@
   </section>
 
   <section id="p-due" class="pane" role="tabpanel" aria-labelledby="t-due" hidden>
-    <div id="due" class="card-list scroll" hx-get="/f/due" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
+    <div class="due-scroll scroll" id="due-scroll">
+      <div id="brief" hx-get="/f/brief" hx-trigger="load" hx-swap="innerHTML"></div>
+      <div id="due" class="card-list" hx-get="/f/due" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
+    </div>
   </section>
 
   <section id="p-check" class="pane" role="tabpanel" aria-labelledby="t-check" hidden>
     <div id="review" class="card-list scroll" hx-get="/f/review" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
 </main>
-
-<section id="assist" class="assist" hidden aria-label="비서">
-  <div class="assist-h">
-    <span class="assist-t">비서</span>
-    <button type="button" class="textbtn" hx-post="/api/chat/clear" hx-target="#chat-log" hx-swap="innerHTML">새 대화</button>
-    <button class="round close" id="assist-close" type="button" aria-label="비서 닫기">
-      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-    </button>
-  </div>
-  <div id="chat-log" class="chat-log scroll"></div>
-  <div class="assist-foot">
-    <div class="ask-chips">
-      <button type="button" class="chip" data-say="오늘 뭐부터 하면 돼?">오늘 뭐부터?</button>
-      <button type="button" class="chip" data-say="이번 주 마감이랑 준비할 거 정리해줘">이번 주 정리</button>
-      <button type="button" class="chip" data-say="최근에 넣은 자료 중에 다시 볼 만한 거 알려줘">다시 볼 자료</button>
-    </div>
-    <form id="chat-form" class="chat-form" hx-post="/f/chat" hx-target="#chat-log" hx-swap="beforeend" hx-on::after-request="this.reset()">
-      <label for="chat-input" class="sr">비서에게 묻기</label>
-      <input id="chat-input" name="q" autocomplete="off" placeholder="비서에게 묻기" maxlength="500" required>
-    </form>
-  </div>
-</section>
 
 <aside id="map-list" class="drawer list-panel" hidden aria-label="전체 목록">
   <button class="round close" id="list-close" type="button" aria-label="목록 닫기">
@@ -162,62 +135,70 @@
 </aside>
 
 <div id="gear-pop" class="pop" hidden>
-  <p class="pop-h" id="text-h">글씨</p>
-  <div class="seg" role="group" aria-labelledby="text-h">
-    <button type="button" data-text="m" aria-pressed="{{ 'true' if text_size == 'm' else 'false' }}">보통</button>
-    <button type="button" data-text="l" aria-pressed="{{ 'true' if text_size == 'l' else 'false' }}">크게</button>
-    <button type="button" data-text="xl" aria-pressed="{{ 'true' if text_size == 'xl' else 'false' }}">아주 크게</button>
-  </div>
-  <p class="pop-h" id="shape-h">지도 모양</p>
-  <div class="seg" role="group" aria-labelledby="shape-h">
-    <button type="button" data-shape="stars" aria-pressed="false">별</button>
-    <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
-  </div>
-  <div>
-  <button class="textbtn" id="seed" type="button" {% if counts.total %}hidden{% endif %}>예시 자료 넣어 보기</button>
-  <div class="pop-line" aria-hidden="true"></div>
-  <form id="lms-form" class="lms">
-    <label for="lms-url" class="pop-h">호서대 LMS 달력</label>
-    <input id="lms-url" name="url" type="url" autocomplete="off" placeholder="{{ '연결됨 · 바꾸려면 새 주소' if lms.url else '달력 내보내기 주소' }}">
-    <div class="lms-row">
-      <span id="lms-note" class="fine">{% if lms.last %}{{ lms.last|md }} · {{ lms.note }}{% elif not lms.url %}일주일마다 과제 마감을 가져와요{% endif %}</span>
-      <button class="pill" type="submit">저장</button>
-      <button class="pill" type="button" id="lms-sync" {% if not lms.url %}hidden{% endif %}>지금</button>
+  {# ⚙ 설정(12/04 다시): 칸마다 제목 → 상태 한 줄 + 버튼, 덧말은 작고 흐리게, 긴 목록은 접음 #}
+  <section class="gs inline">
+    <p class="pop-h" id="text-h">글씨</p>
+    <div class="seg" role="group" aria-labelledby="text-h">
+      <button type="button" data-text="m" aria-pressed="{{ 'true' if text_size == 'm' else 'false' }}">보통</button>
+      <button type="button" data-text="l" aria-pressed="{{ 'true' if text_size == 'l' else 'false' }}">크게</button>
+      <button type="button" data-text="xl" aria-pressed="{{ 'true' if text_size == 'xl' else 'false' }}">아주 크게</button>
     </div>
-  </form>
-  <div id="lms-sub">{% include "_lms_sub.html" %}</div>
+  </section>
+  <section class="gs inline">
+    <p class="pop-h" id="shape-h">지도 모양</p>
+    <div class="seg" role="group" aria-labelledby="shape-h">
+      <button type="button" data-shape="stars" aria-pressed="false">별</button>
+      <button type="button" data-shape="solar" aria-pressed="false">태양계</button>
+    </div>
+  </section>
+  <section class="gs seed-gs"><button class="textbtn" id="seed" type="button" {% if counts.total %}hidden{% endif %}>예시 자료 넣어 보기</button></section>
+  <section class="gs">
+    <form id="lms-form" class="lms">
+      <label for="lms-url" class="pop-h">LMS 마감</label>
+      <div class="lms-row">
+        <span id="lms-note" class="fine">{% if lms.last %}{{ lms.last|md }} · {{ lms.note }}{% elif lms.url %}연결됨{% else %}달력 주소를 넣으면 매주 가져와요{% endif %}</span>
+        <button class="pill" type="button" id="lms-sync" {% if not lms.url %}hidden{% endif %}>지금</button>
+      </div>
+      {% if lms.url %}<button class="textbtn small-btn" type="button" data-reveal="lms-url-row">주소 바꾸기</button>{% endif %}
+      <div class="lms-row" id="lms-url-row" {% if lms.url %}hidden{% endif %}>
+        <input id="lms-url" name="url" type="url" autocomplete="off" placeholder="달력 내보내기 주소">
+        <button class="pill" type="submit">저장</button>
+      </div>
+    </form>
+    <div id="lms-sub">{% include "_lms_sub.html" %}</div>
+  </section>
   {% if phone %}
-  <div class="pop-line" aria-hidden="true"></div>
-  <div class="phone" id="phone-box">{% include "_phone.html" %}</div>
+  <section class="gs phone" id="phone-box">{% include "_phone.html" %}</section>
   {% endif %}
   {% if inbox %}
-  <div class="pop-line" aria-hidden="true"></div>
-  <div class="inbox">
+  <section class="gs inbox">
     <p class="pop-h">받은 폴더</p>
-    <p class="fine inbox-path">{{ inbox.path }}</p>
     <div class="lms-row">
-      <span class="fine">{% if inbox.at %}{{ inbox.at|md }} · {{ inbox.n }}개 넣음{% else %}아이폰 단축어·Finder로 넣은 파일을 가져와요{% endif %}</span>
-      <button class="pill" type="button" id="inbox-open">Finder에서 열기</button>
+      <span class="fine">{% if inbox.at %}{{ inbox.at|md }} · {{ inbox.n }}개 넣음{% else %}단축어·Finder로 넣은 파일{% endif %}</span>
+      <button class="pill" type="button" id="inbox-open" title="{{ inbox.path }}">열기</button>
     </div>
-    <p class="fine">안의 ‘비공개’ 폴더에 넣으면 비공개 자료로 들어가요(Claude에 안 보냄)</p>
-  </div>
+    <p class="hint">‘비공개’ 폴더 안은 비공개로 넣어요</p>
+  </section>
   {% endif %}
-  <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">음악 작업 폴더</p>
-  <div id="music" hx-get="/f/music" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
-  <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">Claude 사용량</p>
-  <div id="usage" hx-get="/f/usage" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
-  <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">백업</p>
-  <div id="backup" hx-get="/f/backup" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
-  <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">자동 허용</p>
-  <div id="autoallow" hx-get="/f/autoallow" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
-  <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">뒤에서 하는 일</p>
-  <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
-  </div>
+  <section class="gs">
+    <p class="pop-h">음악 폴더</p>
+    <div id="music" class="gs-body" hx-get="/f/music" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  </section>
+  <section class="gs">
+    <p class="pop-h">Claude 사용량</p>
+    <div id="usage" class="gs-body" hx-get="/f/usage" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  </section>
+  <section class="gs">
+    <p class="pop-h">백업</p>
+    <div id="backup" class="gs-body" hx-get="/f/backup" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  </section>
+  <section class="gs">
+    <p class="pop-h">자동 허용</p>
+    <div id="autoallow" class="gs-body" hx-get="/f/autoallow" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  </section>
+  <section class="gs">
+    <div id="jobs" hx-get="/f/jobs" hx-trigger="click from:#gear" hx-swap="innerHTML">{% include "_jobs.html" %}</div>
+  </section>
 </div>
 
 <button class="round add-cat" id="add-cat" type="button" aria-label="분류 추가·지우기" title="분류 추가·지우기" aria-expanded="false">
@@ -233,7 +214,7 @@
   </select>
   <button class="pill accent" type="submit">만들기</button>
   <div class="pop-line" aria-hidden="true"></div>
-  <p class="pop-h">고치기·지우기 <span class="dim">· 자료는 함께 옮겨져요</span></p>
+  <p class="pop-h">순서·고치기·지우기 <span class="dim">· 자료는 함께 옮겨져요</span></p>
   <div id="cat-list" hx-get="/f/catlist" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
 </form>
 <div id="tip" class="tip" hidden></div>

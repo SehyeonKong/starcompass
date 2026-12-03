@@ -46,12 +46,12 @@ def test_offsite_encrypted_image_and_restore(tmp_path):
 def test_backup_ui_password_once_then_on(tmp_path):
     app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
-        assert "암호 만들기" in c.get("/f/backup").text
+        assert "iCloud 사본 꺼짐" in c.get("/f/backup").text and "/api/backups/password" in c.get("/f/backup").text
         assert c.post("/api/backups/offsite", data={"on": 1}).status_code == 400            # 암호 먼저
         html = c.post("/api/backups/password").text
         assert "다시 보여 주지 않아요" in html and "적어 뒀어요" in html
         html = c.post("/api/backups/offsite", data={"on": 1}).text
-        assert "iCloud 암호 사본" in html and 'class="pw' not in html                         # 다시 안 보여 줌
+        assert "암호 건 사본" in html and 'class="pw' not in html                         # 다시 안 보여 줌
         assert "1개 보관" in c.post("/api/backups/run").text
 
 

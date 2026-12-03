@@ -21,7 +21,7 @@ def test_shell_has_tabs_and_background(client):
 
 def test_save_then_recent_search_drawer(client):
     iid = client.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"}).json()["id"]
-    assert "합주 셋리스트" in client.get("/f/recent").text
+    assert "합주 셋리스트" in client.get("/f/search").text   # 최근 넣은 것: 검색 첫 화면(12/03)
     s = client.get("/f/search", params={"q": "리허설"}).text
     assert "<mark>리허설</mark>" in s and f'data-hits="{iid}"' in s
     d = client.get(f"/f/item/{iid}").text

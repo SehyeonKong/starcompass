@@ -1,4 +1,4 @@
-{% if paused %}<p class="fine warn-line">1시간에 20건이 넘어 자동 처리를 잠깐 멈췄어요. 확인 탭에서 기다려요.</p>{% endif %}
+{% if paused %}<p class="fine warn-line">잠깐 멈춤<small class="sub">1시간에 20건이 넘어 확인 탭에서 기다려요</small></p>{% endif %}
 {% if rules %}
 <ul class="jobs">
   {% for r in rules %}
@@ -10,5 +10,5 @@
   {% endfor %}
 </ul>
 {% else %}
-<p class="fine">없어요. 확인 탭에서 ‘앞으로 자동’을 누르면 같은 종류는 다음부터 바로 반영돼요.</p>
+<p class="fine">없음<small class="sub">확인 탭에서 ‘앞으로 자동’을 누르면 생겨요</small></p>
 {% endif %}

@@ -186,7 +186,7 @@ def test_assistant_pages(tmp_path):
         app.state.tick()
         assert nf.sent and any("마감" in s[0] for s in nf.sent)       # 1분마다 도는 일: 알림
         page = c.get("/").text
-        assert 'id="assist-btn"' in page and 'id="brief"' in page
+        assert 'id="assist-btn"' not in page and 'id="brief"' in page   # 비서 버튼은 뺌(12/04, 검색창 묻기로 충분)
 
 
 def test_done_events_are_marked_for_claude(env):

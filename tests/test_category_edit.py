@@ -97,7 +97,7 @@ def test_reorder_tops_and_subs_then_revert(tmp_path):
         assert names() == ["업무", "생활", "음악", "공부", "개발", "기타"]
         assert [x["name"] for x in c.get("/api/graph").json()["categories"]] == names()     # 지도 궤도 순서도
         html = c.get("/f/catlist").text
-        assert 'name="pos"' in html and 'data-act="order"' in html and "(궤도 순서)" in html
+        assert 'data-cat-move=' in html and 'aria-label="기타 위로"' in html and 'data-act="order"' not in html   # ↑↓(12/04), 기타도 옮김
         sub = st.sub_id("업무", "발표 자료")
         c.post(f"/api/categories/{sub}/order", data={"pos": 0})
         assert [s["name"] for s in st.tree()[0]["subs"]][0] == "발표 자료"
