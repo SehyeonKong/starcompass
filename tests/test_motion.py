@@ -64,10 +64,12 @@ def test_recent_list_is_folded_behind_a_button(client=None):
     assert "localStorage.setItem('sc.recentOpen'" in JS and "$('recent-live')" in JS
 
 
-def test_saved_text_flies_away_like_asteroids():
-    """메모를 넣으면 글자가 점이 되어 날아감(그게 '저장됨' 표시), 움직임 줄이기면 안 함·비공개는 알림 유지."""
+def test_saved_text_scatters_into_starlight():
+    """메모를 넣으면 글자가 작은 별이 되어 하늘로 퍼져 스며듦(12/03 사용자 선택, 그게 '저장됨' 표시),
+    움직임 줄이기면 안 함·비공개는 알림 유지."""
     assert "var flew = flyText(add);" in JS
     assert "if (locked() || !flew) toast(" in JS
     assert "prefers-reduced-motion: reduce)').matches) return false;" in JS
-    for sel in (".fly-layer", ".fly-g", ".fly-dot", "textarea.launching::placeholder"):
+    assert "STAR_TEMPS" in JS and "function meteor" not in JS          # 별 색 온도, 유성은 뺌
+    for sel in (".fly-layer", ".fly-canvas", "textarea.launching::placeholder"):
         assert sel in CSS, sel
