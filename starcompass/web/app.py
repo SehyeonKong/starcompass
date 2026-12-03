@@ -46,6 +46,7 @@ from ..outbound import GuardedAnswerer, Outbound
 from ..smart_search import SmartSearch, Superseded, wants_claude
 from ..autoallow import ACTION_LABEL, AutoAllow
 from ..subproposals import SubProposals
+from ..music import Music, Probe, spotlight_finder
 from ..usage import Budget, ClaudeActivity, VersionCheck, make_hold
 from ..workqueue import P_NEW, P_REDO, P_RETRY, WorkQueue
 from ..store import Store
@@ -66,6 +67,11 @@ ACTIVE_TYPES = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml
 # (사용자 결정 12/02 — Tailscale 사설망이라 내 기기만 들어옴. PRD D15 갱신).
 def is_phone(host: str | None) -> bool:
     return (host or "").split(":")[0] not in DEFAULT_HOSTS
+
+
+def same_mac(request) -> bool:
+    """이 맥의 브라우저에서 들어왔나(127.0.0.1·localhost). 폰(Tailscale 주소)에선 '로직에서 열기'·'Finder' 버튼을 숨김."""
+    return not is_phone(request.headers.get("host"))
 
 
 def allowed_hosts() -> list[str]:
@@ -299,9 +305,19 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             jobs.append(Job("redo_rule", "예전 자료 다시 정리", lambda: (f"{n}개 넣음" if (n := queue.redo_rule_items()) else None),
                             every=3600, show=False))
         jobs.append(Job("claude_recheck", "Claude 확인 다시", lambda: job_claude() if vcheck.problem() else None, every=3600, show=False))
+    # 음악 작업 폴더·곡 카드(v0.2, SRS §6.10): 로직·음원은 복사하지 않고 연결. 시험에선 Spotlight·iCloud 받기·Claude 끔
+    outside = background and not quiet
+    from ..inbox import icloud_download
+    music = Music(store, clock, ingest.files_dir, probe=Probe(ocr=ocr), finder=spotlight_finder if outside else None,
+                  downloader=icloud_download if outside else None, runner=ingest.enricher.runner if claude_on and outside else None,
+                  on_call=lambda c: store.record_ai_call(clock.now(), c.get("task", "group_files"), c.get("model"), "bg", c.get("sec"),
+                                                         c.get("usage"), c.get("cost")))
+    ingest.on_linked = music.refresh
+    jobs.append(Job("music", "음악 작업 폴더", music.scan_all, every=60, show=lambda: bool(music.folders())))
     # 자동 허용(FR-G7~9): 제안이 생길 때 켜진 규칙이 있으면 바로(1시간 20건 넘으면 멈춤)
     autoallow = AutoAllow(store, clock, {"add_event": lambda pid: (deadlines.approve(pid), phone_kick()),
-                                         "create_subcategory": lambda pid: (subs.approve(pid), sync_rules())}, notifier)
+                                         "create_subcategory": lambda pid: (subs.approve(pid), sync_rules()),
+                                         "group_song": music.approve, "attach_to_song": music.approve}, notifier)
     store.on_proposal = autoallow.on_proposal
     sched = Scheduler(store, clock, jobs)
     app_tick = sched.tick
@@ -319,6 +335,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
     in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background and not quiet else None)
     inbox = Inbox(in_dir, ingest, clock) if in_dir else None
+
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -395,7 +412,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="스타컴퍼스 프로토타입", docs_url=None, redoc_url=None, lifespan=lifespan)
-    app.state.store, app.state.ingest, app.state.inbox = store, ingest, inbox
+    app.state.store, app.state.ingest, app.state.inbox, app.state.music = store, ingest, inbox, music
     app.state.tick = app_tick
     app.state.sched = sched
     app.state.queue = queue
@@ -465,7 +482,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def check_count(rows=None) -> int:
         rows = check_list() if rows is None else rows
         waiting = 1 if phone and phone.lms_waiting() else 0      # 'LMS 마감을 아이폰에 넣을까요' 카드
-        return store.counts()["review"] + waiting + len(subs.pending()) + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+        return store.counts()["review"] + waiting + len(subs.pending()) + len(music.pending()) + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
 
     def ctx(request: Request, **kw):
         tree = store.tree()
@@ -688,14 +705,16 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def review(request: Request):
         items = store.list(limit=100, review=True, light=True)
         return tpl.TemplateResponse(request, "_review.html", ctx(request, items=items, dl=check_list(), info=store.review_info([i["id"] for i in items]),
-                                                                 subs=subs.pending(), to_phone=phone.lms_waiting() if phone else []))
+                                                                 subs=subs.pending(), songs=music.pending(),
+                                                                 to_phone=phone.lms_waiting() if phone else []))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
     def item_fragment(request: Request, iid: int):
         it = store.get(iid)
         if not it:
             return HTMLResponse('<p class="muted pad">지워진 자료예요.</p>')
-        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it))
+        media = music.view(iid) if it["kind"] == "linked" else None
+        return tpl.TemplateResponse(request, "_item.html", ctx(request, it=it, media=media, here=same_mac(request)))
 
     @app.get("/f/sub/{sub_id}", response_class=HTMLResponse)
     def sub_fragment(request: Request, sub_id: int):
@@ -801,6 +820,12 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             except ValueError as e:
                 raise HTTPException(400, str(e))
         p = store.get_proposal(pid)
+        if p and p["action"] in ("group_song", "attach_to_song"):     # 곡 카드: 묶기·붙이기(한 op)
+            try:
+                music.approve(pid)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
         if p and p["action"] == "create_subcategory":     # 새 소분류: 만들고 자료를 옮김(한 op)
             try:
                 subs.approve(pid)
@@ -868,7 +893,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/proposals/{pid}/no", response_class=HTMLResponse)
     def proposal_no(pid: int):
         p = store.get_proposal(pid)
-        (subs.dismiss if p and p["action"] == "create_subcategory" else deadlines.dismiss)(pid)
+        act = p["action"] if p else ""
+        (subs.dismiss if act == "create_subcategory" else music.dismiss if act in ("group_song", "attach_to_song") else deadlines.dismiss)(pid)
         return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
 
     @app.post("/events/{eid}/done", response_class=HTMLResponse)
@@ -1050,15 +1076,132 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             raise HTTPException(404)
         if it["kind"] == "link":
             return RedirectResponse(it["source_url"])
+        if it["kind"] == "linked":           # 연결 파일: 재생할 수 있는 음원·영상만(로직 패키지는 '로직에서 열기')
+            return RedirectResponse(f"/items/{iid}/media")
         if not it["file_path"] or not os.path.exists(it["file_path"]):
             raise HTTPException(404, "원본 파일이 없어요")
         return FileResponse(it["file_path"], filename=it["file_name"], media_type=it["mime"], headers=file_headers(it["mime"]),
                             content_disposition_type="attachment" if download else "inline")
 
+    # ---------- 음악: 연결 파일·곡 카드 (v0.2, SRS §6.10) ----------
+    @app.get("/items/{iid}/media")
+    def media(iid: int):
+        """음원·영상 재생(범위 요청 됨: 앞뒤로 건너뛰기). 맥에 있는 원본 → 없으면 보관한 작은 사본."""
+        got = music.media_file(iid)
+        if not got:
+            raise HTTPException(404, "맥에 내려와 있지 않아요")
+        return FileResponse(got[0], media_type=got[1], headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/f/media/{iid}", response_class=HTMLResponse)
+    def media_fragment(request: Request, iid: int):
+        waiting = music.poll(iid)
+        v = music.view(iid)
+        if not v:
+            return HTMLResponse("")
+        return tpl.TemplateResponse(request, "_media.html", ctx(request, iid=iid, m=v, waiting=waiting))
+
+    @app.post("/items/{iid}/fetch", response_class=HTMLResponse)
+    def media_fetch(request: Request, iid: int):
+        """iCloud에만 있는 음원: 받기를 부탁하고, 받는 동안 3초마다 다시 봄."""
+        waiting = music.fetch(iid)
+        v = music.view(iid)
+        if not v:
+            raise HTTPException(404)
+        return tpl.TemplateResponse(request, "_media.html", ctx(request, iid=iid, m=v, waiting=waiting))
+
+    @app.post("/items/{iid}/open")
+    def open_in_app(request: Request, iid: int):
+        """로직에서 열기(이 맥에서 접속했을 때만). iCloud에만 있으면 맥이 받아서 엶."""
+        if not same_mac(request):
+            raise HTTPException(403, "이 맥에서만 열 수 있어요")
+        row = music.link_row(iid)
+        if not row or not os.path.exists(row["path"]):
+            raise HTTPException(404, "원본이 없어요")
+        subprocess.run(["open", row["path"]], check=False, timeout=10)
+        return {"ok": True}
+
+    @app.get("/f/song/{cid}", response_class=HTMLResponse)
+    def song_fragment(request: Request, cid: int):
+        s = music.song(cid)
+        if not s:
+            return HTMLResponse('<p class="muted pad">풀린 곡 카드예요.</p>')
+        return tpl.TemplateResponse(request, "_song.html", ctx(request, s=s, here=same_mac(request)))
+
+    @app.post("/songs/{cid}/rename", response_class=HTMLResponse)
+    def song_rename(request: Request, cid: int, title: str = Form(...)):
+        try:
+            music.rename_song(cid, title)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        r = song_fragment(request, cid)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/songs/{cid}/remove", response_class=HTMLResponse)
+    def song_remove(cid: int):
+        music.remove_song(cid)
+        op = store.ops(limit=1)
+        return HTMLResponse('<p class="muted pad">곡 카드를 풀었어요. 자료는 그대로예요.</p>',
+                            headers={"HX-Trigger": json.dumps({"sc-changed": True, "sc-toast": {"text": "곡 카드를 풀었어요", "op": op[0]["id"] if op else None}})})
+
+    @app.get("/f/music", response_class=HTMLResponse)
+    def music_fragment(request: Request):
+        last = music.last()
+        return tpl.TemplateResponse(request, "_music.html", ctx(request, folders=music.folders(), keep=music.keep_copies(),
+                                                                songs=music.songs(), last=last))
+
+    @app.post("/api/music/folders", response_class=HTMLResponse)
+    def music_add_folder(request: Request, path: str = Form(...)):
+        try:
+            music.add_folder(path)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        bg(music.scan_all)
+        return music_fragment(request)
+
+    @app.post("/api/music/folders/{fid}/delete", response_class=HTMLResponse)
+    def music_remove_folder(request: Request, fid: int):
+        music.remove_folder(fid)
+        return music_fragment(request)
+
+    @app.post("/api/music/keep", response_class=HTMLResponse)
+    def music_keep(request: Request, on: int = Form(1)):
+        store.set_setting("music_keep", "1" if on else "0")
+        return music_fragment(request)
+
+    @app.post("/api/music/scan", response_class=HTMLResponse)
+    def music_scan(request: Request):
+        note = music.scan_all()
+        r = music_fragment(request)
+        r.headers["HX-Trigger"] = "sc-changed"
+        return r
+
+    @app.post("/api/link")
+    def link_file(path: str = Form(...)):
+        """Finder 빠른 동작 '스타컴퍼스에 연결'(단축어가 경로만 보냄). 홈 폴더 안 음악 파일만."""
+        p = os.path.realpath(os.path.expanduser(path.strip()))
+        home = os.path.realpath(os.path.expanduser("~")) + os.sep
+        if not p.startswith(home):
+            raise HTTPException(400, "내 홈 폴더 안 파일만 연결할 수 있어요")
+        try:
+            iid = music.link(p, channel="finder")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        music.propose()
+        return {"id": iid}
+
     @app.post("/items/{iid}/reveal")
-    def reveal(iid: int):
-        """파일 위치: Finder에서 그 파일을 골라 보여 줌(맥에서 도는 프로토타입 전용). 스타컴퍼스 파일 폴더 안만."""
+    def reveal(request: Request, iid: int):
+        """파일 위치: Finder에서 그 파일을 골라 보여 줌(맥에서 도는 프로토타입 전용). 스타컴퍼스 파일 폴더 안 + 연결 파일."""
         it = store.get(iid)
+        row = music.link_row(iid) if it and it["kind"] == "linked" else None
+        if row:
+            if not same_mac(request):
+                raise HTTPException(403, "이 맥에서만 열 수 있어요")
+            if not os.path.exists(row["path"]):
+                raise HTTPException(404, "원본 파일이 없어요")
+            subprocess.run(["open", "-R", row["path"]], check=False, timeout=10)
+            return {"ok": True}
         files_root = os.path.realpath(ingest.files_dir) + os.sep
         if not it or not it["file_path"] or not os.path.realpath(it["file_path"]).startswith(files_root) or not os.path.exists(it["file_path"]):
             raise HTTPException(404, "원본 파일이 없어요")

@@ -108,6 +108,8 @@ def type_code(kind: str, file_name: str | None) -> str:
         return "memo"
     if kind == KIND_DOC:
         return "doc"
+    if kind == "linked":          # 연결한 음악 작업 파일(고리 있는 점)
+        return "song"
     if file_name and any(file_name.lower().endswith(e) for e in IMAGE_EXTS):
         return "photo"
     return "doc"

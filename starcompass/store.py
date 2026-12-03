@@ -119,6 +119,9 @@ TRACKED = {
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
     "items": ("items", ("private", "deleted_at")),
+    # 곡 카드(music.py가 표를 만듦): 승인으로 만든 카드·붙인 자료는 op 하나로 되돌림
+    "collections": ("collections", ("type", "title", "note_md", "song_key", "created_at", "deleted_at")),
+    "collection_members": ("collection_members", ("collection_id", "item_id", "role", "version_label", "added_at")),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
     "override": ("field_overrides", "item_id", "value"),
@@ -168,6 +171,10 @@ def _label(db, r) -> str:
     if ent == "events":
         t = db.execute("SELECT title FROM events WHERE id = ?", (eid,)).fetchone()
         return f"일정 ‘{(t[0] if t else str(eid))[:30]}’" + ("" if f == "*" else f" {what}")
+    if ent in ("collections", "collection_members"):
+        cid = eid if ent == "collections" else (db.execute("SELECT collection_id FROM collection_members WHERE id = ?", (eid,)).fetchone() or [None])[0]
+        t = db.execute("SELECT title FROM collections WHERE id = ?", (cid,)).fetchone() if cid else None
+        return f"곡 카드 ‘{(t[0] if t else str(eid))[:30]}’"
     if ent == "categories":
         d = _dec(r["before"]) if r["before"] else _dec(r["after"])
         if not isinstance(d, dict):

@@ -198,6 +198,9 @@
   </div>
   {% endif %}
   <div class="pop-line" aria-hidden="true"></div>
+  <p class="pop-h">음악 작업 폴더</p>
+  <div id="music" hx-get="/f/music" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
+  <div class="pop-line" aria-hidden="true"></div>
   <p class="pop-h">Claude 사용량</p>
   <div id="usage" hx-get="/f/usage" hx-trigger="click from:#gear" hx-swap="innerHTML"></div>
   <div class="pop-line" aria-hidden="true"></div>

@@ -1,0 +1,29 @@
+{% if folders %}
+<ul class="mf-list">
+  {% for f in folders %}
+  <li class="lms-row">
+    <span class="fine mf-path" title="{{ f.path }}">{{ f.shown }} · <span class="num">{{ f.n }}</span>개</span>
+    <button class="pill" type="button" hx-post="/api/music/folders/{{ f.id }}/delete" hx-target="#music" title="감시만 멈춰요(연결한 자료는 그대로)">빼기</button>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p class="fine">로직 프로젝트·음원이 있는 폴더를 지정하면 복사하지 않고 연결해요</p>{% endif %}
+<form class="lms-row" hx-post="/api/music/folders" hx-target="#music">
+  <label for="mf-path" class="sr">음악 작업 폴더 경로</label>
+  <input id="mf-path" name="path" placeholder="~/Desktop/디어도트 작업물" autocomplete="off" required>
+  <button class="pill" type="submit">추가</button>
+</form>
+<div class="lms-row">
+  <span class="fine">30MB 이하 mp3·m4a 사본 보관 · {{ '켜짐' if keep else '꺼짐' }}</span>
+  <button class="pill" type="button" hx-post="/api/music/keep" hx-vals='{"on": {{ 0 if keep else 1 }}}' hx-target="#music">{{ '끄기' if keep else '켜기' }}</button>
+</div>
+{% if folders %}
+<div class="lms-row">
+  <span class="fine">{% if last.at %}{{ last.at|md }} 훑음{% if last.note %} · 마지막 변화: {{ last.note }}{% endif %}{% else %}1분마다 훑어요{% endif %}</span>
+  <button class="pill" type="button" hx-post="/api/music/scan" hx-target="#music">지금 훑기</button>
+</div>
+{% endif %}
+{% if songs %}
+<p class="fine">곡 카드 <span class="num">{{ songs|length }}</span>개</p>
+<div class="chips">{% for c in songs %}<button type="button" class="chip" data-song="{{ c.id }}">{{ c.title }} <span class="dim num">{{ c.n }}</span></button>{% endfor %}</div>
+{% endif %}

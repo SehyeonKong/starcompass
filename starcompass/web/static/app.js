@@ -434,6 +434,8 @@
   document.addEventListener('click', function (e) {
     var evb = e.target.closest('[data-event]');
     if (evb && !e.target.closest('#calbox')) { openEventDrawer(evb.getAttribute('data-event')); return; }
+    var sg = e.target.closest('[data-song]');   // 곡 카드(음악 작업 파일 묶음)
+    if (sg) { openSongDrawer(sg.getAttribute('data-song')); return; }
     var it = e.target.closest('[data-item]');
     if (it) {
       var id = Number(it.getAttribute('data-item')), fs = it.getAttribute('data-from-sub');
@@ -499,6 +501,11 @@
       setTimeout(function () { var i = $('ev-text'); if (i) i.focus(); }, 120);
     }).catch(function (e2) { toast(e2.message); });
   });
+  function openSongDrawer(id) {
+    fromSub = null; $('drawer-back').hidden = true;
+    appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open');
+    htmx.ajax('GET', '/f/song/' + id, { target: '#drawer-body', swap: 'innerHTML' });
+  }
   function openEventDrawer(id) {
     fromSub = null; $('drawer-back').hidden = true;
     appear($('drawer')); drawerFresh = true; body.classList.add('drawer-open');

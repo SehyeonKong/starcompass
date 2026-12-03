@@ -1,13 +1,13 @@
 {% set tc = type_code(it.kind, it.file_name) %}
 {% set ext = (it.file_name.rsplit('.', 1)[-1]|upper) if it.file_name and '.' in it.file_name else '' %}
 {% set host = (it.source_url.split('/')[2] if it.source_url and it.source_url.count('/') >= 2 else '')|replace('www.', '') %}
-{% set can_ask = not it.private and (it.text or it.note) %}
+{% set can_ask = not it.private and (it.text or it.note) and not media %}
 {% set title_n = (it.title or '').strip() %}
 {% set raw_body = (it.text or '').strip() %}
 {% set parts = raw_body.split('\n', 1) %}
 {% set body_txt = (parts[1] if parts|length > 1 else '').strip() if parts[0].lstrip('#').strip() == title_n else raw_body %}
 {% set show_txt = body_txt if body_txt and body_txt != title_n else (it.summary or '').lstrip('#').strip() %}
-{% set opener = it.kind == 'link' or it.file_path %}
+{% set opener = (it.kind == 'link' or it.file_path) and not media %}
 <article class="sheet it" data-item-id="{{ it.id }}">
   <div class="it-head">
     <p class="crumb">
@@ -37,6 +37,24 @@
 
     {% if it.file_path and tc == 'photo' %}<img class="sheet-photo" src="/items/{{ it.id }}/original" alt="">
     {% elif it.file_path and it.kind == 'link' and (it.mime or '').startswith('image/') %}<img class="sheet-photo" src="/items/{{ it.id }}/cover" alt="">{% endif %}
+
+    {% if media %}
+    {% if media.missing %}<p class="notice"><span>원본 없음 · 옮겨진 곳도 못 찾았어요{% if media.kept %} · 보관한 사본은 들을 수 있어요{% endif %}</span></p>{% endif %}
+    {% if media.facts %}<p class="facts media-facts">{% for k, v in media.facts %}<span>{{ k }} <span class="num">{{ v }}</span></span>{% endfor %}</p>{% endif %}
+    {% if media.song %}<p class="song-link"><span class="dim">곡 카드</span> <button type="button" class="textbtn link" data-song="{{ media.song.id }}">{{ media.song.title }}</button></p>{% endif %}
+    {% with iid=it.id, m=media, waiting=False %}{% include "_media.html" %}{% endwith %}
+    {% if media.tracks %}<details class="opt phrases"><summary class="opt-k">편곡 화면 글자 <span class="dim">{{ media.tracks|length }}</span></summary>
+      <div class="chips">{% for t in media.tracks %}<span>{{ t }}</span>{% endfor %}</div></details>{% endif %}
+    {% if media.audio_files %}<details class="opt phrases"><summary class="opt-k">녹음 파일 <span class="dim">{{ media.audio_files|length }}</span></summary>
+      <div class="chips">{% for t in media.audio_files %}<span>{{ t }}</span>{% endfor %}</div></details>{% endif %}
+    <p class="fine media-path" title="{{ media.path }}">{{ media.shown }}</p>
+    {% if here and media.exists %}
+    <div class="it-foot">
+      {% if media.project %}<button class="btn-main" type="button" hx-post="/items/{{ it.id }}/open" hx-swap="none">로직에서 열기</button>{% endif %}
+      <button class="btn-sub" type="button" hx-post="/items/{{ it.id }}/reveal" hx-swap="none">Finder에서 보기</button>
+    </div>
+    {% endif %}
+    {% endif %}
 
     {% if it.stale %}
     <form class="notice stale" hx-post="/items/{{ it.id }}/fresh" hx-target="#drawer-body">
@@ -71,7 +89,7 @@
       <div class="read-txt">{% for part in it.text.split('\f') %}{% if part.strip() %}<h4 class="loc-h" id="loc-{{ loop.index0 }}">{{ it.locs[loop.index0] if loop.index0 < it.locs|length else loop.index }}</h4>{{ part|mdtext }}{% endif %}{% endfor %}</div>
       <button type="button" class="read-more" data-more hidden>더 보기</button>
     </div>
-    {% elif show_txt %}
+    {% elif show_txt and not media %}
     <div class="read" data-clamp>
       <div class="read-txt">{{ show_txt|mdtext }}</div>
       <button type="button" class="read-more" data-more hidden>더 보기</button>

@@ -50,6 +50,7 @@ class Ingest:
     on_enriched: Callable | None = None      # (iid, Enrichment) 정리가 끝난 뒤(새 소분류 제안 모으기)
     run: Callable = lambda fn, *a: fn(*a)   # 앱에서는 뒤 일꾼 스레드, 시험에서는 바로 실행
     after: Callable | None = None           # 정리가 끝난 뒤(예: 기한 찾기)
+    on_linked: Callable | None = None       # 연결 파일 다시 읽기(music.Music.refresh)
 
     # ---- 받기 (접수와 처리를 나눔: 받는 즉시 저장하고, 정리는 뒤에서) ----
     def add_text(self, text: str, as_note: bool = False, private: bool = False, channel: str = "input") -> int:
@@ -152,6 +153,10 @@ class Ingest:
         """ai=False면 글 꺼내기·색인만 하고 AI는 pending으로 둠(큐가 멈춤·한도·예산으로 미룰 때)."""
         it = self.store.get(iid)
         if not it:
+            return
+        if it["kind"] == "linked":          # 연결 파일(음악): 내용은 music.Music이 읽음(Claude 정리 없음)
+            if self.on_linked:
+                self.on_linked(iid)
             return
         now = self.clock.now
         if it["extract_state"] == PENDING:
@@ -333,9 +338,10 @@ class Ingest:
         root = os.path.realpath(self.files_dir) + os.sep
         if path and os.path.realpath(path).startswith(root) and os.path.isfile(path):
             os.remove(path)
-        insta = os.path.join(self.files_dir, "insta", str(iid))
-        if os.path.isdir(insta) and not os.path.islink(insta) and os.path.realpath(insta).startswith(root):
-            shutil.rmtree(insta)
+        for sub in ("insta", "music"):        # 인스타 사진 · 작은 음원 사본(files/music/<id>). 연결한 원본은 건드리지 않음
+            d = os.path.join(self.files_dir, sub, str(iid))
+            if os.path.isdir(d) and not os.path.islink(d) and os.path.realpath(d).startswith(root):
+                shutil.rmtree(d)
 
 
 # ---------------- 찾기 ----------------

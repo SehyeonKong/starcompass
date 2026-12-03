@@ -45,6 +45,19 @@
   </div>
 </div>
 {% endfor %}
+{% for p in songs %}
+<div class="sub-ask song-ask">
+  {% if p.action == 'group_song' %}<p class="sub-ask-h">곡 카드 <b>{{ p.payload.title }}</b>로 묶을까요?</p>
+  {% else %}<p class="sub-ask-h">곡 카드 <b>{{ p.payload.title }}</b>에 붙일까요?</p>{% endif %}
+  <ul class="song-ask-list">{% for m in p.payload.members[:8] %}<li><button type="button" class="textbtn" data-item="{{ m.item_id }}">{{ m.name }}</button></li>{% endfor %}
+    {% if p.payload.members|length > 8 %}<li class="dim">외 {{ p.payload.members|length - 8 }}개</li>{% endif %}</ul>
+  <div class="phone-ask-row">
+    <span class="fine">{{ p.source }}</span>
+    <button class="pill" type="button" hx-post="/proposals/{{ p.id }}/no" hx-swap="none">안 묶기</button>
+    <button class="pill accent" type="button" hx-post="/proposals/{{ p.id }}/ok" hx-swap="none">{{ '묶기' if p.action == 'group_song' else '붙이기' }}</button>
+  </div>
+</div>
+{% endfor %}
 {% if items %}
 {% for it in items %}
 {% set inf = info.get(it.id, {}) %}
