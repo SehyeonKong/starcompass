@@ -870,7 +870,8 @@ class Music:
 
     def _propose_group(self, title: str, key: str, rows: list[dict], now: float, source: str = "음악 폴더") -> int:
         pid = self.store.add_proposal("group_song", dict(title=title, key=key, members=self._members(rows)), now,
-                                      dedupe_key=f"song:{key}:{','.join(str(r['item_id']) for r in rows)}", source=source)
+                                      dedupe_key="song:" + ",".join(str(i) for i in sorted(r["item_id"] for r in rows)),   # 같은 파일 묶음이면 이름이 달라도 한 번만
+                                      source=source)
         return 1 if pid else 0
 
     def _propose_attach(self, song: dict, rows: list[dict], now: float, source: str = "음악 폴더") -> int:

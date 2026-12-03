@@ -363,3 +363,13 @@ def test_scan_skips_when_already_running(env, mus, band):
     finally:
         mus._busy.release()
     assert "7개 연결" in mus.scan_all()
+
+
+def test_same_files_with_other_title_are_proposed_once(env, mus, band):
+    mus.add_folder(str(band))
+    mus.scan_all()
+    rows = [r for r in mus._links().values() if "Heart Attack" in r["path"]]
+    before = len(mus.pending())
+    assert mus._propose_group("하트 어택", "하트 어택", rows, env["clock"].now(), source="Claude") == 0
+    assert mus._propose_group("Heart Attack", "heart attack", list(reversed(rows)), env["clock"].now()) == 0
+    assert len(mus.pending()) == before
