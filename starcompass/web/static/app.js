@@ -30,7 +30,7 @@
       $('t-' + t).setAttribute('aria-selected', String(t === tab));
       $('p-' + t).hidden = t !== tab;
     });
-    if (!opts.keepHash) history.replaceState(null, '', tab === 'add' ? '/' : '#' + tab);
+    if (!opts.keepHash) history.replaceState(null, '', tab === 'find' ? '/' : '#' + tab);   // 첫 화면 = 검색(12/03 사용자 결정)
     if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
     if (tab === 'find') {   // 다른 탭에 있는 동안 자료가 바뀌었으면 '최근 넣은 것'·결과를 새로
       if (!$('results').dataset.loaded) runSearch(''); else if (findStale) runSearch(lastQ, browseView);
@@ -936,7 +936,7 @@
     if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
     syncShape();
     var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
-    show(TABS.indexOf(h) >= 0 ? h : 'add', { keepHash: true });
+    show(TABS.indexOf(h) >= 0 ? h : 'find', { keepHash: true });
     loadGraph(false).then(function () { if (m) openDrawer(Number(m[1])); });
     poll();
   }
