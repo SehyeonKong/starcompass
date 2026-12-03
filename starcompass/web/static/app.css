@@ -74,12 +74,12 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 .recent-toggle[aria-expanded="true"] .caret { transform: rotate(90deg); }
 #recent { margin-top: 10px; }
 #recent:not([hidden]) { animation: unfold var(--t-calm) var(--ease); }
-/* 넣은 글자가 소행성처럼 날아감(app.js flyText, 12/02 사용자 요청): 글자 → 작은 점 → 하늘 너머로 */
+/* 넣은 글 → 유성(app.js flyText·meteor, 12/03 사용자 선택): 글자 → 한 점으로 빨려 듦 → 꼬리 남기며 하늘을 가로질러 타 없어짐 */
 .fly-layer { position: fixed; inset: 0; z-index: 19; pointer-events: none; overflow: hidden; }
 .fly-g { position: absolute; white-space: pre; will-change: transform; }
 .fly-ch { display: block; will-change: opacity; }
 .fly-dot { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--t1); opacity: 0; will-change: opacity; }
-.fly-dot.gold { background: var(--accent); }
+.fly-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .field textarea.launching::placeholder { color: transparent; }
 .textbtn { border: 0; background: transparent; padding: 0; color: var(--t2); cursor: pointer; font-size: calc(13px * var(--fs)); }
 .textbtn:hover { color: var(--t1); }
