@@ -272,7 +272,8 @@
     // 순서는 분류 순서(+ 팝업 '고치기 → 번째로 옮기기', 12/03) 그대로 고정. 예전엔 자료 수로 매번 다시 정렬해서
     // 자료 하나만 늘어도 행성이 궤도를 바꾸고 고리·모양이 옮겨 다녔음(12/02 사용자 '행성 위치가 조정됨')
     var order = M.cats.slice();
-    var ringed = order[Math.min(4, order.length - 1)];   // 고리는 늘 같은 자리(소행성대 바깥 둘째) 행성에
+    // 고리는 공부 행성에(12/03 사용자: 순서를 바꿔도 공부에). 공부가 없으면(이름을 바꿨으면) 소행성대 바깥 첫 행성에
+    var ringed = order.find(function (c) { return c.name === '공부'; }) || order[Math.min(3, order.length - 1)];
     M.cats.forEach(function (c) {
       var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
