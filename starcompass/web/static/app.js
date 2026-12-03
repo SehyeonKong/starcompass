@@ -626,12 +626,13 @@
     e.preventDefault();
     var form = ab.closest('.cl-edit'), id = form.dataset.catForm, act = ab.dataset.act, fd = new FormData();
     if (act === 'rename') fd.append('name', form.querySelector('[name="name"]').value);
+    if (act === 'hint') fd.append('hint', form.querySelector('[name="hint"]').value);
     if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
     if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
     fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
     }).then(function (d) {
-      toast({ rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+      toast({ hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
             d.op_id ? { label: '되돌리기', run: function () {
               fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
             } } : null);

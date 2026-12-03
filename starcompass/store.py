@@ -115,7 +115,7 @@ ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 # 이력에 남기는 칸: 사용자에게 뜻이 있는 것만(아이폰 사본 표시·updated_at 같은 살림 칸은 뺌)
 TRACKED = {
     "events": ("events", ("title", "start_at", "end_at", "all_day", "location", "note_md", "kind", "item_id", "deleted_at", "done_at")),
-    "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color")),
+    "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color", "hint")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
     "items": ("items", ("private", "deleted_at")),
@@ -230,8 +230,11 @@ class Store:
                     for si, sub in enumerate(cat.subs):
                         db.execute("INSERT INTO categories(parent_id, name, sort) VALUES(?, ?, ?)", (cid, sub.name, si))
             # 대분류 색 번호: 한 번 정하면 그대로(다른 분류를 지워도 색이 밀리지 않게). 예전 DB는 지금 보이는 순서대로
-            if "color" not in {r[1] for r in db.execute("PRAGMA table_info(categories)")}:
+            ccols = {r[1] for r in db.execute("PRAGMA table_info(categories)")}
+            if "color" not in ccols:
                 db.execute("ALTER TABLE categories ADD COLUMN color INTEGER")
+            if "hint" not in ccols:   # 분류 설명(12/03): Claude가 분류를 고를 때 보는 '무엇이 들어가나'·대분류 정리 기준
+                db.execute("ALTER TABLE categories ADD COLUMN hint TEXT")
             tops = db.execute("SELECT id, color FROM categories WHERE parent_id IS NULL ORDER BY sort, id").fetchall()
             used = {r["color"] for r in tops if r["color"] is not None}
             for i, r in enumerate(tops):
@@ -309,12 +312,12 @@ class Store:
         with self.conn() as db:
             rows = db.execute("SELECT * FROM categories ORDER BY sort, id").fetchall()
             counts = {r["sub_id"]: r["n"] for r in db.execute("SELECT sub_id, COUNT(*) n FROM item_view GROUP BY sub_id")}
-        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", subs=[])
+        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", hint=r["hint"] or "", subs=[])
                 for r in rows if r["parent_id"] is None]
         by_id = {c["id"]: c for c in cats}
         for r in rows:
             if r["parent_id"] is not None and r["parent_id"] in by_id:
-                by_id[r["parent_id"]]["subs"].append(dict(id=r["id"], name=r["name"], count=counts.get(r["id"], 0)))
+                by_id[r["parent_id"]]["subs"].append(dict(id=r["id"], name=r["name"], count=counts.get(r["id"], 0), hint=r["hint"] or ""))
         for c in cats:
             c["count"] = sum(s["count"] for s in c["subs"])
         return cats
@@ -449,6 +452,30 @@ class Store:
         for iid in items:
             self.reindex(iid)        # 색인의 분류 경로
         return dict(id=cid, name=name, op_id=op["id"])
+
+    def set_category_hint(self, cid: int, hint: str, now: float) -> dict:
+        """분류 설명(12/03): 소분류는 '무엇이 들어가나'(예: 치매 어르신 돌봄 앱·도어락), 대분류는 정리 기준(예: 소분류 = 프로젝트 이름).
+        Claude 정리가 분류 목록과 함께 봄. 빈 글이면 지움. 되돌리기 가능"""
+        hint = " ".join((hint or "").split())
+        if len(hint) > 80:
+            raise ValueError("설명은 80자까지예요")
+        with self.conn() as db:
+            row = self._cat(db, cid)
+        with self.op("user", "category_hint", f"분류 설명: {row['name']}", now=now) as op, self.conn() as db:
+            self._change(db, "categories", cid, "hint", hint or None)
+            op["meta"] = dict(id=cid)
+        return dict(id=cid, hint=hint, op_id=op["id"])
+
+    def hints(self) -> dict[tuple[str, str], str]:
+        """분류 설명: (대분류, 소분류) → 설명, 대분류 자체는 (대분류, '')."""
+        out = {}
+        for c in self.tree():
+            if c["hint"]:
+                out[(c["name"], "")] = c["hint"]
+            for sb in c["subs"]:
+                if sb["hint"]:
+                    out[(c["name"], sb["name"])] = sb["hint"]
+        return out
 
     def move_category(self, cid: int, parent_id: int, now: float) -> dict:
         """소분류를 다른 대분류로(대분류는 옮기지 않음: 2단계를 넘지 않게)."""

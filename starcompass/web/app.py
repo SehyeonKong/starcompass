@@ -102,7 +102,7 @@ def make_enricher(store: Store, clock, data_dir: str):
         store.record_ai_call(clock.now(), c["task"], c.get("model"), "bg", c.get("sec"), c.get("usage"), c.get("cost"))
     today = lambda: _dt.fromtimestamp(clock.now()).strftime("%Y-%m-%d (%a)")   # noqa: E731
     runner = GuardedRunner(ClaudeJsonRunner(os.path.join(data_dir, "ai")), Outbound(store))   # 비밀값 가리기·비공개 검사
-    return ClaudeEnricher(runner, lambda: Spec(store.pairs(), store.top_tags()),
+    return ClaudeEnricher(runner, lambda: Spec(store.pairs(), store.top_tags(), store.hints()),
                           model=store.get_setting("ai_model_enrich", "haiku"), today=today, on_call=on_call)
 
 
@@ -1439,9 +1439,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 for sb in c["subs"]:
                     others = [x for x in c["subs"] if x["id"] != sb["id"]]
                     dest = next((x for x in others if x["name"] == "모음"), others[0])
-                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False,
+                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"],
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
-            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs))
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"]))
         tree = store.tree()
         tops = [dict(id=c["id"], name=c["name"]) for c in tree]
         allsubs = [dict(id=sb["id"], label=f"{c['name']} › {sb['name']}", parent=c["id"]) for c in tree for sb in c["subs"]]
@@ -1462,6 +1462,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/categories/{cid}/move")
     def cat_move(cid: int, parent_id: int = Form(...)):
         return cat_edit(store.move_category, cid, parent_id)
+
+    @app.post("/api/categories/{cid}/hint")
+    def cat_hint(cid: int, hint: str = Form("")):
+        return cat_edit(store.set_category_hint, cid, hint)
 
     @app.post("/api/categories/{cid}/merge")
     def cat_merge(cid: int, into: int = Form(...)):
