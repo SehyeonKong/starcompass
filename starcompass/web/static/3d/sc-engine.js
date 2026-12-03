@@ -269,10 +269,11 @@
     var r = rng(29);
     // 행성은 작게 (크면 촌스러움): 해보다 확실히 작고, 자료가 많아도 천천히만 커짐
     M.cats.forEach(function (c) { c.body = 0.8 + 0.5 * Math.log10(c.items.length + 1); });
-    // 순서는 분류 순서 그대로 고정: 기본 분류 → 내가 만든 분류(만든 순서). 예전엔 자료 수로 매번 다시 정렬해서
+    // 순서는 분류 순서(+ 팝업 '고치기 → 번째로 옮기기', 12/03) 그대로 고정. 예전엔 자료 수로 매번 다시 정렬해서
     // 자료 하나만 늘어도 행성이 궤도를 바꾸고 고리·모양이 옮겨 다녔음(12/02 사용자 '행성 위치가 조정됨')
-    var order = M.cats.filter(function (c) { return !c.user; }).concat(M.cats.filter(function (c) { return c.user; }));
-    var ringed = order[Math.min(4, order.length - 1)];   // 고리는 늘 같은 자리(소행성대 바깥 둘째) 행성에
+    var order = M.cats.slice();
+    // 고리는 공부 행성에(12/03 사용자: 순서를 바꿔도 공부에). 공부가 없으면(이름을 바꿨으면) 소행성대 바깥 첫 행성에
+    var ringed = order.find(function (c) { return c.name === '공부'; }) || order[Math.min(3, order.length - 1)];
     M.cats.forEach(function (c) {
       var rc = c.id != null ? rng(hstr('c' + c.id)) : r;
       c.ring = c === ringed ? { a: c.body * 1.45, b: c.body * 2.3 } : null;
@@ -289,7 +290,7 @@
       c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * rc());
       c.center = new T.Vector3();
     });
-    var R = 10, prev = null;
+    var R = 14, prev = null;   // 해 ~ 첫 행성 간격(12/03 사용자: 업무까지 조금 더 멀게, 10 → 14)
     order.forEach(function (c, k) {
       if (!prev) R += c.sysR;
       else if (k === 3) {   // 가운데쯤에 소행성대 (장식)

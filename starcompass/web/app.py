@@ -1433,15 +1433,17 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def cat_list(request: Request):
         """+ 팝업 아래 분류 목록: 지우면 자료가 어디로 가는지 함께."""
         groups = []
-        for c in store.tree():
+        cats = store.tree()
+        for ci, c in enumerate(cats):
             subs = []
             if len(c["subs"]) > 1:   # 소분류가 '모음' 하나뿐이면 대분류로 지우면 됨
-                for sb in c["subs"]:
+                for si, sb in enumerate(c["subs"]):
                     others = [x for x in c["subs"] if x["id"] != sb["id"]]
                     dest = next((x for x in others if x["name"] == "모음"), others[0])
-                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"],
+                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"], pos=si, npos=len(c["subs"]),
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
-            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"]))
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"],
+                               pos=ci, npos=len(cats)))
         tree = store.tree()
         tops = [dict(id=c["id"], name=c["name"]) for c in tree]
         allsubs = [dict(id=sb["id"], label=f"{c['name']} › {sb['name']}", parent=c["id"]) for c in tree for sb in c["subs"]]
@@ -1466,6 +1468,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/categories/{cid}/hint")
     def cat_hint(cid: int, hint: str = Form("")):
         return cat_edit(store.set_category_hint, cid, hint)
+
+    @app.post("/api/categories/{cid}/order")
+    def cat_order(cid: int, pos: int = Form(...)):
+        return cat_edit(store.place_category, cid, pos)
 
     @app.post("/api/categories/{cid}/merge")
     def cat_merge(cid: int, into: int = Form(...)):
