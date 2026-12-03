@@ -761,8 +761,8 @@
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
-    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist')) return;   // 제 스크롤이 있는 곳은 그대로
-    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll');
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist, #p-add')) return;   // 제 스크롤이 있는 곳은 그대로
+    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll') || $('p-' + body.dataset.tab);   // 넣기 탭은 칸 자체가 스크롤(12/03)
     if (!sc || sc.scrollHeight <= sc.clientHeight) return;
     sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
     e.preventDefault();
