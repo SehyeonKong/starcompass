@@ -138,8 +138,10 @@ def test_ics_file_drop_imports_events(app_env):
 
 
 def test_item_deadline_becomes_proposal_then_event(app_env):
+    """직접 쓴 메모가 아닌 자료(여기선 .txt 파일)는 확인 탭 제안 → 승인하면 달력."""
     c, _ = app_env
-    iid = c.post("/api/text", data={"text": "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 금요일 오후 2시"}).json()["id"]
+    body = "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 금요일 오후 2시".encode()
+    iid = c.post("/api/files", files=[("files", ("소켓 과제 정리.txt", body, "text/plain"))]).json()["ids"][0]
     page = c.get("/f/review").text
     assert "과제 마감" in page and "D-8" in page and "다음 회의" in page and "D-2" in page
     props = c.app.state.store.proposals()
@@ -252,7 +254,47 @@ def test_document_files_use_claude_dates_not_rules():
     assert d.from_claude(1, en) == 1
     _, pl, source = st.props[0]
     assert pl["title"] == "최종 보고서 제출" and pl["day"] == "2026-12-10" and pl["start"] == "18:00" and source == "Claude가 찾은 기한"
-    memo = dict(deck, kind="note", file_name=None, text="과제 마감 12/3")                         # 직접 쓴 글은 규칙 그대로
+    memo = dict(deck, kind="link", file_name=None, text="과제 마감 12/3")                         # 링크·글은 규칙 그대로
     st2 = _DocStore(memo)
     d2 = Deadlines(st2, FakeClock(NOW))
     assert d2.scan(1) == 1 and d2.from_claude(1, en) == 0
+
+
+def test_memo_deadline_goes_straight_to_calendar_with_undo(app_env):
+    """넣기에 직접 쓴 메모: '다음주까지'·'내일까지'도 알아듣고, 승인 없이 바로 달력 + 알림의 [되돌리기] 한 번에 취소, 다시 안 넣음."""
+    c, _ = app_env      # 2026-11-25(수)
+    st = c.app.state.store
+    r = c.post("/api/text", data={"text": "다음주까지 발표 준비하기\n내일까지 과제 하기"}).json()
+    assert sorted((e["title"], e["day"]) for e in r["events"]) == [("과제 하기", "2026-11-26"), ("발표 준비하기", "2026-12-04")]
+    assert r["op"] and st.proposals() == []
+    ev = st.deadlines(NOW, NOW + 30 * 86400)
+    assert sorted(e["title"] for e in ev) == ["과제 하기", "발표 준비하기"] and all(e["item_id"] == r["id"] for e in ev)
+    assert "발표 준비하기" in c.get("/f/review").text                 # 확인 탭 D-day 목록에
+    from starcompass.services import Deadlines
+    d = Deadlines(st, FakeClock(NOW))
+    assert d.scan(r["id"]) == 0 and len(st.deadlines(NOW, NOW + 30 * 86400)) == 2     # 정리 뒤 훑기가 또 넣지 않음
+    c.post(f"/api/ops/{r['op']}/revert")
+    assert st.deadlines(NOW, NOW + 30 * 86400) == []
+    assert d.scan(r["id"]) == 0 and st.deadlines(NOW, NOW + 30 * 86400) == []          # 되돌린 건 다시 안 넣음
+    plain = c.post("/api/text", data={"text": "오늘 점심 맛있었다"}).json()
+    assert plain["events"] == [] and plain["op"] is None
+    secret = c.post("/api/text", data={"text": "다음주까지 비밀 일 하기", "private": 1}).json()
+    assert secret["events"] == []
+
+
+@pytest.mark.parametrize("text,day", [
+    ("이번주 금요일까지 보고서 쓰기", "2026-11-27"), ("이번주까지 정리하기", "2026-11-27"), ("다음 주까지 발표 준비", "2026-12-04"),
+    ("주말까지 방 청소", "2026-11-29"), ("월말까지 정산", "2026-11-30"), ("다음달 5일까지 등록금 내기", "2026-12-05"),
+    ("3일 안에 답장하기", "2026-11-28"), ("모레까지 책 반납", "2026-11-27"), ("다음주 수요일까지 신청서 내기", "2026-12-02"),
+])
+def test_memo_period_words(text, day):
+    from starcompass.deadlines import find_mentions
+    today = datetime.fromtimestamp(NOW).date()
+    assert [str(m.day) for m in find_mentions("", text, today, today)] == [day]
+
+
+def test_period_words_do_not_fire_without_deadline_word():
+    from starcompass.deadlines import find_mentions
+    today = datetime.fromtimestamp(NOW).date()
+    assert find_mentions("", "오늘날 기술 발표 동향", today, today) == []
+    assert find_mentions("", "다음 주에 만나서 얘기", today, today) == []

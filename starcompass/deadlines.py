@@ -10,7 +10,7 @@ from datetime import date
 
 from .quickdate import parse_quick
 
-DEADLINE = ("마감", "제출", "기한", "까지", "due", "deadline", "만료", "납부", "결제일", "신청")
+DEADLINE = ("마감", "제출", "기한", "까지", "due", "deadline", "만료", "납부", "결제일", "신청", "안에", "이내", "내로", "중으로")
 APPOINT = ("약속", "회의", "미팅", "면접", "시험", "발표", "공연", "합주", "리허설", "예약", "진료", "모임", "세미나", "행사", "수업")
 
 

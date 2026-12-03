@@ -336,6 +336,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         """스타컴퍼스에서 일정이 바뀌면 곧바로 아이폰에도(1분마다 기다리지 않고)."""
         if phone and phone.on():
             phone_wake.set()
+    deadlines.on_added = phone_kick         # 메모 속 기한을 바로 넣었을 때도 아이폰에
 
     # 받은 폴더(아이폰 단축어·Finder) — 시험에선 inbox_dir를 직접 줌, 앱에선 iCloud Drive/스타컴퍼스/받은 폴더
     in_dir = inbox_dir or os.environ.get("STARCOMPASS_INBOX") or (default_inbox_dir() if background and not quiet else None)
@@ -1230,7 +1231,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             iid, dup = ingest.save_text(text, as_note=bool(as_note), private=bool(private))
         except ValueError as e:
             raise HTTPException(400, str(e))
-        return {"id": iid, "dup": dup}
+        r = None if dup else deadlines.memo(iid)       # 메모 속 기한은 바로 달력에 → 알림에 [되돌리기]
+        return {"id": iid, "dup": dup, "events": [dict(title=e["title"], day=e["day"]) for e in r["events"]] if r else [],
+                "op": r["op"] if r else None}
 
     @app.post("/api/docs")
     def new_doc(title: str = Form(""), body: str = Form(""), private: int = Form(0)):

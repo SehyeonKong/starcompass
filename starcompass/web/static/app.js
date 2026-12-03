@@ -69,7 +69,14 @@
       var flew = flyText(add);   // 넣은 글자가 소행성처럼 날아감(정리가 끝나면 지도에서 자기 행성으로 들어옴)
       add.value = ''; grow(add);
       pendingFly.push(d.id);
-      if (locked() || !flew) toast(locked() ? '비공개로 저장됨' : '저장됨');
+      if (d.events && d.events.length) {   // 메모 속 기한은 바로 달력에(12/03 사용자 결정) → 틀렸으면 한 번에 되돌리기
+        toast('달력에 넣었어요 · ' + d.events.map(function (e) { return e.title + ' ' + Number(e.day.slice(5, 7)) + '/' + Number(e.day.slice(8)); }).join(', '),
+          { label: '되돌리기', run: function () {
+            fetch('/api/ops/' + d.op + '/revert', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (x) {
+              toast(x.detail || '달력에서 뺐어요'); changed();
+            });
+          } });
+      } else if (locked() || !flew) toast(locked() ? '비공개로 저장됨' : '저장됨');
       changed();
     }).catch(function (e) { toast(e.message); });
   }

@@ -1,14 +1,16 @@
 """유스케이스: 넣기(→ 꺼내기 → 분류 → 색인), 찾기, 3D 구조 데이터."""
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .domain import (DEFAULT_TREE, DONE, FAILED, KIND_DOC, KIND_FILE, KIND_LINK, KIND_NOTE, PENDING, SKIPPED,
@@ -767,12 +769,57 @@ class Deadlines:
     """자료에서 찾은 기한·약속 → 확인 탭 제안 → 승인하면 달력에(D-day 표시)."""
     store: Store
     clock: Clock
+    on_added: Callable | None = None         # 달력에 바로 넣은 뒤(아이폰 달력 맞추기)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def scan(self, iid: int) -> int:
         it = self.store.get(iid)
         if not it or it["private"] or is_document(it):
             return 0      # 비공개는 건드리지 않음 · 문서 파일은 from_claude로만
+        if it["kind"] == KIND_NOTE:
+            r = self.memo(iid)
+            return len(r["events"]) if r and r["new"] else 0
         return self.propose(iid, self.candidates(it, it["text"] or it["note"] or ""))
+
+    def memo(self, iid: int) -> dict | None:
+        """넣기에 직접 쓴 메모: 찾은 기한을 승인 없이 바로 달력에(사용자 결정 12/03). 한 op라 알림의 [되돌리기] 한 번에 취소.
+        메모마다 한 번만 넣고 결과를 기억 → 넣기 요청과 정리 뒤 훑기 중 누가 먼저 불러도 같은 결과(events·op), 되돌린 뒤에도 다시 안 넣음.
+        new = 이번 호출에서 넣었는지."""
+        it = self.store.get(iid)
+        if not it or it["private"] or it["kind"] != KIND_NOTE:
+            return None
+        key = f"memo_deadline:{iid}"
+        with self._lock:
+            if (done := self.store.get_setting(key)):
+                return dict(json.loads(done), new=False)
+            res = dict(events=[], op=None)
+            if not any(p["item_id"] == iid for p in self.store.proposals()):      # 예전 방식(제안)으로 이미 올라간 메모는 그대로
+                found = self.candidates(it, it["text"] or it["note"] or "")
+                if found:
+                    names = ", ".join(c["title"] for c in found)
+                    with self.store.op("user", "memo_deadline", f"메모 기한 달력에: {names[:40]}", now=self.clock.now(),
+                                       meta=dict(item=iid)) as op:
+                        for c in found:
+                            self._add_event(c, iid)
+                    res = dict(events=[dict(title=c["title"], day=c["day"], start=c["start"]) for c in found], op=op["id"])
+            self.store.set_setting(key, json.dumps(res, ensure_ascii=False))
+        if res["events"] and self.on_added:
+            try:
+                self.on_added()
+            except Exception:
+                import logging
+                logging.getLogger("starcompass").exception("메모 기한 뒤 작업 실패")
+        return dict(res, new=True)
+
+    def _add_event(self, pl: dict, item_id: int | None) -> int:
+        q_day = _date.fromisoformat(pl["day"])
+        if pl.get("start"):
+            hh, mm = (int(x) for x in pl["start"].split(":"))
+            s = _dt(q_day.year, q_day.month, q_day.day, hh, mm); e = s + _td(hours=1); all_day = False
+        else:
+            s = _dt(q_day.year, q_day.month, q_day.day); e = s + _td(days=1); all_day = True
+        return self.store.add_event(pl["title"], s.timestamp(), e.timestamp(), all_day, self.clock.now(),
+                                    kind=pl.get("kind", "event"), provider="local", item_id=item_id)
 
     def from_claude(self, iid: int, en) -> int:
         """문서 파일: Claude 정리가 찾은 날짜(정확한 YYYY-MM-DD만, 지난 것 뺌) → 확인 탭 제안."""
@@ -822,15 +869,8 @@ class Deadlines:
         if not p or p["status"] != "pending":
             return None
         pl = p["payload"]
-        q_day = _date.fromisoformat(pl["day"])
-        if pl.get("start"):
-            hh, mm = (int(x) for x in pl["start"].split(":"))
-            s = _dt(q_day.year, q_day.month, q_day.day, hh, mm); e = s + _td(hours=1); all_day = False
-        else:
-            s = _dt(q_day.year, q_day.month, q_day.day); e = s + _td(days=1); all_day = True
         with self.store.op("user", "proposal_approve", f"승인: {pl['title'][:40]}", now=self.clock.now(), proposal_id=pid):
-            eid = self.store.add_event(pl["title"], s.timestamp(), e.timestamp(), all_day, self.clock.now(),
-                                       kind=pl.get("kind", "event"), provider="local", item_id=p["item_id"])
+            eid = self._add_event(pl, p["item_id"])
             self.store.resolve_proposal(pid, "approved", self.clock.now())
         return eid
 
