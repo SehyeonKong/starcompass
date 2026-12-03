@@ -579,6 +579,14 @@ class Music:
             same = [p for p in same if (fingerprint(p) or (None,))[0] == size]
         if len(same) == 1:
             return same[0]
+        # 이름을 바꾼 것: 이름만 바꾸면 크기·수정 시각(패키지는 안의 파일)이 그대로 → 감시 폴더에 새로 보인 것 중 하나뿐이면 그것
+        if row["size"] is not None and row["mtime"]:
+            twins = [p for p in new if ext_of(p) == ext_of(path) and (fp := fingerprint(p))
+                     and fp[0] == row["size"] and abs(fp[1] - row["mtime"]) <= 1]
+            if len(twins) > 1 and row["quick_hash"]:
+                twins = [p for p in twins if quick_hash(p) == row["quick_hash"]]
+            if len(twins) == 1:
+                return twins[0]
         if self.finder:
             try:
                 hits = [p for p in self.finder(name, size) if p != path and os.path.exists(p) and not self._known(p)]
@@ -597,7 +605,14 @@ class Music:
         with self.store.conn() as db:
             db.execute("UPDATE linked_files SET path = ?, folder_id = ?, missing_since = NULL WHERE item_id = ?", (new, folder_id, iid))
             db.execute("UPDATE contents SET file_path = ?, file_name = ? WHERE item_id = ?", (new, nfc(os.path.basename(new.rstrip(os.sep))), iid))
+            title = (db.execute("SELECT title FROM contents WHERE item_id = ?", (iid,)).fetchone() or [None])[0]
+        if display_name(new) != display_name(old) and title == display_name(old):
+            # 파일 이름을 따라온 제목만 바꿈(직접 고친 제목은 따로 저장돼 있어 그대로 보임). 이력에 남아 되돌릴 수 있음
+            with self.store.op("system", "file_rename", f"파일 이름 바뀜: {display_name(old)[:30]} → {display_name(new)[:30]}",
+                               now=self.clock.now()), self.store.conn() as db:
+                self.store._change(db, "content", iid, "title", display_name(new))
         self.refresh(iid)
+        self.store.reindex(iid)
 
     def _set_link(self, iid: int, **cols) -> None:
         with self.store.conn() as db:

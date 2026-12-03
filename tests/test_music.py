@@ -390,3 +390,22 @@ def test_approving_one_closes_duplicate_title_proposal(env, mus, band):
     assert [c["title"] for c in mus.songs()].count("Heart Attack") == 1 and "하트 어택" not in [c["title"] for c in mus.songs()]
     with pytest.raises(ValueError):
         mus.approve(dup["id"])
+
+
+def test_rename_keeps_item_and_title_follows(env, mus, band):
+    """맥에서 이름 바꾸기 → 같은 자료(곡 카드 그대로)가 따라가고, 자동 제목만 새 이름으로. 직접 고친 제목은 그대로."""
+    mus.add_folder(str(band))
+    mus.scan_all()
+    byt = {it["title"]: it["id"] for it in env["store"].list(limit=50)}
+    a, b, logic = byt["존 기타 톤"], byt["Heart Attack_first1"], byt["망각"]
+    env["ingest"].set_title(b, "하트어택 첫 녹음")
+    os.rename(band / "존 기타 톤.mp3", band / "존 기타 톤 최종.mp3")
+    os.rename(band / "Heart Attack_first1.mp3", band / "HA_take1.mp3")
+    os.rename(band / "망각.logicx", band / "망각 완성.logicx")
+    assert "3개 옮겨진 곳" in mus.scan_all()
+    titles = {it["id"]: it["title"] for it in env["store"].list(limit=50)}
+    assert len(titles) == 7                                   # 새 자료가 생기지 않음
+    assert titles[a] == "존 기타 톤 최종" and titles[logic] == "망각 완성"
+    assert titles[b] == "하트어택 첫 녹음"
+    assert mus.link_row(logic)["path"] == str(band / "망각 완성.logicx")
+    assert a in [r["item"]["id"] for r in Search(env["store"]).run("최종")["results"]]
