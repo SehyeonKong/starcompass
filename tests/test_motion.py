@@ -41,7 +41,7 @@ def test_camera_glides():
 
 def test_new_item_reload_continues_old_map():
     """넣은 자료가 정리돼 지도를 다시 그릴 때: 예전 지도를 지우지 않고 그 위에서 이어서(12/02 '뚝 끊긴 뒤 소행성이 들어옴')."""
-    assert "if (!c.working) refreshGraph();" in JS and "mountGraph(true, { carry: true })" in JS
+    assert "if (!wait) refreshGraph();" in JS and "mountGraph(true, { carry: true })" in JS   # 12/03: 내가 넣은 것만 기다림
     assert "follow: old ?" in JS
     assert "clock: { t: t, lastInteract: lastInteract" in ENGINE           # 시계·회전·카메라까지 이어 받음
     assert "if (!firstDrawn && opts.follow) adopt(opts.follow(), true);" in ENGINE
