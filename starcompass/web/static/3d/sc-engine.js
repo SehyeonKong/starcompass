@@ -707,9 +707,9 @@
         var cu = comp.uniforms, st = cu.uStar.value, ready = !!cu.tStar.value;
         cu.uSun.value.set(x, y, r); cu.uFlare.value = amt;
         // 빛 갈라짐 크기를 해 크기에 맞춤(12/03 사용자: 중간 확대 때처럼 — 큰 눈부심 + 짧고 부드러운 줄기, 멀리서도 줄기가 길지 않게).
-        // 텍스처 반 폭 = 해 반지름 × 4.3(화면 높이 0.18~0.6배), 흐림은 밉맵 단계를 bias로(텍스처 칸 기준 1.6~2.1단계)
+        // 텍스처 반 폭 = 해 반지름 × 3.4(화면 높이 0.14~0.5배), 흐림은 밉맵 단계를 bias로(텍스처 칸 기준 1.6~2.1단계)
         var small = clamp((0.14 - r) / 0.1, 0, 1);   // 0 = 중간 확대 이상, 1 = 기본 시점쯤
-        st.x = clamp(r * 4.3, 0.18, 0.6); st.y = ready ? 3600 * (1 + 1.8 * small) : 0;
+        st.x = clamp(r * 3.4, 0.14, 0.5); st.y = ready ? 1700 * (1 + 1.8 * small) : 0;   // 12/03 사용자: 줄기를 더 줄이자 → 짧게·옅게
         st.z = Math.log2(2 * st.x * rtH / SN) + 1.6 + 0.5 * small;
       },
       render: function (t) {
