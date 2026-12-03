@@ -7,7 +7,7 @@
 - 요구사항: [docs/SRS.md](docs/SRS.md) — v0.1 구현 상태는 §7.0
 - 구현 계획: [docs/PLAN.md](docs/PLAN.md) (v0.1 = M0~M5, D01~D44)
 - 성공 기준 점검표: [docs/REGRESSION.md](docs/REGRESSION.md)
-- 설치 뒤 할 것(Claude Code 금지 규칙·비밀값·되살리기): [docs/setup.md](docs/setup.md), 단축어: [docs/shortcut.md](docs/shortcut.md)
+- 설치 뒤 할 것(Claude Code 금지 규칙·비밀값·되살리기): [docs/setup.md](docs/setup.md), 단축어·Finder 우클릭 넣기: [docs/shortcut.md](docs/shortcut.md)
 
 상태(2026-12-03): **v0.1 구현 끝**(M0~M4 + M5 회귀 점검). 사용자 실기기 확인(아이폰 도착 시간·시리·인스타 링크·3D 성능) 뒤 `v0.1.0` 태그. 3D 화면 시안은 `prototypes/3d/`.
 
