@@ -290,7 +290,7 @@
       c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * rc());
       c.center = new T.Vector3();
     });
-    var R = 14, prev = null;   // 해 ~ 첫 행성 간격(12/03 사용자: 업무까지 조금 더 멀게, 10 → 14)
+    var R = 20, prev = null;   // 해 ~ 첫 행성 간격(12/03 사용자: 업무까지 더 멀게, 10 → 14 → 20)
     order.forEach(function (c, k) {
       if (!prev) R += c.sysR;
       else if (k === 3) {   // 가운데쯤에 소행성대 (장식)

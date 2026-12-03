@@ -115,7 +115,7 @@ ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 # 이력에 남기는 칸: 사용자에게 뜻이 있는 것만(아이폰 사본 표시·updated_at 같은 살림 칸은 뺌)
 TRACKED = {
     "events": ("events", ("title", "start_at", "end_at", "all_day", "location", "note_md", "kind", "item_id", "deleted_at", "done_at")),
-    "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color", "hint")),
+    "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color", "hint", "about")),
     "enrichments": ("enrichments", ("category_id",)),
     "proposals": ("proposals", ("status", "resolved_at")),
     "items": ("items", ("private", "deleted_at")),
@@ -235,6 +235,8 @@ class Store:
                 db.execute("ALTER TABLE categories ADD COLUMN color INTEGER")
             if "hint" not in ccols:   # 분류 설명(12/03): Claude가 분류를 고를 때 보는 '무엇이 들어가나'·대분류 정리 기준
                 db.execute("ALTER TABLE categories ADD COLUMN hint TEXT")
+            if "about" not in ccols:   # 소개 카드(12/03): 프로젝트가 무엇인지·진행 단계·다음 할 일·작업 폴더
+                db.execute("ALTER TABLE categories ADD COLUMN about TEXT")
             tops = db.execute("SELECT id, color FROM categories WHERE parent_id IS NULL ORDER BY sort, id").fetchall()
             used = {r["color"] for r in tops if r["color"] is not None}
             for i, r in enumerate(tops):
@@ -312,12 +314,14 @@ class Store:
         with self.conn() as db:
             rows = db.execute("SELECT * FROM categories ORDER BY sort, id").fetchall()
             counts = {r["sub_id"]: r["n"] for r in db.execute("SELECT sub_id, COUNT(*) n FROM item_view GROUP BY sub_id")}
-        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", hint=r["hint"] or "", subs=[])
+        cats = [dict(id=r["id"], name=r["name"], color=r["color"] or 0, user=r["created_by"] == "user", hint=r["hint"] or "",
+                     about=r["about"] or "", subs=[])
                 for r in rows if r["parent_id"] is None]
         by_id = {c["id"]: c for c in cats}
         for r in rows:
             if r["parent_id"] is not None and r["parent_id"] in by_id:
-                by_id[r["parent_id"]]["subs"].append(dict(id=r["id"], name=r["name"], count=counts.get(r["id"], 0), hint=r["hint"] or ""))
+                by_id[r["parent_id"]]["subs"].append(dict(id=r["id"], name=r["name"], count=counts.get(r["id"], 0), hint=r["hint"] or "",
+                                                          about=r["about"] or ""))
         for c in cats:
             c["count"] = sum(s["count"] for s in c["subs"])
         return cats
@@ -465,6 +469,22 @@ class Store:
             self._change(db, "categories", cid, "hint", hint or None)
             op["meta"] = dict(id=cid)
         return dict(id=cid, hint=hint, op_id=op["id"])
+
+    def set_category_about(self, cid: int, about: str, now: float) -> dict:
+        """소개 카드 글(12/03): 소분류를 열면 맨 위에 보임(무엇인지·단계·다음 할 일·폴더). 빈 글이면 지움. 되돌리기 가능"""
+        from .about import clean_about
+        about = clean_about(about)
+        with self.conn() as db:
+            row = self._cat(db, cid)
+        with self.op("user", "category_about", f"분류 소개: {row['name']}", now=now) as op, self.conn() as db:
+            self._change(db, "categories", cid, "about", about or None)
+            op["meta"] = dict(id=cid)
+        return dict(id=cid, about=about, op_id=op["id"])
+
+    def category_about(self, cid: int) -> str:
+        with self.conn() as db:
+            r = db.execute("SELECT about FROM categories WHERE id = ?", (cid,)).fetchone()
+        return (r["about"] or "") if r else ""
 
     def hints(self) -> dict[tuple[str, str], str]:
         """분류 설명: (대분류, 소분류) → 설명, 대분류 자체는 (대분류, '')."""

@@ -638,6 +638,18 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
+  // 복사 단추(소개 카드의 Claude Code 명령 등): 127.0.0.1은 보안 출처라 clipboard가 됨, 안 되면 글을 골라 둠
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-copy]'); if (!b) return;
+    e.preventDefault();
+    var text = b.dataset.copy, done = function () { toast('복사했어요'); };
+    var pick = function () {
+      var code = b.parentNode && b.parentNode.querySelector('code');
+      if (code && window.getSelection) { var rg = document.createRange(); rg.selectNodeContents(code); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rg); }
+      toast('복사가 막혀 있어요 · 골라 둔 글을 직접 복사해 주세요');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, pick); else pick();
+  });
   // 분류 고치기(FR-K2): 이름 바꾸기·합치기·옮기기·순서 → 알림에 되돌리기, 지도·목록 다시 그림
   document.addEventListener('click', function (e) {
     var eb = e.target.closest('[data-cat-edit]');
@@ -654,10 +666,11 @@
     if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
     if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
     if (act === 'order') fd.append('pos', form.querySelector('[name="pos"]').value);
+    if (act === 'about') fd.append('about', form.querySelector('[name="about"]').value);
     fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
     }).then(function (d) {
-      toast({ order: '순서를 바꿨어요', hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+      toast({ about: '소개를 저장했어요', order: '순서를 바꿨어요', hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
             d.op_id ? { label: '되돌리기', run: function () {
               fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
             } } : null);

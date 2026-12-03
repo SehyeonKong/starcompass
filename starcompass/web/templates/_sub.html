@@ -2,6 +2,24 @@
   <p class="crumb"><span>{{ cat }}</span></p>
   <h2 class="sub-title">{{ sub }}</h2>
   <p class="facts"><span>{{ items|length }}</span></p>
+  {% if card %}
+  <div class="proj">
+    {% for p in card.intro %}<p class="proj-intro">{{ p }}</p>{% endfor %}
+    {% if card.stage or card.next %}
+    <dl class="proj-meta">
+      {% if card.stage %}<dt>진행 단계</dt><dd class="proj-stage">{{ card.stage }}</dd>{% endif %}
+      {% if card.next %}<dt>다음 할 일</dt><dd><ol class="proj-next">{% for n in card.next %}<li>{{ n }}</li>{% endfor %}</ol></dd>{% endif %}
+    </dl>
+    {% endif %}
+    {% if card.cc %}
+    <div class="proj-cc">
+      <p class="proj-cc-head">개발은 Claude Code로 해 줘요 <span>터미널에 붙여 넣으면 이 폴더에서 바로 이어 해요</span></p>
+      <div class="proj-cc-row"><code class="mono">{{ card.cc }}</code><button type="button" class="pill" data-copy="{{ card.cc }}">복사</button></div>
+    </div>
+    {% endif %}
+    {% if card.asof %}<p class="proj-asof">{{ card.asof }} 기준</p>{% endif %}
+  </div>
+  {% endif %}
   {% if items %}
   <div class="sub-list">
     {% for it in items %}
