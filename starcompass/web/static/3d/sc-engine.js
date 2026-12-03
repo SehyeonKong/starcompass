@@ -469,17 +469,55 @@
     '  gl_FragColor = vec4(col * glowv * uGain * uAmt, 1.0); }'
   ].join('\n');
   var TRI = 'float tri(vec3 p, vec3 w){ return texture2D(uNoise, p.yz).r * w.x + texture2D(uNoise, p.zx).r * w.y + texture2D(uNoise, p.xy).r * w.z; }';
-  /* 해 표면: 쌀알 무늬(대류) + 가장자리 어둡고 붉게(주연 감광) */
+  /* 해 표면(12/03 디테일): 쌀알 무늬(밝은 알갱이 + 어두운 골, 3D 세포 노이즈로 직접 계산해 확대해도 안 뭉개짐) · 더 큰 얼룩(중·초쌀알)
+     · 흑점(어두운 본영 + 결 있는 반영, 해와 같이 돎) · 가장자리 쪽 흑점 둘레 백반 · 주연 감광(가장자리 어둡고 붉게).
+     밝기는 ACES에서 하얗게 날아가지 않을 만큼만(빨강만 넘치고 초록·파랑으로 무늬가 보임). 화면에서 작으면 잔무늬를 줄여 지글거리지 않게 */
   var SUN_FS = [
-    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain;',
+    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain; uniform float uCells;',
     'varying vec3 vN; varying vec3 vP; varying vec3 vO;', TRI,
+    'vec3 h3(vec3 p){ p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6))); return fract(sin(p) * 43758.5453); }',
+    'vec3 cells(vec3 p, float tm){ vec3 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0, id = 0.0;',
+    '  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {',
+    '    vec3 g = vec3(float(x), float(y), float(z)), h = h3(i + g);',
+    '    vec3 r = g + 0.5 + 0.38 * sin(tm + 6.2831 * h) - f; float d = dot(r, r);',
+    '    if (d < d1) { d2 = d1; d1 = d; id = h.x; } else if (d < d2) { d2 = d; } }',
+    '  return vec3(sqrt(d1), sqrt(d2), id); }',
+    'float spot(vec3 o, vec3 c, float R, inout float pen, inout float fac){',
+    '  vec3 s = normalize(c); float d = length(o - s);',
+    '  fac = max(fac, exp(-pow(d / (R * 3.4), 2.0)));',
+    '  if (d > R * 1.3) return 1.0;',
+    '  vec3 t1 = normalize(cross(s, vec3(0.0, 1.0, 0.0))), t2 = cross(s, t1), q = o - s * dot(o, s);',
+    '  float ang = atan(dot(q, t2), dot(q, t1)) / 6.2831;',
+    '  float fil = texture2D(uNoise, vec2(ang * 11.0, d / R * 0.18)).r;',
+    '  float p = 1.0 - smoothstep(R * 0.82, R * 1.04, d + (fil - 0.5) * R * 0.3);',
+    '  float u = 1.0 - smoothstep(R * 0.36, R * 0.5, d + (fil - 0.5) * R * 0.14);',
+    '  pen = max(pen, p);',
+    '  return mix(1.0, mix(0.6 + 0.26 * fil, 0.12, u), p); }',
     'void main(){ vec3 N = normalize(vN), V = normalize(-vP); float mu = max(dot(N, V), 0.0);',
     '  vec3 o = normalize(vO); vec3 w = pow(abs(o), vec3(4.0)); w /= (w.x + w.y + w.z);',
-    '  float big = tri(o * 2.2 + vec3(uTime * 0.002), w), fine = tri(o * 13.0 - vec3(uTime * 0.006), w);',
-    '  float cells = smoothstep(0.25, 0.8, fine * 0.7 + big * 0.3);',
-    '  float limb = 0.22 + 0.78 * pow(mu, 0.5);',
-    '  vec3 col = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.64, 0.28), pow(mu, 0.5)) * limb * (0.7 + 0.45 * cells) * (1.0 + 0.55 * pow(mu, 3.0));',
-    '  col += vec3(1.0, 0.36, 0.12) * pow(1.0 - mu, 5.0) * 0.9;',
+    '  float GF = 40.0, det = 1.0 - smoothstep(0.12, 0.45, length(fwidth(o)) * GF);',
+    '  float gran = 1.0;',
+    '  if (det > 0.01 && uCells < 0.5) {',   // 절전: 세포 계산(27칸) 대신 가벼운 노이즈 무늬
+    '    gran = mix(1.0, 0.8 + 0.36 * smoothstep(0.25, 0.8, tri(o * 18.0 - vec3(uTime * 0.006), w)), det);',
+    '  } else if (det > 0.01) {',
+    '    vec3 wp = vec3(tri(o * 4.0, w), tri(o * 4.0 + vec3(0.37), w), tri(o * 4.0 + vec3(0.71), w)) - 0.5;',   // 칸 경계를 휘게(벌집처럼 곧지 않게)
+    '    vec3 c = cells(o * GF + wp * 2.2, uTime * 0.03);',
+    '    float lane = smoothstep(0.0, 0.16, c.y - c.x);',          // 가늘고 옅은 골
+    '    float g = (0.84 + 0.3 * c.z) * (1.0 - 0.3 * c.x * c.x) * mix(0.74, 1.0, lane);',
+    '    gran = mix(1.0, g * 1.06, det); }',
+    '  float mott = 0.86 + 0.2 * tri(o * 5.0 + vec3(uTime * 0.001), w) + 0.06 * tri(o * 1.6 - vec3(uTime * 0.0006), w);',
+    '  float pen = 0.0, fac = 0.0, sp = 1.0;',
+    '  sp *= spot(o, vec3(0.62, 0.30, 0.72), 0.075, pen, fac);',
+    '  sp *= spot(o, vec3(0.71, 0.26, 0.65), 0.038, pen, fac);',
+    '  sp *= spot(o, vec3(-0.55, -0.24, 0.80), 0.052, pen, fac);',
+    '  sp *= spot(o, vec3(-0.32, 0.20, -0.93), 0.065, pen, fac);',
+    '  sp *= spot(o, vec3(0.22, -0.30, -0.93), 0.034, pen, fac);',
+    '  float ld = 0.2 + 0.98 * mu - 0.18 * mu * mu;',
+    '  float facul = fac * smoothstep(0.45, 0.8, tri(o * 9.0, w)) * pow(1.0 - mu, 1.3) * 0.8;',
+    '  float I = ld * gran * mott * sp + facul;',
+    '  vec3 col = mix(vec3(1.0, 0.11, 0.02), vec3(1.0, 0.30, 0.075), smoothstep(0.25, 1.05, I)) * I;',
+    '  col = mix(col, vec3(1.0, 0.16, 0.03) * I, pen * 0.4);',
+    '  col += vec3(1.0, 0.16, 0.03) * pow(1.0 - mu, 8.0) * 0.35;',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
   ].join('\n');
   /* 해 둘레 빛: 가장자리에서 매끈하게 줄어드는 세 겹 + 아주 옅은 코로나 줄기. 판 끝에서 정확히 0 */
@@ -492,7 +530,7 @@
     '  float st2 = texture2D(uNoise, vec2(ang * 6.0 - uTime * 0.0008, x * 0.4)).g;',
     '  float streak = smoothstep(0.4, 0.9, st * 0.6 + st2 * 0.4) * exp(-x * 9.0) * 0.16;',
     '  float glow = exp(-x * 34.0) * 0.9 + exp(-x * 10.0) * 0.2 + exp(-x * 3.2) * 0.035;',
-    '  vec3 near = vec3(1.0, 0.8, 0.52), far = vec3(1.0, 0.46, 0.16);',
+    '  vec3 near = vec3(1.0, 0.6, 0.3), far = vec3(1.0, 0.4, 0.13);',   // 해 둘레가 흰 안개처럼 덮지 않게 따뜻하게
     '  vec3 col = mix(far, near, exp(-x * 9.0)) * (glow + streak);',
     '  col *= (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(uR * 0.9, uR * 1.01, r);',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -1065,7 +1103,8 @@
     function addSun(R, withDisk) {
       R = R || 3.8; var k = glow ? 1 : 0;
       sunMesh = new T.Mesh(new T.SphereGeometry(R, 96, 48), new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: SUN_FS,
-        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.5 : 1.35 } } }));
+        extensions: { derivatives: true },   // fwidth: 화면에서 작을 땐 쌀알 무늬를 줄임
+        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.6 : 1.45 }, uCells: { value: Q.qp >= 0.8 ? 1 : 0 } } }));
       decor.add(sunMesh);
       var uR = 0.11, span = R / uR;
       var halo = new T.Mesh(new T.PlaneGeometry(span * 2, span * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: SUNGLOW_FS,
