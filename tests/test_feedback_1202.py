@@ -57,3 +57,21 @@ def test_past_weekly_reviews(tmp_path):
         h1 = c.get("/f/weekly", params={"i": 1}).text
         assert "지지난 주 회고" in h1 and 'aria-label="그 전 주" disabled' in h1
         assert c.get("/f/weekly", params={"i": -1}).text == ""
+
+
+def test_claude_code_prompt_answer_keeps_code_block_whole():
+    """'클로드 코드에 전달해 줄 수 있어?' → 붙여 넣을 프롬프트(``` 블록)로 답하라는 규칙. 블록 안의 ---는 덧붙인 말로 안 자름. 복사 단추."""
+    from starcompass.services import ITEM_SYSTEM
+    from starcompass.web.mdtext import render_md
+    from starcompass.assistant import CHAT_SYSTEM
+    for sysp in (ASK_SYSTEM, ITEM_SYSTEM, CHAT_SYSTEM):
+        assert "클로드 코드에 붙여 넣을 프롬프트" in sysp and "전달할 수 없다는 설명은 하지 말고" in sysp
+    ans = "클로드 코드에 붙여 넣을 프롬프트예요.\n```\nREADME를 읽고 설치해 줘.\n---\n키는 채팅에 쓰지 마.\n```\n---\n- 참고"
+    main, more = split_more(ans)
+    assert "키는 채팅에 쓰지 마." in main and main.endswith("```") and more == "- 참고"
+    h = str(render_md(main))
+    assert 'class="code-box prose"' in h and 'data-copy="README를 읽고 설치해 줘.\n---\n키는 채팅에 쓰지 마."' in h
+    assert 'class="code-box"' in str(render_md("```\nprint(1)\n```"))        # 진짜 코드는 고정폭 그대로
+    h = str(render_md('```\n"따옴표" <b>\n```'))
+    assert 'data-copy="&#34;따옴표&#34; &lt;b&gt;"' in h                       # 속성 안전
+    assert "code-copy" not in str(render_md("```\n아직 오는 중"))             # 다 오기 전엔 단추 없음

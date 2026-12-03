@@ -22,7 +22,9 @@
   var TABS = ['add', 'find', 'map', 'cal', 'due', 'check'];
   function show(tab, opts) {
     opts = opts || {};
+    var prev = body.dataset.tab;
     body.dataset.tab = tab;
+    if (prev && prev !== tab && tab !== 'map' && !$('drawer').hidden) closeDrawer();   // 다른 탭의 창이 남아 화면이 왼쪽으로 쏠리지 않게(지도는 아래에서 닫음)
     if (tab !== 'map' && !$('map-list').hidden) setList(false);
     TABS.forEach(function (t) {
       $('t-' + t).setAttribute('aria-selected', String(t === tab));
