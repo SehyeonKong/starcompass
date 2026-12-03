@@ -57,3 +57,20 @@ def test_cleanup_purges_after_30_days_with_files(app, tmp_path):
         tid = st.trashed()[0]["id"]
         c.post(f"/trash/{tid}/purge")
         assert not st.trashed()
+
+
+def test_trashed_item_is_not_counted_on_check_tab(app):
+    """휴지통 자료의 '분류 확인'은 확인 탭 숫자에서 빠짐(목록엔 이미 안 보임). 되살리면 다시 셈. (12/03 목록은 비었는데 숫자 19)"""
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        iid = c.post("/api/text", data={"text": "합주 셋리스트\n리허설 7시"}).json()["id"]
+        with st.conn() as db:
+            db.execute("INSERT OR REPLACE INTO review_queue(item_id, reason) VALUES(?, '분류가 애매해요')", (iid,))
+        before = c.get("/api/counts").json()
+        assert before["review"] == 1 and before["check"] >= 1
+        c.post(f"/items/{iid}/delete")
+        after = c.get("/api/counts").json()
+        assert after["review"] == 0 and after["check"] == before["check"] - 1
+        assert "합주 셋리스트" not in c.get("/f/review").text
+        c.post(f"/trash/{iid}/restore")
+        assert c.get("/api/counts").json()["review"] == 1
