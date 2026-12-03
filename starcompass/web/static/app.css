@@ -375,6 +375,12 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .ans-body code { padding: 1px 6px; border-radius: 6px; background: var(--raise); font-size: calc(13px * var(--fs)); }
 .ans-body pre { margin: 0 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--raise); overflow-x: auto; }
 .ans-body pre code { padding: 0; background: none; }
+/* 코드 블록 + 복사(클로드 코드에 붙여 넣을 프롬프트 등): 좁은 창에서도 줄을 접어 다 보이게 */
+.code-box { position: relative; margin: 0 0 10px; }
+.code-box pre, .ans-body .code-box pre, .read-txt .code-box pre { margin: 0; padding-right: 64px; white-space: pre-wrap; word-break: break-word; }
+.code-box.prose pre, .code-box.prose code { font-family: inherit; font-size: calc(14px * var(--fs)); line-height: 1.65; }
+.code-box.prose pre { word-break: keep-all; overflow-wrap: anywhere; }   /* 한글은 낱말 단위로 줄바꿈, 긴 링크는 아무 데서나 */
+.code-box .code-copy { position: absolute; top: 8px; right: 8px; height: 26px; padding: 0 10px; font-size: calc(12px * var(--fs)); }
 .cite { margin-left: 2px; font-size: calc(10px * var(--fs)); color: var(--t3); cursor: pointer; }
 .cite:hover { color: var(--accent); }
 .ans-src { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }

@@ -14,6 +14,12 @@ def _inline(s: str) -> str:
     return s
 
 
+def _is_prose(body: str) -> bool:
+    """글 위주 블록(클로드 코드에 줄 한국어 프롬프트): 고정폭 글꼴이면 한글이 벌어져 읽기 힘들어 본문 글꼴로."""
+    chars = [c for c in body if not c.isspace()]
+    return bool(chars) and sum(1 for c in chars if "가" <= c <= "힣") / len(chars) >= 0.2
+
+
 def render_md(text: str) -> Markup:
     out, para, lst, code = [], [], None, None
 
@@ -34,7 +40,10 @@ def render_md(text: str) -> Markup:
             if code is None:
                 flush_para(); close_list(); code = []
             else:
-                out.append("<pre><code>" + str(escape("\n".join(code))) + "</code></pre>"); code = None
+                body = "\n".join(code).strip("\n")
+                out.append(f'<div class="code-box{" prose" if _is_prose(body) else ""}"><pre><code>' + str(escape(body)) + '</code></pre>'
+                           f'<button type="button" class="pill code-copy" data-copy="{escape(body)}">복사</button></div>')
+                code = None
             continue
         if code is not None:
             code.append(raw); continue
