@@ -19,7 +19,7 @@
   var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
 
   /* ---------- 탭 ---------- */
-  var TABS = ['add', 'find', 'map', 'cal', 'check'];
+  var TABS = ['add', 'find', 'map', 'cal', 'due', 'check'];
   function show(tab, opts) {
     opts = opts || {};
     body.dataset.tab = tab;
@@ -32,6 +32,7 @@
     if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
     if (tab === 'find') { if (!$('results').dataset.loaded) runSearch(''); setTimeout(function () { $('find-input').focus(); }, 30); }
     if (tab === 'check' && window.htmx) htmx.ajax('GET', '/f/review', { target: '#review', swap: 'innerHTML' });
+    if (tab === 'due' && window.htmx) htmx.ajax('GET', '/f/due', { target: '#due', swap: 'innerHTML' });
     if (tab === 'cal') loadCal(calState.ym, calState.day);
     if (ctrl) {
       ctrl.setLabels(tab === 'map');   // 배경일 땐 이름표를 숨겨 가운데 글씨와 안 겹치게
@@ -772,7 +773,7 @@
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAssist(!assistOpen()); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
-    if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
+    if ((e.metaKey || e.ctrlKey) && /^[1-6]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
       if (assistOpen()) { setAssist(false); return; }
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
@@ -790,6 +791,7 @@
     clearTimeout(pollT);
     fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
       var rc = $('review-count'); rc.textContent = c.check; rc.hidden = !c.check;
+      var dc = $('due-count'); dc.textContent = c.due || 0; dc.hidden = !c.due;
       var rl = $('recent-live'); rl.hidden = !c.working; $('recent-live-t').textContent = c.working ? '정리 중' + (c.working > 1 ? ' ' + c.working : '') : '';
       if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
       calVersion = c.cal_version;

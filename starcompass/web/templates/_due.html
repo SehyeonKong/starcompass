@@ -1,0 +1,19 @@
+{% if dl %}
+<div class="dl-list">
+{% for d in dl %}
+<div class="dl">
+  <span class="dd {{ d.tone }}">{{ d.label }}</span>
+  <button type="button" class="dl-main" data-event="{{ d.id }}">
+    <span class="dl-title">{{ d.title }}</span>
+    <span class="dl-sub"><span class="num">{{ d.due|md }}</span>{% if d.src %} · {{ d.src }}{% endif %}</span>
+  </button>
+  <form hx-post="/events/{{ d.id }}/done" hx-swap="none"><button class="ok" type="submit" aria-label="끝냄" title="끝냄"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
+</div>
+{% endfor %}
+</div>
+{% else %}
+<div class="nothing big">
+  <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="1"/><path d="M14 8v6.5l4 2.5" fill="none" stroke="#F2C46D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <span>다가오는 마감이 없어요</span>
+</div>
+{% endif %}

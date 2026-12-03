@@ -109,9 +109,11 @@ def test_lms_sync_and_check_tab(app_env):
     c, fetcher = app_env
     r = c.post("/api/lms", data={"url": URL}).json()
     assert r["ok"] and r["added"] == 4 and r["deadlines"] == 2
-    page = c.get("/f/review").text
+    page = c.get("/f/due").text                                       # D-day는 일정 탭(12/03)
     assert "과제 2 마감" in page and "D-3" in page and "dd orange" in page and "LMS" in page
-    assert c.get("/api/counts").json()["check"] >= 1
+    assert "과제 2 마감" not in c.get("/f/review").text                 # 확인 탭엔 정할 것만
+    counts = c.get("/api/counts").json()
+    assert counts["due"] >= 1 and counts["check"] == 0
     # 다시 가져와도 늘지 않음, LMS에서 사라진 앞 일정은 지움
     assert c.post("/api/lms/sync").json()["added"] == 0
     fetcher.pages[URL] = ICS.replace("BEGIN:VEVENT\nUID:1235@learn.hoseo.ac.kr", "BEGIN:VEVENT\nUID:9999@x")
@@ -143,8 +145,9 @@ def test_item_deadline_becomes_proposal_then_event(app_env):
     c, _ = app_env
     body = "소켓 과제 정리\nTCP 에코 서버. 과제 마감 12/3\n다음 회의 11/27 오후 2시\n오늘 발표는 이런 흐름으로 준비했습니다.".encode()
     iid = c.post("/api/files", files=[("files", ("소켓 과제 정리.txt", body, "text/plain"))]).json()["ids"][0]
-    page = c.get("/f/review").text
-    assert "과제 마감" in page and "D-8" in page and "다음 회의" in page and "D-2" in page
+    page = c.get("/f/review").text                                    # 제안은 확인 탭에 D-day 대신 날짜로
+    assert "과제 마감" in page and "12.03" in page and "다음 회의" in page and "11.27" in page and "D-8" not in page
+    assert "오늘 발표" not in page and "발표는" not in page
     props = c.app.state.store.proposals()
     assert len(props) == 2 and all(p["item_id"] == iid for p in props)
     deadline = next(p for p in props if p["payload"]["kind"] == "deadline")
@@ -157,9 +160,10 @@ def test_item_deadline_becomes_proposal_then_event(app_env):
     # 같은 자료를 다시 훑어도 제안이 또 생기지 않음
     from starcompass.services import Deadlines
     assert Deadlines(c.app.state.store, FakeClock(NOW)).scan(iid) == 0
-    # 끝냄 → 확인 탭에서 빠짐
+    assert "과제 마감" in c.get("/f/due").text and "D-8" in c.get("/f/due").text     # 넣은 건 일정 탭에 D-day로
+    # 끝냄 → 일정 탭에서 빠짐
     c.post(f"/events/{ev[0]['id']}/done")
-    assert "과제 마감" not in c.get("/f/review").text
+    assert "과제 마감" not in c.get("/f/due").text
 
 
 def test_private_item_not_scanned(app_env):
@@ -270,7 +274,7 @@ def test_memo_deadline_goes_straight_to_calendar_with_undo(app_env):
     assert r["op"] and st.proposals() == []
     ev = st.deadlines(NOW, NOW + 30 * 86400)
     assert sorted(e["title"] for e in ev) == ["과제 하기", "발표 준비하기"] and all(e["item_id"] == r["id"] for e in ev)
-    assert "발표 준비하기" in c.get("/f/review").text                 # 확인 탭 D-day 목록에
+    assert "발표 준비하기" in c.get("/f/due").text                    # 일정 탭 D-day 목록에
     from starcompass.services import Deadlines
     d = Deadlines(st, FakeClock(NOW))
     assert d.scan(r["id"]) == 0 and len(st.deadlines(NOW, NOW + 30 * 86400)) == 2     # 정리 뒤 훑기가 또 넣지 않음

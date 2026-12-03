@@ -466,8 +466,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     # 127.0.0.1로 바꿔 치는 DNS 리바인딩이면 Host가 그 도메인이라 여기서 막힘(위 Origin 검사만으로는 통과됨)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
 
-    def check_list():
-        """확인 탭 위쪽: 기한 있는 것(제안 + 달력의 마감), 가까운 순. D-day와 색 단계."""
+    # 12/03 사용자: '확인 탭은 딱 확인해야 할 것만, D-day는 일정 탭으로' → 마감(D-day)은 일정 탭, 확인 탭엔 승인할 제안만
+    def proposal_rows():
+        """확인 탭: 자료에서 찾은 날짜 제안(달력에 넣을까요?), 가까운 순."""
         now = clock.now()
         rows = []
         for p in store.proposals():
@@ -478,18 +479,28 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             from datetime import date as _d, datetime as _dtt
             d = _d.fromisoformat(pl["day"])
             due = _dtt(d.year, d.month, d.day, hh, mm).timestamp()
-            rows.append(dict(kind="proposal", id=p["id"], title=pl["title"], due=due, item_id=p["item_id"], src="제안",
-                             ev_kind=pl.get("kind", "event"), **dday(due, now)))
-        for e in store.deadlines(now - 3 * 86400, now + 60 * 86400):
-            rows.append(dict(kind="deadline", id=e["id"], title=e["title"], due=e["start_at"], item_id=e["item_id"],
-                             src={"lms": "LMS", "icloud": "아이폰"}.get(e["provider"], ""), ev_kind="deadline", **dday(e["start_at"], now)))
+            rows.append(dict(kind="proposal", id=p["id"], title=pl["title"], due=due, item_id=p["item_id"],
+                             from_title=pl.get("item_title") or "", ev_kind=pl.get("kind", "event"), **dday(due, now)))
         rows.sort(key=lambda r: r["due"])
         return rows
 
-    def check_count(rows=None) -> int:
-        rows = check_list() if rows is None else rows
+    def due_list():
+        """일정 탭: 달력의 마감(LMS·아이폰·승인한 것), 가까운 순. D-day와 색 단계. 사흘 지난 것까지."""
+        now = clock.now()
+        rows = [dict(kind="deadline", id=e["id"], title=e["title"], due=e["start_at"], item_id=e["item_id"],
+                     src={"lms": "LMS", "icloud": "아이폰"}.get(e["provider"], ""), **dday(e["start_at"], now))
+                for e in store.deadlines(now - 3 * 86400, now + 60 * 86400)]
+        rows.sort(key=lambda r: r["due"])
+        return rows
+
+    def check_count() -> int:
+        """확인 탭 숫자: 사용자가 정해야 하는 것만(분류 확인·날짜 제안·새 소분류·곡 카드·LMS→아이폰)."""
         waiting = 1 if phone and phone.lms_waiting() else 0      # 'LMS 마감을 아이폰에 넣을까요' 카드
-        return store.counts()["review"] + waiting + len(subs.pending()) + len(music.pending()) + sum(1 for r in rows if r["kind"] == "proposal" or r["days"] <= 3)
+        return store.counts()["review"] + waiting + len(subs.pending()) + len(music.pending()) + len(proposal_rows())
+
+    def due_count() -> int:
+        """일정 탭 숫자: 사흘 안(지난 것 포함)에 끝내야 하는 마감."""
+        return sum(1 for r in due_list() if r["days"] <= 3)
 
     def ctx(request: Request, **kw):
         tree = store.tree()
@@ -519,7 +530,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/", response_class=HTMLResponse)
     def shell(request: Request):
         st = lms.status()
-        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), lms=st, lw=lmsw.status(), inbox=inbox_status(),
+        return tpl.TemplateResponse(request, "index.html", ctx(request, prefs=prefs(), check_n=check_count(), due_n=due_count(), lms=st, lw=lmsw.status(), inbox=inbox_status(),
                                                                 text_size=store.get_setting("ui_text", "l"), jobs=job_rows(),
                                                                 phone=phone.state() if phone else None))
 
@@ -711,9 +722,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.get("/f/review", response_class=HTMLResponse)
     def review(request: Request):
         items = store.list(limit=100, review=True, light=True)
-        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=items, dl=check_list(), info=store.review_info([i["id"] for i in items]),
+        return tpl.TemplateResponse(request, "_review.html", ctx(request, items=items, dl=proposal_rows(), info=store.review_info([i["id"] for i in items]),
                                                                  subs=subs.pending(), songs=music.pending(),
                                                                  to_phone=phone.lms_waiting() if phone else []))
+
+    @app.get("/f/due", response_class=HTMLResponse)
+    def due(request: Request):
+        return tpl.TemplateResponse(request, "_due.html", ctx(request, dl=due_list()))
 
     @app.get("/f/item/{iid}", response_class=HTMLResponse)
     def item_fragment(request: Request, iid: int):
@@ -1080,6 +1095,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
             c["working_ids"] = [r[0] for r in db.execute(f"SELECT id FROM items WHERE {busy} ORDER BY id DESC LIMIT 200")]
             c["fresh_working"] = db.execute(f"SELECT COUNT(*) FROM items WHERE {busy} AND created_at > ?", (clock.now() - 180,)).fetchone()[0]
         c["check"] = check_count()
+        c["due"] = due_count()
         return c
 
     @app.get("/items/{iid}/original")
