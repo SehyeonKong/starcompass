@@ -766,14 +766,6 @@ class Store:
             self._change(db, "content", iid, "text", body)
             db.execute("UPDATE items SET ai_state = 'pending', updated_at = ? WHERE id = ?", (now, iid))
 
-    def tag_counts(self, limit: int = 40) -> list[tuple[str, int]]:
-        n: dict[str, int] = {}
-        with self.conn() as db:
-            for (tj,) in db.execute("SELECT tags_json FROM item_view WHERE private = 0"):
-                for t in json.loads(tj or "[]"):
-                    n[t] = n.get(t, 0) + 1
-        return sorted(n.items(), key=lambda x: (-x[1], x[0]))[:limit]
-
     def source_urls(self) -> list[str]:
         """휴지통 밖 링크 자료의 주소(출처 사이트 거르기 목록용)."""
         with self.conn() as db:

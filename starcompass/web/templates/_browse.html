@@ -8,8 +8,11 @@
   <button type="button" class="cat" data-view="cat:{{ c.id }}"><span><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i>{{ c.name }}</span><span class="n">{{ c.count }}</span></button>
   {% endfor %}
 </div>
-{% if tags %}
-<div class="tag-cloud" aria-label="태그 모음">{% for t, n in tags %}<button type="button" class="chip" data-tag="{{ t }}">#{{ t }} <span class="dim num">{{ n }}</span></button>{% endfor %}</div>
+{% if items %}
+<button type="button" class="recent-toggle" id="recent-toggle" data-recent-toggle aria-expanded="false" aria-controls="recent">
+  <span>최근 넣은 것</span><span class="live" id="recent-live"{% if not counts.working %} hidden{% endif %}><i aria-hidden="true"></i><span id="recent-live-t">{% if counts.working %}정리 중{% if counts.working > 1 %} {{ counts.working }}{% endif %}{% endif %}</span></span><span class="caret" aria-hidden="true">›</span>
+</button>
+<div id="recent" class="card-list" hidden>{% for it in items %}{% include "_row.html" %}{% endfor %}</div>
 {% endif %}
 {% if counts.trash %}<p class="trash-link"><button type="button" class="textbtn" data-trash>휴지통 <span class="num">{{ counts.trash }}</span></button></p>{% endif %}
 {% endif %}

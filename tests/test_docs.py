@@ -29,10 +29,11 @@ def test_write_edit_revert_doc(tmp_path):
         assert c.post(f"/items/{note}/doc", data={"title": "x", "body": "y"}).status_code == 400   # 메모는 문서 고치기 아님
 
 
-def test_tag_cloud_on_browse(tmp_path):
+def test_no_tag_cloud_on_browse(tmp_path):
+    """검색 첫 화면의 #태그 모음은 뺌(12/03 사용자 요청), 대신 최근 넣은 것."""
     app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         iid = c.post("/api/text", data={"text": "합주 메모"}).json()["id"]
         app.state.ingest.set_tags(iid, ["합주", "공연"])
         html = c.get("/f/search").text
-        assert 'data-tag="합주"' in html and "#공연" in html
+        assert "data-tag=" not in html and "#공연" not in html and "최근 넣은 것" in html

@@ -508,7 +508,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat_idx = {c["id"]: c["color"] % 12 for c in tree}   # 지도와 같은 카테고리 색(분류마다 정해진 색 번호)
         return dict(request=request, tree=tree, counts=store.counts(), cat_idx=cat_idx, phone_mode=is_phone(request.headers.get("host")), **kw)
 
-    # ---------- 화면: 한 페이지 + 탭(넣기·검색·지도·달력·확인) ----------
+    # ---------- 화면: 한 페이지 + 탭(검색·넣기·지도·달력·일정·확인) ----------
     def prefs():
         return {k: store.get_setting("graph_" + k, v) for k, v in GRAPH_DEFAULTS.items()}
 
@@ -611,10 +611,6 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         """⚙ '뒤에서 하는 일': 예약 작업마다 마지막 실행."""
         return tpl.TemplateResponse(request, "_jobs.html", ctx(request, jobs=job_rows()))
 
-    @app.get("/f/recent", response_class=HTMLResponse)
-    def recent(request: Request):
-        return tpl.TemplateResponse(request, "_recent.html", ctx(request, items=store.list(limit=6, light=True)))
-
     def scope_title(view: str) -> str:
         sc = parse_view(view)
         if not sc:
@@ -659,8 +655,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if title:
             key, num = parse_view(view)
             return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=200, light=True, **{key: num}), title=title, view=view))
-        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None,
-                                                                 tags=store.tag_counts(24)))
+        # 첫 화면: 대분류 + '최근 넣은 것'(넣기 탭에서 옮김, 12/03 사용자 요청 · 해시태그 모음은 뺌)
+        return tpl.TemplateResponse(request, "_browse.html", ctx(request, items=store.list(limit=8, light=True), title=None))
 
     @app.post("/api/ask")
     def ask_start(q: str = Form(...), force: int = Form(0), view: str = Form("")):
@@ -755,7 +751,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     # ---------- 비서 ----------
     @app.get("/f/brief", response_class=HTMLResponse)
     def brief_fragment(request: Request):
-        """넣기 탭 맨 위: 아침 브리핑(5시부터), 주간 회고(일요일 18시 ~ 월요일). 없으면 지금 만듦."""
+        """일정 탭 맨 위(12/03 넣기 탭에서 옮김): 아침 브리핑(5시부터), 주간 회고(일요일 18시 ~ 월요일). 없으면 지금 만듦."""
         cards = []
         for kind in ("weekly", "morning"):
             if brief.visible(kind):

@@ -29,8 +29,8 @@
     <span>STARCOMPASS</span>
   </a>
   <nav class="tabs" role="tablist" aria-label="화면">
-    <button role="tab" id="t-add" data-tab="add" aria-selected="true" aria-controls="p-add">넣기</button>
     <button role="tab" id="t-find" data-tab="find" aria-selected="false" aria-controls="p-find">검색</button>
+    <button role="tab" id="t-add" data-tab="add" aria-selected="true" aria-controls="p-add">넣기</button>
     <button role="tab" id="t-map" class="no-phone" data-tab="map" aria-selected="false" aria-controls="p-map">지도</button>
     <button role="tab" id="t-cal" data-tab="cal" aria-selected="false" aria-controls="p-cal">달력</button>
     <button role="tab" id="t-due" data-tab="due" aria-selected="false" aria-controls="p-due">일정<span class="count" id="due-count" {% if not due_n %}hidden{% endif %}>{{ due_n }}</span></button>
@@ -66,11 +66,6 @@
       </button>
     </div>
     <p class="add-more"><button type="button" class="textbtn" id="new-doc">새 문서 쓰기</button></p>
-    <div id="brief" hx-get="/f/brief" hx-trigger="load" hx-swap="innerHTML"></div>
-    <button type="button" class="recent-toggle" id="recent-toggle" aria-expanded="false" aria-controls="recent">
-      <span>최근 넣은 것</span><span class="live" id="recent-live" hidden><i aria-hidden="true"></i><span id="recent-live-t"></span></span><span class="caret" aria-hidden="true">›</span>
-    </button>
-    <div id="recent" class="card-list" hidden hx-get="/f/recent" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
 
   <section id="p-find" class="pane" role="tabpanel" aria-labelledby="t-find" hidden>
@@ -116,7 +111,10 @@
   </section>
 
   <section id="p-due" class="pane" role="tabpanel" aria-labelledby="t-due" hidden>
-    <div id="due" class="card-list scroll" hx-get="/f/due" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
+    <div class="due-scroll scroll" id="due-scroll">
+      <div id="brief" hx-get="/f/brief" hx-trigger="load" hx-swap="innerHTML"></div>
+      <div id="due" class="card-list" hx-get="/f/due" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
+    </div>
   </section>
 
   <section id="p-check" class="pane" role="tabpanel" aria-labelledby="t-check" hidden>

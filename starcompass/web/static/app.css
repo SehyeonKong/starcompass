@@ -55,10 +55,15 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 .panes { position: relative; z-index: 10; height: 100%; pointer-events: none; }
 .pane { position: absolute; left: 50%; transform: translateX(-50%); top: 22vh; width: min(calc(640px * var(--fs)), calc(100% - 32px)); pointer-events: auto; animation: rise var(--t-slow) var(--ease); }
 #p-find, #p-check, #p-due { top: 112px; }
+/* 일정 탭: 브리핑·주간 회고(넣기 탭에서 옮김, 12/03) 아래 마감 목록, 둘이 한 스크롤 */
+.due-scroll { margin-top: 18px; max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+#p-due .briefs { margin: 0 0 18px; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
-/* 넣기 탭: 브리핑·최근 넣은 것이 화면 아래로 넘치면 칸 전체가 스크롤(12/03 사용자 '아래로 스크롤이 안 됨'). 위·옆 여백은 입력칸 테두리가 안 잘리게 */
-#p-add { max-height: calc(78vh - 12px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 6px 24px; margin-top: -4px; box-sizing: border-box; width: min(calc(640px * var(--fs) + 12px), calc(100% - 20px)); }
+/* 넣기 탭: 입력칸만 화면 한가운데(12/03 사용자 요청 · 브리핑은 일정 탭, 최근 넣은 것은 검색 탭으로). '새 문서 쓰기'는 칸 밑에 붙여 칸이 정확히 가운데 */
+#p-add { top: 50%; transform: translate(-50%, -50%); animation-name: rise-mid; }
+#p-add .add-more { position: absolute; top: 100%; right: 0; }
+@keyframes rise-mid { from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)); } }
 .field { position: relative; display: flex; align-items: center; border-radius: 20px; background: var(--surface); border: 1px solid var(--line2); transition: border-color var(--t-quick) var(--ease); }
 .field:focus-within { border-color: rgba(242,196,109,0.45); }
 .field textarea, .field input { flex: 1; min-height: 60px; padding: 18px 22px; border: 0; background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); line-height: 1.5; resize: none; outline: none; }
@@ -67,8 +72,8 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 .clip { width: 40px; height: 40px; margin-right: 2px; border-radius: 50%; border: 0; background: transparent; color: var(--t3); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .clip:hover { color: var(--t1); }
 .send { width: 40px; height: 40px; margin-right: 10px; border-radius: 50%; border: 0; background: var(--accent); color: #1A1408; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-/* 최근 넣은 것: 버튼을 눌러야 펼쳐짐(12/02 사용자 요청) */
-.recent-toggle { display: inline-flex; align-items: center; gap: 10px; margin: 22px 4px 0; padding: 6px 2px; border: 0; background: transparent;
+/* 최근 넣은 것(검색 첫 화면, 대분류 아래): 버튼을 눌러야 펼쳐짐(12/02 사용자 요청) */
+.recent-toggle { display: inline-flex; align-items: center; gap: 10px; margin: 0 4px; padding: 6px 2px; border: 0; background: transparent;
   color: var(--t2); font-size: calc(13px * var(--fs)); cursor: pointer; }
 .recent-toggle:hover { color: var(--t1); }
 .recent-toggle .live { font-size: calc(12px * var(--fs)); }
@@ -224,7 +229,7 @@ body:not([data-tab="map"]) .add-cat, body:not([data-tab="map"]) .cat-pop { displ
 @media (max-width: 760px) {
   .bar { grid-template-columns: auto 1fr auto; gap: 8px; padding: 12px 16px; } .mark span { display: none; }
   .tabs { justify-self: center; } .tabs button { padding: 0 12px; }
-  .pane { top: 16vh; } #p-find, #p-check, #p-due { top: 76px; } #p-add { max-height: calc(84vh - 12px); }
+  .pane { top: 16vh; } #p-find, #p-check, #p-due { top: 76px; } #p-add { top: 50%; }
   .cats { grid-template-columns: repeat(2, 1fr); } .check { grid-template-columns: 1fr; }
   .item-side .path { display: none; } .map-cats { display: none; }
 }
@@ -420,10 +425,6 @@ body:not([data-tab="map"]) .list-btn { display: none; }
 body.list-open .add-cat, body.drawer-open .add-cat, body.list-open .cat-pop { display: none !important; }
 body.list-open .map-cats { opacity: 0.35; }
 .list-sheet .facts { margin-bottom: 14px; }
-.list-filter { height: 40px; padding: 0 14px; margin-bottom: 10px; border-radius: 12px; border: 1px solid var(--line2); background: transparent; color: var(--t1); font: inherit; font-size: calc(14px * var(--fs)); outline: none; }
-.list-filter:focus { border-color: rgba(242,196,109,0.45); }
-.list-filter::-webkit-search-cancel-button { display: none; }
-.list-none { margin: 18px 0; color: var(--t3); font-size: calc(14px * var(--fs)); }
 .lc { border-top: 1px solid var(--line); }
 .lc > summary, .ls > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .lc > summary::-webkit-details-marker, .ls > summary::-webkit-details-marker { display: none; }
@@ -681,16 +682,14 @@ details.low > summary::-webkit-details-marker { display: none; }
 .pw-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(242,196,109,0.35); }
 .pw-box .pw { margin: 0; font-size: calc(17px * var(--fs)); letter-spacing: .04em; color: var(--t1); user-select: all; }
 
-/* 새 문서·문서 고치기·태그 모음 */
+/* 새 문서·문서 고치기 */
 .add-more { margin: 10px 4px 0; text-align: right; }
 .doc-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .doc-title { height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); outline: none; }
 .doc-body { min-height: 320px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--t1); font: inherit; font-size: calc(15px * var(--fs)); line-height: 1.7; resize: vertical; outline: none; }
 .doc-title:focus, .doc-body:focus { border-color: var(--line2); }
 .doc-edit-btn { margin-top: 14px; }
-.tag-cloud { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; }
 .doc-form .opt-row { display: flex; align-items: center; gap: 12px; } .doc-form .opt-row .fine { flex: 1; margin: 0; }
-.tag-cloud .chip { background: var(--surface); }
 
 /* ---------- 폰(홈 화면 웹앱): 탭은 둘째 줄에 꽉 차게, 서랍은 화면 전체, 노치·홈 막대 피하기 ---------- */
 @media (max-width: 560px) {
@@ -702,13 +701,13 @@ details.low > summary::-webkit-details-marker { display: none; }
   .tabs button { padding: 0 4px; height: 34px; white-space: nowrap; font-size: calc(13px * var(--fs)); }
   .tabs .count { margin-left: 3px; }
   .pane { top: calc(118px + env(safe-area-inset-top)); width: calc(100% - 24px); }
-  #p-add { width: calc(100% - 12px); max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  #p-add { top: 42%; }   /* 폰: 키보드가 올라와도 칸이 가리지 않게 가운데보다 조금 위 */
   #p-find, #p-check, #p-due, #p-cal { top: calc(112px + env(safe-area-inset-top)); }
   #p-cal { max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }   /* 노치 밑에서 시작, 길면 칸 안에서 스크롤 */
   .cal, .day { padding: 14px 12px; }
   .cal-day { height: 46px; }
   .ev-add input { font-size: 16px; }   /* 16px 밑이면 아이폰이 확대해 버림 */
-  .pane.scrollish, .find-scroll { max-height: calc(100vh - 190px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .pane.scrollish, .find-scroll, .due-scroll { max-height: calc(100vh - 190px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   .field textarea, .field input { min-height: 52px; padding: 14px 16px; font-size: 16px; }   /* 16px 밑이면 아이폰이 확대해 버림 */
   .drawer { top: calc(8px + env(safe-area-inset-top)); right: 8px; left: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; border-radius: 20px; }
   .drawer { animation-name: sheet-up; } .drawer.leaving { animation-name: sheet-down; }   /* 폰: 화면 전체라 아래에서 떠오름 */

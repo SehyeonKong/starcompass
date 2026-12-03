@@ -1,4 +1,4 @@
-/* 스타컴퍼스: 배경의 3D 지도 + 탭(넣기·검색·지도·달력·확인) */
+/* 스타컴퍼스: 배경의 3D 지도 + 탭(검색·넣기·지도·달력·일정·확인) */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
@@ -16,10 +16,10 @@
     el._leaveT = setTimeout(function () { el.hidden = true; el.classList.remove('leaving'); if (then) then(); }, ms);
   }
   function leaving(el) { return el.hidden || el.classList.contains('leaving'); }
-  var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '';
+  var calVersion = null, curSub = null, ctrl = null, graphData = null, graphVersion = null, pendingFly = [], lastQ = '', browseView = '', findStale = false;
 
   /* ---------- 탭 ---------- */
-  var TABS = ['add', 'find', 'map', 'cal', 'due', 'check'];
+  var TABS = ['find', 'add', 'map', 'cal', 'due', 'check'];   // 위 막대 순서 = ⌘1~6 (검색이 맨 왼쪽, 12/03 사용자 요청)
   function show(tab, opts) {
     opts = opts || {};
     var prev = body.dataset.tab;
@@ -32,7 +32,10 @@
     });
     if (!opts.keepHash) history.replaceState(null, '', tab === 'add' ? '/' : '#' + tab);
     if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
-    if (tab === 'find') { if (!$('results').dataset.loaded) runSearch(''); setTimeout(function () { $('find-input').focus(); }, 30); }
+    if (tab === 'find') {   // 다른 탭에 있는 동안 자료가 바뀌었으면 '최근 넣은 것'·결과를 새로
+      if (!$('results').dataset.loaded) runSearch(''); else if (findStale) runSearch(lastQ, browseView);
+      findStale = false; setTimeout(function () { $('find-input').focus(); }, 30);
+    }
     if (tab === 'check' && window.htmx) htmx.ajax('GET', '/f/review', { target: '#review', swap: 'innerHTML' });
     if (tab === 'due' && window.htmx) htmx.ajax('GET', '/f/due', { target: '#due', swap: 'innerHTML' });
     if (tab === 'cal') loadCal(calState.ym, calState.day);
@@ -167,16 +170,21 @@
     e.preventDefault(); save();
   });
   $('add-send').addEventListener('click', save);
-  (function () {
-    var tg = $('recent-toggle'), list = $('recent');
-    function setOpen(open) {
-      list.hidden = !open; tg.setAttribute('aria-expanded', String(open));
-      try { localStorage.setItem('sc.recentOpen', open ? '1' : '0'); } catch (e) {}
-    }
-    var saved = null; try { saved = localStorage.getItem('sc.recentOpen'); } catch (e) {}
-    if (saved === '1') setOpen(true);
-    tg.addEventListener('click', function () { setOpen(list.hidden); });
-  })();
+  // 검색 첫 화면의 '최근 넣은 것'(12/03 넣기 탭에서 옮김): 버튼을 눌러야 펼쳐짐, 펼친 상태는 기억(조각을 새로 받아도 유지)
+  function recentOpen(open, keep) {
+    var tg = $('recent-toggle'), list = $('recent'); if (!tg || !list) return;
+    list.hidden = !open; tg.setAttribute('aria-expanded', String(open));
+    if (keep) try { localStorage.setItem('sc.recentOpen', open ? '1' : '0'); } catch (e) {}
+  }
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('[data-recent-toggle]')) return;
+    recentOpen($('recent').hidden, true);
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.target.id !== 'results' || !$('recent')) return;
+    var saved = null; try { saved = localStorage.getItem('sc.recentOpen'); } catch (e2) {}
+    if (saved === '1') recentOpen(true);
+  });
 
   function upload(files, priv) {
     if (!files || !files.length) return;
@@ -456,8 +464,6 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-doc-edit]');
     if (b) { var f = b.parentNode.querySelector('[data-doc-form]'); if (f) { f.hidden = !f.hidden; b.textContent = f.hidden ? '문서 고치기' : '닫기'; } return; }
-    var t = e.target.closest('[data-tag]');   // 태그 모음 → 그 태그로 찾기
-    if (t) { find.value = t.dataset.tag; runSearch(t.dataset.tag); homeBtn(); }
   });
   document.addEventListener('click', function (e) {   // 찾기 첫 화면 → 휴지통
     if (!e.target.closest('[data-trash]')) return;
@@ -727,20 +733,6 @@
   $('list-btn').addEventListener('click', function () { setList(!listOpen()); });
   $('list-close').addEventListener('click', function () { setList(false); });
   document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(loadList, 300); });
-  $('list-body').addEventListener('input', function (e) {   // 제목으로 거르기: 맞는 것만 보이고 그 묶음은 펼침
-    if (e.target.id !== 'list-filter') return;
-    var q = e.target.value.trim().toLowerCase(), any = false;
-    $('list-body').querySelectorAll('.ls').forEach(function (ls) {
-      var n = 0;
-      ls.querySelectorAll('.sub-item').forEach(function (b) { var hit = !q || b.dataset.t.indexOf(q) >= 0; b.hidden = !hit; if (hit) n++; });
-      ls.hidden = !n; if (q && n) ls.open = true;
-      if (!ls.dataset.wasOpen) ls.dataset.wasOpen = ls.open ? '1' : '0';
-      if (!q) ls.open = ls.dataset.wasOpen === '1';
-      any = any || n > 0;
-    });
-    $('list-body').querySelectorAll('.lc').forEach(function (lc) { var vis = !!lc.querySelector('.ls:not([hidden])'); lc.hidden = !vis; if (q && vis) lc.open = true; });
-    $('list-none').hidden = any;
-  });
 
   /* ---------- 비서 창 (⌘J) ---------- */
   function assistOpen() { return !$('assist').hidden; }
@@ -764,8 +756,8 @@
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
-    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist, #p-add')) return;   // 제 스크롤이 있는 곳은 그대로
-    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll') || $('p-' + body.dataset.tab);   // 넣기 탭은 칸 자체가 스크롤(12/03)
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist')) return;   // 제 스크롤이 있는 곳은 그대로
+    var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll') || $('p-' + body.dataset.tab);
     if (!sc || sc.scrollHeight <= sc.clientHeight) return;
     sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
     e.preventDefault();
@@ -794,7 +786,7 @@
     fetch('/api/counts').then(function (r) { return r.json(); }).then(function (c) {
       var rc = $('review-count'); rc.textContent = c.check; rc.hidden = !c.check;
       var dc = $('due-count'); dc.textContent = c.due || 0; dc.hidden = !c.due;
-      var rl = $('recent-live'); rl.hidden = !c.working; $('recent-live-t').textContent = c.working ? '정리 중' + (c.working > 1 ? ' ' + c.working : '') : '';
+      var rl = $('recent-live'); if (rl) { rl.hidden = !c.working; $('recent-live-t').textContent = c.working ? '정리 중' + (c.working > 1 ? ' ' + c.working : '') : ''; }
       if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
       calVersion = c.cal_version;
       if (c.total) $('seed').hidden = true;
@@ -803,7 +795,7 @@
       var wait = mine || c.fresh_working > 0;
       if (graphVersion !== null && c.version !== graphVersion) {
         fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
-        if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
+        if ($('results').dataset.loaded) { if (body.dataset.tab === 'find') runSearch(lastQ, browseView); else findStale = true; }
         if (!wait) refreshGraph();
       }
       if (graphVersion === null) graphVersion = c.version;
