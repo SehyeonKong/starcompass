@@ -73,15 +73,49 @@ def test_parse_then_rerank_orders_and_folds_rest(env):
     assert [x["item"]["id"] for x in r["private"]] == [ids["priv"]]                    # 비공개는 따로
     rerank = lane.prompts[1]
     assert "연봉 협상" not in rerank and "abcd1234secret" not in rerank and "<후보>" in rerank   # 비공개·비밀값은 안 나감
-    assert "오늘:" in lane.prompts[0] and "대분류:" in lane.prompts[0]
+    assert "낱말" in lane.prompts[0] and "오늘:" not in lane.prompts[0] and "대분류:" not in lane.prompts[0]   # 조건은 맥에서
 
 
 def test_date_and_format_filters(env):
-    ids = seed(env)
-    env["store"].backdate(ids["nike"], env["clock"].now() - 400 * 86400)                # 작년 것
-    lane = FakeLane([parse(date_from="2025-11-01", date_to="2025-11-30"), lambda: "0, 1, 2"])
-    r = SmartSearch(env["store"], Search(env["store"]), lane, env["clock"]).run("지난달 브랜드 캠페인 자료")
+    ids = seed(env)                                                                     # 시계 2025-11-24
+    env["store"].backdate(ids["nike"], env["clock"].now() - 400 * 86400)                # 2024-10 = 작년 것
+    lane = FakeLane(["브랜드, 캠페인, 광고", lambda: "0, 1, 2"])
+    r = SmartSearch(env["store"], Search(env["store"]), lane, env["clock"]).run("작년 브랜드 캠페인 자료")
+    got = [x["item"]["id"] for x in r["results"] + r["low"]]
+    assert got == [ids["nike"]] and r["filters"] == ["2024-01-01 ~ 2024-12-31"]          # 기간은 Claude 없이 맥에서
+    lane = FakeLane([parse(date_from="2025-11-01", date_to="2025-11-30"), lambda: "0, 1, 2"])   # 예전 JSON 답의 날짜도 읽음
+    r = SmartSearch(env["store"], Search(env["store"]), lane, env["clock"]).run("브랜드 캠페인 자료 있었나?")
     assert ids["nike"] not in [x["item"]["id"] for x in r["results"] + r["low"]] and r["filters"] == ["2025-11-01 ~ 2025-11-30"]
+
+
+def test_saved_range_and_labeled_answer():
+    from datetime import date
+
+    from starcompass.smart_search import parse_cond, saved_range
+    d = date(2026, 12, 3)                                                               # 목요일
+    assert saved_range("지난달 저장한 발표 자료", d) == ("2026-11-01", "2026-11-30")
+    assert saved_range("작년 전세 계약서", d) == ("2025-01-01", "2025-12-31")
+    assert saved_range("재작년 여름 여행", d) == ("2024-06-01", "2024-08-31")
+    assert saved_range("작년 겨울 사진", d) == ("2025-12-01", "2026-02-28")
+    assert saved_range("올해 봄 회의록", d) == ("2026-03-01", "2026-05-31")
+    assert saved_range("이번 주에 넣은 공지", d) == ("2026-11-30", "2026-12-03")
+    assert saved_range("저번 주 메모", d) == ("2026-11-23", "2026-11-29")
+    assert saved_range("어제 넣은 거", d) == ("2026-12-02", "2026-12-02")
+    assert saved_range("최근 3일 자료", d) == ("2026-12-01", "2026-12-03")
+    assert saved_range("작년 3월 회의록", d) == ("2025-03-01", "2025-03-31")
+    assert saved_range("11월에 저장한 링크", d) == ("2026-11-01", "2026-11-30") and saved_range("12월 자료", date(2026, 6, 1))[0] == "2025-12-01"
+    assert saved_range("2025년 5월 보고서", d) == ("2025-05-01", "2025-05-31") and saved_range("2024년 자료", d) == ("2024-01-01", "2024-12-31")
+    assert saved_range("최근 1년 사진", d) == ("2025-12-04", "2026-12-03")
+    assert saved_range("지난번 저장한 브랜드 사례", d) is None and saved_range("예전 회의록", d) is None
+    from starcompass.smart_search import local_cond
+    assert parse_cond("낱말: 회식비, 예산표, budget\n형식: xlsx", ["업무"]) == dict(keywords=["회식비", "예산표", "budget"], formats=[], categories=[])
+    assert parse_cond("전세, 계약서, lease.", [])["keywords"] == ["전세", "계약서", "lease"]
+    assert parse_cond('{"keywords": ["a1"], "formats": ["xlsx", "zip"], "categories": ["업무", "없는"]}', ["업무"]) == \
+        dict(keywords=["a1"], formats=["xlsx"], categories=["업무"])                   # 예전 JSON: 아는 값만
+    c = local_cond("이번 주에 넣은 한글 파일 공지", ["업무", "개발"], d)
+    assert c == dict(formats=["hwp"], categories=[], date_from="2026-11-30", date_to="2026-12-03")
+    assert local_cond("회식비 엑셀 업무 자료", ["업무", "개발"], d) == dict(formats=["xlsx"], categories=["업무"])
+    assert local_cond("한글로 된 브랜드 사례", ["업무"], d)["formats"] == [] and local_cond("파이썬 비동기 팁", ["개발"], d)["categories"] == []
 
 
 def test_failures_fall_back_to_word_results(env):

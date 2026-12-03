@@ -94,7 +94,8 @@ def run(data: str, db: str, use_claude: bool, top: int = 5, only: list[int] | No
         rank = min((got.index(i) + 1 for i in x["expect"] if i in got), default=None)
         rows.append(dict(q=x["q"], ok=ok, rank=rank, sec=round(dt, 2), mode=mode))
         print(f"{'✓' if ok else '✗'} {rank or '-':>3}위 {dt:4.1f}초 {mode:6} {x['q']}")
-    print(f"상위 {top}위 안: {hits}/{len(qs)}  (목표 24/30)")
+    cl = [r["sec"] for r in rows if r["mode"] == "claude"]
+    print(f"상위 {top}위 안: {hits}/{len(qs)}  (목표 24/30)" + (f" · 뜻으로 찾기 {len(cl)}문제 평균 {sum(cl) / len(cl):.2f}초, 최대 {max(cl):.1f}초" if cl else ""))
     return dict(hits=hits, total=len(qs), rows=rows)
 
 

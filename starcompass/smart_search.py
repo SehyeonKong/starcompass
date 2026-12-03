@@ -18,13 +18,14 @@ QUESTION_RE = re.compile(r"[?？]|(어디|언제|무엇|뭐|어떤|어떻게|있
 FORMATS = {"hwp": (".hwp", ".hwpx"), "pdf": (".pdf",), "pptx": (".pptx", ".ppt", ".key"), "xlsx": (".xlsx", ".xls", ".csv", ".numbers"),
            "docx": (".docx", ".doc", ".rtf", ".odt", ".pages"), "사진": (".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp")}
 
+# 12/03 속도: Claude에겐 낱말만 묻고(JSON 120토큰 → 한 줄), 기간·형식·분류는 맥에서(local_cond).
+# 기간까지 맡기면 Claude가 속으로 날짜를 셈하느라 출력이 600토큰·3.5초로 늘었고, 말하지 않은 분류를 붙여 결과를 다 거르기도 했음
 PARSE = """작업: 검색어 풀기
-오늘: {today}
-대분류: {cats}
 <검색어>{q}</검색어>
-한 줄 JSON 하나로만 답해요:
-{{"keywords": [원래 낱말, 붙여 쓴 말을 나눈 것, 비슷한 말·영어·줄임말을 섞어 8~12개, 각 2~15자], "date_from": "YYYY-MM-DD" 또는 null, "date_to": "YYYY-MM-DD" 또는 null, "formats": ["hwp","pdf","pptx","xlsx","docx","사진"] 중 검색어가 말한 것만, "categories": [위 대분류 중 검색어가 말한 것만]}}
-'지난달'·'작년'처럼 기간을 말했을 때만 날짜를 채워요."""
+이 검색어로 자료를 찾을 낱말 6~10개를 쉼표로 한 줄에만 답해요(원래 낱말, 붙여 쓴 말을 나눈 것, 비슷한 말·영어·줄임말). 기간 말(지난달·작년 등)은 빼요.
+예) 작년 전세 계약서 특약 → 전세, 계약서, 전세계약, 특약, 특약사항, 임대차, lease"""
+FORMAT_WORDS = {"hwp": r"한글\s*(파일|문서)|hwp", "pdf": r"pdf", "pptx": r"ppt|파워\s*포인트|피피티|슬라이드|키노트",
+                "xlsx": r"엑셀|xlsx|csv|스프레드\s*시트", "docx": r"워드|docx|word", "사진": r"사진|스크린\s*샷|캡처|이미지"}
 
 RERANK = """작업: 고르기
 <검색어>{q}</검색어>
@@ -48,6 +49,92 @@ def parse_json_line(s: str) -> dict:
     if not isinstance(d, dict):
         raise ValueError("JSON 객체 아님")
     return d
+
+
+def local_cond(q: str, cat_names: list[str], today) -> dict:
+    """기간·형식·대분류는 Claude 없이 검색어 낱말로(FR-S4·S15). 대분류는 이름이 그대로 나올 때만."""
+    low = (q or "").lower()
+    out = dict(formats=[f for f, pat in FORMAT_WORDS.items() if re.search(pat, low)],
+               categories=[c for c in cat_names if c and c in q])
+    rng = saved_range(q, today)
+    if rng:
+        out["date_from"], out["date_to"] = rng
+    return out
+
+
+def parse_cond(s: str, cat_names: list[str]) -> dict:
+    """풀기 답 → 조건. 쉼표 한 줄('낱말:'이 붙어도 됨)이나 예전 JSON 둘 다. 형식·분류는 아는 값만(엉뚱한 글이 결과를 다 거르지 않게)."""
+    s = (s or "").strip()
+    if "{" in s and "}" in s:
+        try:
+            d = parse_json_line(s)
+        except ValueError:
+            d = {}
+    else:
+        line = next((ln for ln in s.splitlines() if ln.strip()), "")
+        line = re.sub(r"^\s*(낱말|검색어|키워드)\s*[:：]\s*", "", line)
+        d = {"keywords": [v.strip(" '\"`.") for v in re.split(r"[,，、]", line) if v.strip(" '\"`.")]}
+    out = dict(keywords=[k for k in (d.get("keywords") or []) if isinstance(k, str)],
+               formats=[f for f in (d.get("formats") or []) if f in FORMATS],
+               categories=[c for c in (d.get("categories") or []) if c in cat_names])
+    for k in ("date_from", "date_to"):
+        if isinstance(d.get(k), str):
+            out[k] = d[k]
+    return out
+
+
+SEASONS = {"봄": (3, 5), "여름": (6, 8), "가을": (9, 11)}
+
+
+def saved_range(q: str, today) -> tuple[str, str] | None:
+    """넣은 날 기간 말(과거) → ('YYYY-MM-DD', 'YYYY-MM-DD'). 오늘·어제·그저께·이번/지난 주·이번/지난달·올해·작년·재작년,
+    (올해·작년) n월, (올해·작년) 봄·여름·가을·겨울, 최근·지난 n일/주/달. 없으면 None('지난번'·'예전'처럼 흐린 말은 기간 아님)."""
+    from datetime import date, timedelta as td
+    t = q or ""
+    iso = lambda a, b: (a.isoformat(), b.isoformat())  # noqa: E731
+
+    def month_end(y: int, m: int) -> date:
+        return (date(y + m // 12, m % 12 + 1, 1) - td(days=1))
+    m = re.search(r"(?:최근|지난)\s*(\d{1,3})\s*(일|주|주일|달|개월|년)", t)
+    if m:
+        n = int(m.group(1)); days = n * {"일": 1, "주": 7, "주일": 7, "달": 30, "개월": 30, "년": 365}[m.group(2)]
+        return iso(today - td(days=days - 1), today)
+    year = today.year - 2 if "재작년" in t else today.year - 1 if re.search(r"작년|지난\s*해|지난해", t) else None
+    m = re.search(r"(20\d\d)\s*년", t)
+    if m and 2000 <= int(m.group(1)) <= today.year:
+        year = int(m.group(1))
+    m = re.search(r"(\d{1,2})\s*월", t)
+    if m and 1 <= int(m.group(1)) <= 12:
+        mo = int(m.group(1)); y = year or (today.year if mo <= today.month else today.year - 1)
+        return iso(date(y, mo, 1), month_end(y, mo))
+    for name, (a, b) in SEASONS.items():
+        if name in t:
+            y = year or (today.year if today.month > b or (today.month >= a) else today.year - 1)
+            return iso(date(y, a, 1), min(month_end(y, b), today) if y == today.year else month_end(y, b))
+    if "겨울" in t:
+        y = year if year is not None else (today.year if today.month >= 12 else today.year - 1)   # y년 12월 ~ 다음 해 2월
+        return iso(date(y, 12, 1), min(month_end(y + 1, 2), today))
+    if year is not None:
+        return iso(date(year, 1, 1), date(year, 12, 31))
+    if re.search(r"올해|금년", t):
+        return iso(date(today.year, 1, 1), today)
+    if re.search(r"(지난|저번)\s*달", t):
+        a = (today.replace(day=1) - td(days=1)).replace(day=1)
+        return iso(a, month_end(a.year, a.month))
+    if re.search(r"이번\s*달", t):
+        return iso(today.replace(day=1), today)
+    mon = today - td(days=today.weekday())
+    if re.search(r"(지난|저번)\s*주", t):
+        return iso(mon - td(days=7), mon - td(days=1))
+    if re.search(r"이번\s*주", t):
+        return iso(mon, today)
+    if "그저께" in t or "그제" in t:
+        d = today - td(days=2); return iso(d, d)
+    if "어제" in t:
+        d = today - td(days=1); return iso(d, d)
+    if "오늘" in t:
+        return iso(today, today)
+    return None
 
 
 def parse_picks(s: str, n: int) -> list[int]:
@@ -130,13 +217,12 @@ class SmartSearch:
         return self.outbound.clean(prompt)[0] if self.outbound else prompt
 
     def _run(self, q: str, view: str, word: dict, sess, gen: int, filt: dict) -> dict:
-        today = _dt.fromtimestamp(self.clock.now())
-        cats = ", ".join(c["name"] for c in self.store.tree())
-        cond: dict = {}
-        try:
-            cond = parse_json_line(sess.ask(self._clean(PARSE.format(today=today.strftime("%Y-%m-%d (%a)"), cats=cats, q=q))))
-        except (ValueError, TypeError):
-            cond = {}
+        today = _dt.fromtimestamp(self.clock.now()).date()
+        names = [c["name"] for c in self.store.tree()]
+        cond = parse_cond(sess.ask(self._clean(PARSE.format(q=q))), names)
+        for k, v in local_cond(q, names, today).items():  # 맥에서 정한 조건이 앞섬(예전 JSON 답의 값은 맥이 못 찾을 때만)
+            if v:
+                cond[k] = v
         if gen != self._gen:
             raise Superseded()
         keywords = [k for k in (cond.get("keywords") or []) if isinstance(k, str) and 2 <= len(k.strip()) <= 20][:12]
