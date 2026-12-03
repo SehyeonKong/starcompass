@@ -1021,7 +1021,9 @@ class Store:
             return dict(
                 total=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL").fetchone()[0],
                 trash=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NOT NULL").fetchone()[0],
-                review=db.execute("SELECT COUNT(*) FROM review_queue WHERE resolved_at IS NULL").fetchone()[0],
+                # 휴지통 자료의 확인은 안 셈(확인 탭 목록에도 안 보임). 되살리면 다시 셈
+                review=db.execute("""SELECT COUNT(*) FROM review_queue r JOIN items i ON i.id = r.item_id
+                                     WHERE r.resolved_at IS NULL AND i.deleted_at IS NULL""").fetchone()[0],
                 working=db.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state)").fetchone()[0])
 
     def unfinished(self) -> list[int]:
