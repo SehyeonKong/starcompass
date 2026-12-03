@@ -22,6 +22,7 @@ import os
 import plistlib
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import threading
@@ -438,6 +439,7 @@ class Music:
     pending_settle: dict = field(default_factory=dict)               # 아직 저장 중인 패키지: 경로 → 처음 본 시각
     fetching: dict = field(default_factory=dict)                     # iCloud 받기를 부탁한 자료 → 부탁한 시각
     _busy: threading.Lock = field(default_factory=threading.Lock, repr=False)   # 1분 예약과 '지금 훑기'가 겹치면 같은 파일을 두 번 연결하려 함
+    _link_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)   # 폴더 훑기와 Finder 연결이 같은 파일을 동시에(12/03 빈 자료 196)
 
     def __post_init__(self):
         with self.store.conn() as db:
@@ -626,18 +628,30 @@ class Music:
             raise ValueError("로직 프로젝트·음원(mp3·m4a·wav·aif)·영상(mp4)만 연결할 수 있어요")
         if not os.path.exists(path):
             raise ValueError("없는 파일이에요")
-        with self.store.conn() as db:
-            r = db.execute("SELECT item_id FROM linked_files WHERE path = ?", (path,)).fetchone()
-            if r:
-                return r[0]
-            db.execute("DELETE FROM linked_ignored WHERE path = ?", (path,))   # 직접 다시 연결하면 다시 봄
-        now = self.clock.now()
-        name = display_name(path)
-        fp = fingerprint(path) or (0, 0.0)
-        iid = self.store.create_item(KIND_LINKED, now, channel, raw=path)
-        with self.store.conn() as db:
-            db.execute("""INSERT INTO linked_files(item_id, path, folder_id, size, mtime, is_package, is_local, meta_state, checked_at)
-                          VALUES(?,?,?,?,?,?,?, 'waiting_local', ?)""", (iid, path, folder_id, fp[0], fp[1], int(is_package(path)), 0, now))
+        # '이미 있나 보기 → 자료 만들기 → 경로 적기'를 한 번에(12/03): 폴더 훑기와 Finder 연결이 같은 파일을 동시에 넣으면
+        # 둘 다 '없음'을 보고 자료를 만든 뒤 뒤쪽은 경로 중복으로 실패 → 경로 없는 빈 자료가 '정리 중'에 영원히 남았음
+        with self._link_lock:
+            with self.store.conn() as db:
+                r = db.execute("SELECT item_id FROM linked_files WHERE path = ?", (path,)).fetchone()
+                if r:
+                    return r[0]
+                db.execute("DELETE FROM linked_ignored WHERE path = ?", (path,))   # 직접 다시 연결하면 다시 봄
+            now = self.clock.now()
+            name = display_name(path)
+            fp = fingerprint(path) or (0, 0.0)
+            iid = self.store.create_item(KIND_LINKED, now, channel, raw=path)
+            try:
+                with self.store.conn() as db:
+                    db.execute("""INSERT INTO linked_files(item_id, path, folder_id, size, mtime, is_package, is_local, meta_state, checked_at)
+                                  VALUES(?,?,?,?,?,?,?, 'waiting_local', ?)""", (iid, path, folder_id, fp[0], fp[1], int(is_package(path)), 0, now))
+            except sqlite3.IntegrityError:   # 다른 프로세스가 먼저 연결함 → 방금 만든 빈 자료는 치우고 그 자료를 돌려줌
+                self.store.set_state(iid, now, extract_state="failed", ai_state="skipped", index_state="done")
+                self.store.trash(iid, now)
+                with self.store.conn() as db:
+                    r = db.execute("SELECT item_id FROM linked_files WHERE path = ?", (path,)).fetchone()
+                if r:
+                    return r[0]
+                raise
         self.store.save_content(iid, Extracted(name, name, "linked"), now, path, nfc(os.path.basename(path)),
                                 MIME.get(ext_of(path)) or mimetypes.guess_type(path)[0] or "application/octet-stream", fp[0])
         self.refresh(iid, first=True)
@@ -646,7 +660,11 @@ class Music:
     def refresh(self, iid: int, first: bool = False) -> None:
         """정보 다시 읽기(맥에 내려와 있을 때만 내용을 읽음) → 요약·검색 글 · 분류(음악 › 곡 작업)."""
         row = self.link_row(iid)
-        if not row:
+        if not row:   # 경로 없이 남은 자료(12/03 동시 연결 사고): 다시 읽을 게 없으니 '정리 중'에서 빼 줌(지도 갱신을 막고 있었음)
+            it = self.store.get(iid) or {}
+            if "pending" in (it.get("extract_state"), it.get("ai_state"), it.get("index_state")):
+                log.warning("경로 정보가 없는 연결 자료 %s — 정리 중에서 뺌", iid)
+                self.store.set_state(iid, self.clock.now(), error="연결한 파일 경로가 없어요", extract_state="failed", ai_state="skipped", index_state="done")
             return
         path, now = row["path"], self.clock.now()
         fp = fingerprint(path) or (row["size"] or 0, row["mtime"] or 0.0)

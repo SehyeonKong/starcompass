@@ -794,14 +794,17 @@
       if (calVersion !== null && c.cal_version !== calVersion) { fromPoll = true; htmx.trigger(document.body, 'sc-cal'); htmx.trigger(document.body, 'sc-changed'); fromPoll = false; }
       calVersion = c.cal_version;
       if (c.total) $('seed').hidden = true;
+      // 지도는 내가 방금 넣은 것·막 생긴 것(3분 안)의 정리만 기다림(12/03): 오래 안 끝나는 자료 하나가 갱신·날아드는 연출을 막지 않게
+      var ids = c.working_ids || [], mine = pendingFly.some(function (id) { return ids.indexOf(id) >= 0; });
+      var wait = mine || c.fresh_working > 0;
       if (graphVersion !== null && c.version !== graphVersion) {
         fromPoll = true; htmx.trigger(document.body, 'sc-changed'); fromPoll = false;
         if (body.dataset.tab === 'find' && $('results').dataset.loaded) runSearch(lastQ, browseView);
-        if (!c.working) refreshGraph();
+        if (!wait) refreshGraph();
       }
       if (graphVersion === null) graphVersion = c.version;
-      if (!c.working) graphVersion = c.version;
-      pollT = setTimeout(poll, c.working ? 900 : 4000);
+      if (!wait) graphVersion = c.version;
+      pollT = setTimeout(poll, wait ? 900 : 4000);
     }).catch(function () { pollT = setTimeout(poll, 5000); });
   }
   var fromPoll = false;   // 서버가 알린 바뀜(옮기기·삭제)만 바로 다시 확인. 내가 낸 신호엔 반응 안 함(무한 반복 방지)
