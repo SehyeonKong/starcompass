@@ -54,7 +54,7 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 /* 가운데 */
 .panes { position: relative; z-index: 10; height: 100%; pointer-events: none; }
 .pane { position: absolute; left: 50%; transform: translateX(-50%); top: 22vh; width: min(calc(640px * var(--fs)), calc(100% - 32px)); pointer-events: auto; animation: rise var(--t-slow) var(--ease); }
-#p-find, #p-check { top: 112px; }
+#p-find, #p-check, #p-due { top: 112px; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
 /* 넣기 탭: 브리핑·최근 넣은 것이 화면 아래로 넘치면 칸 전체가 스크롤(12/03 사용자 '아래로 스크롤이 안 됨'). 위·옆 여백은 입력칸 테두리가 안 잘리게 */
@@ -224,7 +224,7 @@ body:not([data-tab="map"]) .add-cat, body:not([data-tab="map"]) .cat-pop { displ
 @media (max-width: 760px) {
   .bar { grid-template-columns: auto 1fr auto; gap: 8px; padding: 12px 16px; } .mark span { display: none; }
   .tabs { justify-self: center; } .tabs button { padding: 0 12px; }
-  .pane { top: 16vh; } #p-find, #p-check { top: 76px; } #p-add { max-height: calc(84vh - 12px); }
+  .pane { top: 16vh; } #p-find, #p-check, #p-due { top: 76px; } #p-add { max-height: calc(84vh - 12px); }
   .cats { grid-template-columns: repeat(2, 1fr); } .check { grid-template-columns: 1fr; }
   .item-side .path { display: none; } .map-cats { display: none; }
 }
@@ -321,6 +321,8 @@ body.drawer-open:not([data-tab="map"]) .pane { left: calc((100vw - var(--dw) - 4
 .dl-sub { font-size: calc(12px * var(--fs)); color: var(--t3); }
 .dl form { display: contents; }
 .dl-list + .check { margin-top: 20px; }
+.dl-h { margin: 0 0 8px 4px; font-size: calc(13px * var(--fs)); color: var(--t2); }   /* 확인 탭: 날짜 제안 묶음 제목 */
+.dd.plain { color: var(--t2); font-weight: var(--w-body); }   /* 제안은 D-day 대신 날짜만(12/03) */
 .ev.due .ev-time { color: #F4A259; } .ev.done .ev-title { color: var(--t3); text-decoration: line-through; }
 .ev-src { font-size: calc(11px * var(--fs)); color: var(--t3); border: 1px solid var(--line2); border-radius: 8px; padding: 0 6px; }
 .evdot.due { background: #F4A259; }
@@ -690,12 +692,12 @@ details.low > summary::-webkit-details-marker { display: none; }
   .mark { grid-column: 1; grid-row: 1; }
   .bar-r { grid-column: 2; grid-row: 1; justify-self: end; gap: 6px; }
   .bar-r .round { width: 36px; height: 36px; }
-  .tabs { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; display: grid; grid-template-columns: repeat(5, 1fr); }
+  .tabs { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }   /* 보이는 탭 수만큼 나눔 */
   .tabs button { padding: 0 4px; height: 34px; white-space: nowrap; font-size: calc(13px * var(--fs)); }
   .tabs .count { margin-left: 3px; }
   .pane { top: calc(118px + env(safe-area-inset-top)); width: calc(100% - 24px); }
   #p-add { width: calc(100% - 12px); max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
-  #p-find, #p-check, #p-cal { top: calc(112px + env(safe-area-inset-top)); }
+  #p-find, #p-check, #p-due, #p-cal { top: calc(112px + env(safe-area-inset-top)); }
   #p-cal { max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }   /* 노치 밑에서 시작, 길면 칸 안에서 스크롤 */
   .cal, .day { padding: 14px 12px; }
   .cal-day { height: 46px; }

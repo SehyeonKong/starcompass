@@ -33,6 +33,7 @@
     <button role="tab" id="t-find" data-tab="find" aria-selected="false" aria-controls="p-find">검색</button>
     <button role="tab" id="t-map" class="no-phone" data-tab="map" aria-selected="false" aria-controls="p-map">지도</button>
     <button role="tab" id="t-cal" data-tab="cal" aria-selected="false" aria-controls="p-cal">달력</button>
+    <button role="tab" id="t-due" data-tab="due" aria-selected="false" aria-controls="p-due">일정<span class="count" id="due-count" {% if not due_n %}hidden{% endif %}>{{ due_n }}</span></button>
     <button role="tab" id="t-check" data-tab="check" aria-selected="false" aria-controls="p-check">확인<span class="count" id="review-count" {% if not check_n %}hidden{% endif %}>{{ check_n }}</span></button>
   </nav>
   <div class="bar-r">
@@ -112,6 +113,10 @@
 
   <section id="p-cal" class="pane" role="tabpanel" aria-labelledby="t-cal" hidden>
     <div id="calbox" class="calbox"></div>
+  </section>
+
+  <section id="p-due" class="pane" role="tabpanel" aria-labelledby="t-due" hidden>
+    <div id="due" class="card-list scroll" hx-get="/f/due" hx-trigger="load, sc-changed from:body" hx-swap="innerHTML"></div>
   </section>
 
   <section id="p-check" class="pane" role="tabpanel" aria-labelledby="t-check" hidden>

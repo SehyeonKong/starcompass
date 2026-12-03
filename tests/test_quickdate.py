@@ -32,3 +32,15 @@ def test_default_day_and_duration():
 
 def test_weekday_today_counts():
     assert parse_quick("수요일 점심", TODAY).day == TODAY
+
+
+def test_explicit_year_and_version_numbers():
+    t = date(2026, 12, 3)
+    q = parse_quick("결과 발표 2025.03.12.", t)
+    assert q.found and q.day == date(2025, 3, 12) and q.via == "ymd"
+    assert parse_quick("마감 2026-12-11", t).day == date(2026, 12, 11)
+    assert parse_quick("2026년 12월 24일 공연", t).day == date(2026, 12, 24)
+    assert not parse_quick("MSMARCO v2.1 과제", t).found
+    q = parse_quick("발표 12.18", t)
+    assert q.day == date(2026, 12, 18) and q.via == "dot"
+    assert parse_quick("회의 12/18", t).via == "md" and parse_quick("내일 회의", t).via == "rel"

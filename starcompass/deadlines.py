@@ -39,8 +39,14 @@ def _clean_title(t: str, fallback: str) -> str:
     return t[:60]
 
 
-def find_mentions(title: str, text: str, base: date, today: date) -> list[Mention]:
-    """base = 자료를 넣은 날(‘내일’·‘금요일’의 기준). today 이전은 버림."""
+# 남이 쓴 글(웹 글·사진·파일)에서 믿을 날짜: 달·날이 분명히 적힌 것만. '오늘'·'금요일'·'30일'·'2.1'은 쓴 사람 기준이거나
+# 날짜가 아닐 때가 많음(12/03 사용자 '디데이 할 것도 아닌데?' — 발표 대본의 '오늘 발표는…', 글의 '최근 30일', 'v2.1'이 D-day로 뜸)
+EXPLICIT = ("ymd", "md")
+
+
+def find_mentions(title: str, text: str, base: date, today: date, explicit_only: bool = False) -> list[Mention]:
+    """base = 자료를 넣은 날(‘내일’·‘금요일’의 기준). today 이전은 버림.
+    explicit_only = 사용자가 직접 쓴 글이 아님 → 달·날이 적힌 날짜만."""
     out, seen = [], set()
     for seg in _segments((title or "") + "\n" + (text or "")):
         low = seg.lower()
@@ -48,7 +54,7 @@ def find_mentions(title: str, text: str, base: date, today: date) -> list[Mentio
         if not kind:
             continue
         q = parse_quick(seg, base)
-        if not q.found or q.day < today:
+        if not q.found or q.day < today or (explicit_only and q.via not in EXPLICIT):
             continue
         name = _clean_title(q.title, title or "일정")
         key = (q.day, name)

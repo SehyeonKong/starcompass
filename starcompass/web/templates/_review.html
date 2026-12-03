@@ -14,21 +14,18 @@
 </form>
 {% endif %}
 {% if dl %}
+<p class="dl-h">자료에서 찾은 날짜, 달력에 넣을까요?</p>
 <div class="dl-list">
 {% for d in dl %}
 <div class="dl">
-  <span class="dd {{ d.tone }}">{{ d.label }}</span>
-  <button type="button" class="dl-main" {% if d.kind == 'deadline' %}data-event="{{ d.id }}"{% elif d.item_id %}data-item="{{ d.item_id }}"{% endif %}>
+  <span class="dd plain"><span class="num">{{ d.due|md }}</span></span>
+  <button type="button" class="dl-main" {% if d.item_id %}data-item="{{ d.item_id }}"{% endif %}>
     <span class="dl-title">{{ d.title }}</span>
-    <span class="dl-sub"><span class="num">{{ d.due|md }}</span>{% if d.src %} · {{ d.src }}{% endif %}{% if d.kind == 'proposal' %} · {{ '마감' if d.ev_kind == 'deadline' else '약속' }}{% endif %}</span>
+    <span class="dl-sub">{{ '마감' if d.ev_kind == 'deadline' else '약속' }}{% if d.from_title %} · {{ d.from_title }}{% endif %}</span>
   </button>
-  {% if d.kind == 'proposal' %}
   <form hx-post="/proposals/{{ d.id }}/ok" hx-swap="none"><button class="ok" type="submit" aria-label="달력에 넣기" title="달력에 넣기"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></form>
   <form hx-post="/proposals/{{ d.id }}/ok" hx-vals='{"remember": 1}' hx-swap="none"><button class="ok auto" type="submit" aria-label="앞으로 자동 허용" title="이번 것 넣고, 같은 곳에서 온 기한은 앞으로 바로 달력에">자동</button></form>
   <form hx-post="/proposals/{{ d.id }}/no" hx-swap="none"><button class="ok" type="submit" aria-label="빼기" title="빼기"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></form>
-  {% else %}
-  <form hx-post="/events/{{ d.id }}/done" hx-swap="none"><button class="ok" type="submit" aria-label="끝냄" title="끝냄"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
-  {% endif %}
 </div>
 {% endfor %}
 </div>
@@ -79,7 +76,7 @@
 </form>
 {% endfor %}
 {% endif %}
-{% if not dl and not items and not to_phone %}
+{% if not dl and not items and not to_phone and not subs and not songs %}
 <div class="nothing big">
   <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="1"/><path d="M9 14.5l3.4 3.4L19.5 10" fill="none" stroke="#F2C46D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   <span>확인할 게 없어요</span>
