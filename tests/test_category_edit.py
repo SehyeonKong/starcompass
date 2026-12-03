@@ -106,4 +106,25 @@ def test_reorder_tops_and_subs_then_revert(tmp_path):
         c.post(f"/api/ops/{a['op_id']}/revert")
     assert names() == ["업무", "개발", "음악", "공부", "생활", "기타"]
     eng = (Path(__file__).parent.parent / "starcompass/web/static/3d/sc-engine.js").read_text(encoding="utf-8")
-    assert "var order = M.cats.slice();" in eng and "var R = 20," in eng and "c.name === '공부'" in eng   # 고리는 공부에
+    assert "var order = M.cats.slice();" in eng and "var SUN_GAP = 40, MIN_GAP = 32, CLEAR = 6;" in eng and "c.name === '공부'" in eng   # 고리는 공부에
+
+
+def test_orbit_spacing_keeps_inner_planets_away_from_sun():
+    """12/04 사용자: 해~첫째·둘째 행성이 가까움 → 1.8배쯤. 실데이터 모양(생활·공부·음악·개발·기타)으로 계산한 궤도 반지름."""
+    import math
+    body = lambda n: 0.8 + 0.5 * math.log10(n + 1)
+    def sys_r(n, subs, ring=False):
+        b0 = body(n) * 2.3 + 0.85 if ring else body(n) + 1.25
+        return b0 + (subs - 1) * 0.9 + 0.45
+    s = [sys_r(4, 4), sys_r(68, 7, True), sys_r(42, 19), sys_r(51, 18), sys_r(3, 1)]
+    SUN_GAP, MIN_GAP, CLEAR = 40, 32, 6        # sc-engine.js layoutSolar와 같은 값
+    r = [SUN_GAP + s[0]]
+    r.append(r[0] + max(s[0] + s[1] + CLEAR, MIN_GAP))
+    r.append(r[1] + max(s[1] + s[2] + CLEAR, MIN_GAP))
+    belt_b = r[2] + s[2] + CLEAR / 2 + 5
+    r.append(max(belt_b + CLEAR / 2 + s[3], r[2] + MIN_GAP))
+    r.append(r[3] + max(s[3] + s[4] + CLEAR, MIN_GAP))
+    old1, old2 = 20 + s[0], 20 + s[0] + s[0] + s[1] + 1.6
+    assert 1.7 < r[0] / old1 < 1.9 and 1.7 < r[1] / old2 < 1.9           # 해~첫째·둘째 약 1.8배
+    assert all(b - a >= MIN_GAP for a, b in zip(r, r[1:]))                 # 궤도선 사이는 늘 넉넉히
+    assert r[4] - r[3] >= s[3] + s[4] + CLEAR                              # 바깥 궤도선이 개발 위성에 안 닿음
