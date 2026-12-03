@@ -473,7 +473,7 @@
      · 흑점(어두운 본영 + 결 있는 반영, 해와 같이 돎) · 가장자리 쪽 흑점 둘레 백반 · 주연 감광(가장자리 어둡고 붉게).
      밝기는 ACES에서 하얗게 날아가지 않을 만큼만(빨강만 넘치고 초록·파랑으로 무늬가 보임). 화면에서 작으면 잔무늬를 줄여 지글거리지 않게 */
   var SUN_FS = [
-    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain; uniform float uCells;',
+    'uniform sampler2D uNoise; uniform float uTime; uniform float uGain; uniform float uCells; uniform float uHot;',
     'varying vec3 vN; varying vec3 vP; varying vec3 vO;', TRI,
     'vec3 h3(vec3 p){ p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6))); return fract(sin(p) * 43758.5453); }',
     'vec3 cells(vec3 p, float tm){ vec3 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0, id = 0.0;',
@@ -516,6 +516,8 @@
     '  float facul = fac * smoothstep(0.45, 0.8, tri(o * 9.0, w)) * pow(1.0 - mu, 1.3) * 0.8;',
     '  float I = ld * gran * mott * sp + facul;',
     '  vec3 col = mix(vec3(1.0, 0.11, 0.02), vec3(1.0, 0.30, 0.075), smoothstep(0.25, 1.05, I)) * I;',
+    '  float core = pow(mu, 1.5) * sp;',   // 가운데일수록 뜨겁게(흑점은 빼고): 해가 둘레 빛보다 밝아야 빛을 내는 것처럼 보임
+    '  col = mix(col, vec3(1.0, 0.62, 0.3) * I * 1.25, core * (0.05 + 0.75 * uHot)) * (1.0 + 0.5 * uHot * core);',   // uHot: 멀리서 작게 보일수록 1(하얗게 달굼), 확대하면 0(무늬)
     '  col = mix(col, vec3(1.0, 0.16, 0.03) * I, pen * 0.4);',
     '  col += vec3(1.0, 0.16, 0.03) * pow(1.0 - mu, 8.0) * 0.35;',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -529,8 +531,8 @@
     '  float st = texture2D(uNoise, vec2(ang * 3.0 + uTime * 0.0012, x * 0.25 - uTime * 0.002)).r;',
     '  float st2 = texture2D(uNoise, vec2(ang * 6.0 - uTime * 0.0008, x * 0.4)).g;',
     '  float streak = smoothstep(0.4, 0.9, st * 0.6 + st2 * 0.4) * exp(-x * 9.0) * 0.16;',
-    '  float glow = exp(-x * 34.0) * 0.9 + exp(-x * 10.0) * 0.2 + exp(-x * 3.2) * 0.035;',
-    '  vec3 near = vec3(1.0, 0.6, 0.3), far = vec3(1.0, 0.4, 0.13);',   // 해 둘레가 흰 안개처럼 덮지 않게 따뜻하게
+    '  float glow = exp(-x * 34.0) * 0.75 + exp(-x * 10.0) * 0.2 + exp(-x * 3.2) * 0.035;',
+    '  vec3 near = vec3(1.0, 0.5, 0.2), far = vec3(1.0, 0.36, 0.1);',   // 호박색: 해 원판(가운데 흰 금빛)보다 하얗지 않게 — 빛나는 쪽이 해가 되도록
     '  vec3 col = mix(far, near, exp(-x * 9.0)) * (glow + streak);',
     '  col *= (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(uR * 0.9, uR * 1.01, r);',
     '  gl_FragColor = vec4(col * uGain, 1.0); }'
@@ -1172,6 +1174,8 @@
           goal *= seen / 5;
         }
       }
+      var hk = clamp((r - 0.06) / 0.2, 0, 1);
+      sunMesh.material.uniforms.uHot.value = 1 - hk * hk * (3 - 2 * hk);   // 해가 작게 보일수록 가운데를 하얗게
       flareAmt += (goal - flareAmt) * (1 - Math.exp(-dt * 10));
       post.flare(x, y, r, flareAmt);
     }
@@ -1179,7 +1183,7 @@
       R = R || 3.8; var k = glow ? 1 : 0;
       sunMesh = new T.Mesh(new T.SphereGeometry(R, 96, 48), new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: SUN_FS,
         extensions: { derivatives: true },   // fwidth: 화면에서 작을 땐 쌀알 무늬를 줄임
-        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.6 : 1.45 }, uCells: { value: Q.qp >= 0.8 ? 1 : 0 } } }));
+        uniforms: { uNoise: { value: getNoise() }, uTime: uniforms.uTime, uGain: { value: glow ? 1.6 : 1.45 }, uCells: { value: Q.qp >= 0.8 ? 1 : 0 }, uHot: { value: 0 } } }));
       decor.add(sunMesh);
       var uR = 0.11, span = R / uR;
       var halo = new T.Mesh(new T.PlaneGeometry(span * 2, span * 2), new T.ShaderMaterial({ vertexShader: QVS, fragmentShader: SUNGLOW_FS,
