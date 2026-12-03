@@ -824,6 +824,7 @@
     return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
   }
   function mountGraph(keepView, extra) {
+    if (introOn && !(extra && extra.intro)) introDone();   // 날아오는 중에 지도를 다시 그리면(새 자료 등) 비행은 거기서 끝
     var v = keepView && ctrl ? ctrl.view() : null;
     if (extra && extra.carry && ctrl && ctrl.snapshot) extra.prev = ctrl.snapshot();   // 바로 직전 자리에서 이어서
     // 이어서 그릴 때: 새 화면이 첫 장면을 그릴 때까지 예전 화면을 위에 남겨 둠(다시 그리는 동안 까맣게 깜빡이지 않게)
@@ -852,6 +853,7 @@
         prev: extra && extra.prev, enter: extra && extra.enter, arrive: extra && extra.arrive,   // 분류가 생기고 없어질 때 이어지는 움직임
         follow: old ? function () { return old && old.snapshot ? old.snapshot() : null; } : null,   // 첫 장면 직전 예전 지도의 바로 지금 모습
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
+        intro: extra && extra.intro ? { dur: 2.5, at: window.SC_INTRO_AT } : null, onIntroEnd: introDone,   // 첫 화면 비행
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
           var w = window.innerWidth, dw = Math.min(Math.max(440, w * 0.34), 660);   // CSS의 서랍 너비와 같게
@@ -939,13 +941,36 @@
   window.scMap = function () { return ctrl; };   // 화면 확인용(프로토타입)
   window.scSub = function (ref, name) { curSub = { ref: ref, name: name }; ctrl.focusSubRef(ref); openSubDrawer(ref); };
 
+  /* ---------- 첫 화면 비행 ----------
+     12/04 사용자: 첫 실행 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로 들어오는 화면(three.js 3D, 약 2.5초).
+     브라우저 탭 처음 열 때만(같은 탭 새로고침은 생략), 폰에선 안 함. 날아오는 동안 위 글자·버튼은 감췄다가(누를 수도 없음) 도착하며 천천히 띄움 */
+  var introOn = false;
+  function introWanted() {
+    if (body.classList.contains('phone') || /^item=/.test(location.hash.slice(1))) return false;   // 자료 바로 열기 주소면 안 함
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    try { if (sessionStorage.getItem('sc-intro')) return false; sessionStorage.setItem('sc-intro', '1'); } catch (e) {}
+    return true;
+  }
+  function introChrome(on) {
+    document.querySelectorAll('.bar, .panes').forEach(function (el) { el.inert = on; });
+    body.classList.toggle('intro', on);
+  }
+  function introDone() {
+    if (!introOn) return;
+    introOn = false; introChrome(false);
+    var tab = body.dataset.tab;   // 감춘 동안 못 준 입력칸 커서
+    if (tab === 'find' || tab === 'add') setTimeout(function () { $(tab + '-input').focus(); }, 30);
+  }
+
   /* ---------- 시작 ---------- */
   function start() {
     if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
     syncShape();
     var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
     show(TABS.indexOf(h) >= 0 ? h : 'find', { keepHash: true });
-    loadGraph(false).then(function () { if (m) openDrawer(Number(m[1])); });
+    introOn = introWanted();
+    if (introOn) { introChrome(true); setTimeout(function () { if (!ctrl) introDone(); }, 8000); }   // 지도를 못 받아도 8초 뒤엔 화면을 돌려줌
+    loadGraph(false, introOn ? { intro: true } : null).then(function () { if (m) openDrawer(Number(m[1])); if (!ctrl) introDone(); }, introDone);
     poll();
   }
   start();
