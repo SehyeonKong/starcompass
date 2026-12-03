@@ -308,23 +308,25 @@
     M.items.forEach(function (it) { solarItem(M, it, it.ref != null ? rng(hstr('i' + it.ref)) : r); });
     solarPlace(M);
   }
-  /* 기본 시점 거리: 바깥 궤도(가장 바깥 행성의 위성까지)가 화면 안에 다 들어오게(12/03 사용자: 궤도가 커지니 다른 분류가 안 보임,
-     기본 화면을 더 와이드하게). 예전엔 바깥 반지름 × 1.85로 고정이라 기울인 원반의 앞쪽 고리가 화면 아래로 잘렸음.
+  /* 기본 시점 거리: 바깥 궤도가 화면 가로를 꽉 채우게(12/03 사용자가 보낸 화면 기준 — 기타 궤도 양 끝이 가장자리에 닿고,
+     기울인 원반의 앞쪽 아래는 화면 밖으로 잘려도 됨). 그 전엔 원반 전체를 다 넣느라 너무 멀어 행성이 작았고,
+     더 전엔 바깥 반지름 × 1.85 고정이라 화면 비율에 따라 들쭉날쭉했음.
      장면은 pitch만큼 숙여 있고 카메라는 정면 거리 d: 원반 위 점 (E cosθ, 0, E sinθ) → 화면 x = E cosθ/(d − E sinθ cos p), y = E sinθ sin p/(…).
-     화면 비율을 보고, 왼쪽 분류 목록·위 탭 자리만큼 여백(가로 0.86·세로 0.8)을 남김. aspect는 시험용 */
+     가로는 양옆 0.95까지, 세로는 먼 쪽(위)만 탭에 안 닿게 0.8까지. E = 바깥 궤도 + 그 행성 위성 반쯤. aspect는 시험용 */
   function solarFitDist(E, pitch, aspect) {
     var asp = aspect || Math.max(0.5, (window.innerWidth || 1200) / Math.max(1, window.innerHeight || 800));
-    var tv = Math.tan(38 * Math.PI / 360), tx = tv * asp * 0.86, ty = tv * 0.8, cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var tv = Math.tan(38 * Math.PI / 360), tx = tv * asp * 0.95, ty = tv * 0.8, cp = Math.cos(pitch), sp = Math.sin(pitch);
     function fits(d) {
       for (var i = 0; i < 96; i++) {
         var th = i / 96 * Math.PI * 2, sn = Math.sin(th), z = d - E * sn * cp;
-        if (z <= 0 || Math.abs(E * Math.cos(th)) / z > tx || Math.abs(E * sn * sp) / z > ty) return false;
+        if (z <= 0 || Math.abs(E * Math.cos(th)) / z > tx) return false;
+        if (sn < 0 && -E * sn * sp / z > ty) return false;   // 먼 쪽(화면 위)만 봄, 앞쪽 아래는 잘려도 됨
       }
       return true;
     }
     var lo = E, hi = E * 8;
     for (var k = 0; k < 28; k++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
-    return Math.min(hi, E * 3.2);   // 세로로 긴 폰 화면은 다 넣으면 너무 작아져서 이만큼까지만
+    return Math.min(hi, E * 2.4);   // 세로로 긴 폰 화면은 가로를 다 채우면 너무 작아져서 이만큼까지만
   }
   function solarItem(M, it, ri) {   // 자료 하나가 위성 궤도에서 앉을 자리(자기 번호로)
     var s = M.subs[it.sub];
@@ -1110,7 +1112,7 @@
     else if (layout === 'sphere') layoutSphere(M);
     else if (layout === 'galaxy') layoutGalaxy(M);
     else if (layout === 'stars') layoutStars(M);
-    else if (layout === 'solar') { layoutSolar(M); V.dist = Math.max(110, solarFitDist(M.geo.extent, V.pitch)); V.maxDist = V.dist * 1.8; }
+    else if (layout === 'solar') { layoutSolar(M); V.dist = Math.max(110, solarFitDist((M.geo.Rmax + M.geo.extent) / 2, V.pitch)); V.maxDist = V.dist * 1.8; }
     else if (layout === 'nebula') layoutOrbit(M, 50, 7.5);
     else layoutOrbit(M, 46, 11.5);
     var N = M.items.length, CAP = N + 48;   // CAP: 다시 그리지 않고 새 자료를 더할 여유 자리(absorb)
