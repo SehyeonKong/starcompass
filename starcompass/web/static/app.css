@@ -66,7 +66,7 @@ body[data-tab="map"] .stage canvas { cursor: default; }   /* 평소 화살표 ·
 @keyframes rise-mid { from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)); } }
 .field { position: relative; display: flex; align-items: center; border-radius: 20px; background: var(--surface); border: 1px solid var(--line2); transition: border-color var(--t-quick) var(--ease); }
 .field:focus-within { border-color: rgba(242,196,109,0.45); }
-.field textarea, .field input { flex: 1; min-height: 60px; padding: 18px 22px; border: 0; background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); line-height: 1.5; resize: none; outline: none; }
+.field textarea, .field input { flex: 1; min-width: 0; min-height: 60px; padding: 18px 22px; border: 0; background: transparent; color: var(--t1); font: inherit; font-size: calc(17px * var(--fs)); line-height: 1.5; resize: none; outline: none; }
 .field textarea::placeholder, .field input::placeholder { color: var(--t3); transition: color var(--t-slow) var(--ease); }
 .field input::-webkit-search-cancel-button { display: none; }
 .clip { width: 40px; height: 40px; margin-right: 2px; border-radius: 50%; border: 0; background: transparent; color: var(--t3); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }

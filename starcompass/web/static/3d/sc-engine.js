@@ -290,14 +290,18 @@
       c.q = new T.Quaternion().setFromAxisAngle(axis, 0.1 + 0.24 * rc());
       c.center = new T.Vector3();
     });
-    var R = 20, prev = null;   // 해 ~ 첫 행성 간격(12/03 사용자: 업무까지 더 멀게, 10 → 14 → 20)
+    /* 궤도 간격(12/04 사용자: 해~첫째·둘째 행성이 아직 가까움 → 1.8배쯤, 전체도 다듬기)
+       해 ~ 첫 행성계 가장자리 SUN_GAP(10 → 14 → 20 → 40). 궤도선 사이는 적어도 MIN_GAP이고, 이웃 행성계의 위성끼리는 CLEAR만큼 띄움
+       (예전 1.6은 기울어진 위성 원반이 바깥 궤도선에 닿아 보였음). 소행성대 앞뒤도 CLEAR/2 */
+    var SUN_GAP = 40, MIN_GAP = 32, CLEAR = 6;
+    var R = SUN_GAP, prev = null;
     order.forEach(function (c, k) {
       if (!prev) R += c.sysR;
       else if (k === 3) {   // 가운데쯤에 소행성대 (장식)
-        var bIn = prev.orbitR + prev.sysR + 1.2;
+        var bIn = prev.orbitR + prev.sysR + CLEAR / 2;
         M.belt = { a: bIn, b: bIn + 5 };
-        R = M.belt.b + 1.2 + c.sysR;
-      } else R += prev.sysR + c.sysR + 1.6;
+        R = Math.max(M.belt.b + CLEAR / 2 + c.sysR, prev.orbitR + MIN_GAP);
+      } else R += Math.max(prev.sysR + c.sysR + CLEAR, MIN_GAP);
       c.orbitR = R; c.ang = k * 2.39996323 + 0.5; c.orbitIdx = k;
       c.ptype = k < 2 ? 1 : k === 3 ? 2 : 0;
       prev = c;
