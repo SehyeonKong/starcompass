@@ -106,4 +106,4 @@ def test_reorder_tops_and_subs_then_revert(tmp_path):
         c.post(f"/api/ops/{a['op_id']}/revert")
     assert names() == ["업무", "개발", "음악", "공부", "생활", "기타"]
     eng = (Path(__file__).parent.parent / "starcompass/web/static/3d/sc-engine.js").read_text(encoding="utf-8")
-    assert "var order = M.cats.slice();" in eng and "var R = 14," in eng and "c.name === '공부'" in eng   # 고리는 공부에
+    assert "var order = M.cats.slice();" in eng and "var R = 20," in eng and "c.name === '공부'" in eng   # 고리는 공부에

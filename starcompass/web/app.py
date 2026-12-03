@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from ..about import about_card
 from ..adapters.claude_cli import ClaudeCliAnswerer
 from ..adapters.clock import SystemClock
 from ..adapters.extractors import BasicExtractor
@@ -726,7 +727,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     def sub_fragment(request: Request, sub_id: int):
         cat, sub = store.sub_path(sub_id)
         items = store.list(limit=300, sub_id=sub_id, light=True)
-        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items))
+        card = about_card(store.category_about(sub_id))   # 소개 카드(12/03): 무엇인지·단계·다음 할 일·Claude Code로 이어 하기
+        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items, card=card))
 
     # ---------- 비서 ----------
     @app.get("/f/brief", response_class=HTMLResponse)
@@ -1440,9 +1442,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                 for si, sb in enumerate(c["subs"]):
                     others = [x for x in c["subs"] if x["id"] != sb["id"]]
                     dest = next((x for x in others if x["name"] == "모음"), others[0])
-                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"], pos=si, npos=len(c["subs"]),
+                    subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"], about=sb["about"], pos=si, npos=len(c["subs"]),
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
-            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"],
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"], about=c["about"],
                                pos=ci, npos=len(cats)))
         tree = store.tree()
         tops = [dict(id=c["id"], name=c["name"]) for c in tree]
@@ -1472,6 +1474,10 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
     @app.post("/api/categories/{cid}/order")
     def cat_order(cid: int, pos: int = Form(...)):
         return cat_edit(store.place_category, cid, pos)
+
+    @app.post("/api/categories/{cid}/about")
+    def cat_about(cid: int, about: str = Form("")):
+        return cat_edit(store.set_category_about, cid, about)
 
     @app.post("/api/categories/{cid}/merge")
     def cat_merge(cid: int, into: int = Form(...)):
