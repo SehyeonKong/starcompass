@@ -706,10 +706,11 @@
       flare: function (x, y, r, amt) {
         var cu = comp.uniforms, st = cu.uStar.value, ready = !!cu.tStar.value;
         cu.uSun.value.set(x, y, r); cu.uFlare.value = amt;
-        // 텍스처 반 폭 = 화면 높이 0.6배. 해가 커지면 줄기를 조금 흐리게(큰 광원은 빛줄기도 뭉개짐) — 밉맵 단계를 bias로
-        st.x = 0.6; st.y = ready ? 2500 : 0;
-        st.z = Math.log2(2 * st.x * rtH / SN) + clamp((r - 0.04) / 0.04, 0, 1.6);
-        st.y *= 1 + clamp((r - 0.02) / 0.05, 0, 1.5);   // 원판이 크면 빛이 많아 줄기도 길게
+        // 빛 갈라짐 크기를 해 크기에 맞춤(12/03 사용자: 중간 확대 때처럼 — 큰 눈부심 + 짧고 부드러운 줄기, 멀리서도 줄기가 길지 않게).
+        // 텍스처 반 폭 = 해 반지름 × 4.3(화면 높이 0.18~0.6배), 흐림은 밉맵 단계를 bias로(텍스처 칸 기준 1.6~2.1단계)
+        var small = clamp((0.14 - r) / 0.1, 0, 1);   // 0 = 중간 확대 이상, 1 = 기본 시점쯤
+        st.x = clamp(r * 4.3, 0.18, 0.6); st.y = ready ? 3600 * (1 + 1.8 * small) : 0;
+        st.z = Math.log2(2 * st.x * rtH / SN) + 1.6 + 0.5 * small;
       },
       render: function (t) {
         var ac = renderer.autoClear; renderer.autoClear = false;
@@ -809,14 +810,14 @@
       re[y * N + x] = clamp(ap - d + 0.5, 0, 1);
     }
     var x0 = Math.floor(h - rad - 2), x1 = Math.ceil(h + rad + 2);
-    for (i = 0; i < 40; i++) {   // 먼지 점 → 사방으로 옅은 무지갯빛 얼룩
+    for (i = 0; i < 16; i++) {   // 먼지 점 → 사방으로 옅은 무지갯빛 얼룩
       var cx = (r() * 2 - 1) * rad, cy = (r() * 2 - 1) * rad, rr = (0.6 + r() * 1.6) * u;
       for (y = x0; y < x1; y++) for (x = x0; x < x1; x++) {
         var dx = x + 0.5 - h - cx, dy = y + 0.5 - h - cy;
         if (dx * dx + dy * dy < rr * rr) re[y * N + x] = 0;
       }
     }
-    for (i = 0; i < 14; i++) {   // 가는 긁힘·머리카락 → 제각각인 가는 잔줄기
+    for (i = 0; i < 5; i++) {   // 가는 긁힘·머리카락 → 제각각인 가는 잔줄기
       var an = r() * Math.PI, sx = Math.sin(an), sy = -Math.cos(an), lx = Math.cos(an), ly = Math.sin(an);
       var ox = (r() * 2 - 1) * rad * 0.6, oy = (r() * 2 - 1) * rad * 0.6, hw = (0.4 + r() * 0.8) * u, hl = rad * (0.3 + r() * 0.7), keep = r() * 0.6;
       for (y = x0; y < x1; y++) for (x = x0; x < x1; x++) {
