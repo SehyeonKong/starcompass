@@ -823,8 +823,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         if p and p["action"] in ("group_song", "attach_to_song"):     # 곡 카드: 묶기·붙이기(한 op)
             try:
                 music.approve(pid)
-            except ValueError as e:
-                raise HTTPException(400, str(e))
+            except ValueError as e:                     # 이미 다른 곡 카드에 든 파일 → 제안은 닫혔으니 목록만 새로
+                return HTMLResponse("", headers={"HX-Trigger": json.dumps({"sc-changed": True, "sc-toast": {"text": str(e)}})})
             return HTMLResponse("", headers={"HX-Trigger": "sc-changed"})
         if p and p["action"] == "create_subcategory":     # 새 소분류: 만들고 자료를 옮김(한 op)
             try:

@@ -927,6 +927,11 @@ class Music:
         if not p or p["status"] != "pending" or p["action"] not in ("group_song", "attach_to_song"):
             raise ValueError("없는 제안이에요")
         pl, now = p["payload"], self.clock.now()
+        target = pl.get("collection_id")
+        free = [m for m in pl["members"] if not (s := self.song_of(m["item_id"])) or s["id"] == target]   # 다른 곡 카드에 이미 든 파일은 빼기
+        if not free:
+            self.dismiss(pid)
+            raise ValueError("이미 다른 곡 카드에 들어간 파일이에요")
         label = f"곡 카드 {'만듦' if p['action'] == 'group_song' else '에 붙임'}: {pl['title']}"
         with self.store.op("user", "proposal_approve", label, now=now, proposal_id=pid, meta=dict(items=[m["item_id"] for m in pl["members"]])), \
                 self.store.conn() as db:
@@ -938,7 +943,7 @@ class Music:
                 cid = pl["collection_id"]
                 if not db.execute("SELECT 1 FROM collections WHERE id = ? AND deleted_at IS NULL", (cid,)).fetchone():
                     raise ValueError("곡 카드가 없어졌어요")
-            for m in pl["members"]:
+            for m in free:
                 if not db.execute("SELECT 1 FROM items WHERE id = ? AND deleted_at IS NULL", (m["item_id"],)).fetchone():
                     continue
                 mid = db.execute("""INSERT OR IGNORE INTO collection_members(collection_id, item_id, role, version_label, added_at)
@@ -947,8 +952,11 @@ class Music:
                     self.store._rec(db, "collection_members", mid, "*", _absent(), self.store._get(db, "collection_members", mid, "*"))
             self.store._change(db, "proposals", pid, "status", "approved")
             self.store._change(db, "proposals", pid, "resolved_at", now)
-        for m in pl["members"]:
+        for m in free:
             self._write_text(m["item_id"])          # 검색 글에 '곡: …'
+        for q in self.pending():                    # 같은 파일을 다른 이름으로 묶자던 제안은 닫음
+            if all(self.song_of(m["item_id"]) for m in q["payload"]["members"]):
+                self.dismiss(q["id"])
         return cid
 
     def dismiss(self, pid: int) -> None:

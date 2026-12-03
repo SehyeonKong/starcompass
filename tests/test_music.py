@@ -373,3 +373,20 @@ def test_same_files_with_other_title_are_proposed_once(env, mus, band):
     assert mus._propose_group("하트 어택", "하트 어택", rows, env["clock"].now(), source="Claude") == 0
     assert mus._propose_group("Heart Attack", "heart attack", list(reversed(rows)), env["clock"].now()) == 0
     assert len(mus.pending()) == before
+
+
+def test_approving_one_closes_duplicate_title_proposal(env, mus, band):
+    """같은 파일을 다른 제목으로 묶자는 제안이 둘(전에 생긴 것) → 하나 승인하면 나머지는 닫히고, 곡 카드는 하나."""
+    mus.add_folder(str(band))
+    mus.scan_all()
+    rows = [r for r in mus._links().values() if "Heart Attack" in r["path"]]
+    mine = next(p for p in mus.pending() if p["payload"]["title"] == "Heart Attack")
+    with env["store"].conn() as db:      # 예전 중복 키로 이미 들어가 있던 제안 흉내
+        db.execute("UPDATE proposals SET dedupe_key = 'old' WHERE id = ?", (mine["id"],))
+    assert mus._propose_group("하트 어택", "하트 어택", rows, env["clock"].now(), source="Claude") == 1
+    dup = next(p for p in mus.pending() if p["payload"]["title"] == "하트 어택")
+    mus.approve(mine["id"])
+    assert dup["id"] not in [p["id"] for p in mus.pending()]
+    assert [c["title"] for c in mus.songs()].count("Heart Attack") == 1 and "하트 어택" not in [c["title"] for c in mus.songs()]
+    with pytest.raises(ValueError):
+        mus.approve(dup["id"])
