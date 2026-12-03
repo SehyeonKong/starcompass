@@ -1,8 +1,12 @@
-<ul class="jobs">
-  {% for j in jobs %}
-  <li class="job{% if j.state == 'failed' %} bad{% endif %}" title="{{ j.note }}">
-    <span class="job-name">{{ j.label }}{% if j.plan %} <span class="dim">· {{ j.plan }}</span>{% endif %}</span>
-    <span class="job-when">{{ j.when }}{% if j.state == 'skipped' %} · 건너뜀{% elif j.state == 'failed' %} · 실패{% endif %}</span>
-  </li>
-  {% endfor %}
-</ul>
+{% set bad = jobs|selectattr('state', 'equalto', 'failed')|list|length %}
+<details class="gs-more"{% if bad %} open{% endif %}>
+  <summary><span class="pop-h">뒤에서 하는 일</span><span class="fine">{{ jobs|length }}개{% if bad %} · <span class="warn-line">실패 {{ bad }}</span>{% endif %}</span></summary>
+  <ul class="jobs">
+    {% for j in jobs %}
+    <li class="job{% if j.state == 'failed' %} bad{% endif %}" title="{{ j.note }}">
+      <span class="job-name">{{ j.label }}{% if j.plan %} <span class="dim">· {{ j.plan }}</span>{% endif %}</span>
+      <span class="job-when">{{ j.when }}{% if j.state == 'skipped' %} · 건너뜀{% elif j.state == 'failed' %} · 실패{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</details>

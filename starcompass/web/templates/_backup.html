@@ -1,15 +1,15 @@
-<div class="lms-row"><span class="fine">맥 안 · {{ bk.last }} · {{ bk.n }}개 보관</span>
-  <button class="pill" type="button" hx-post="/api/backups/run" hx-target="#backup" hx-swap="innerHTML">지금 백업</button></div>
+<div class="lms-row"><span class="fine">맥 · {{ bk.last }}<small class="sub">{{ bk.n }}개 보관</small></span>
+  <button class="pill" type="button" hx-post="/api/backups/run" hx-target="#backup" hx-swap="innerHTML">지금</button></div>
 {% if bk.fail_n %}<p class="fine warn">{{ bk.fail_n }}일째 실패 · {{ bk.fail_note }}</p>{% endif %}
 {% if bk.offsite %}
-<p class="fine">iCloud 암호 사본 · {{ bk.off_last or '내일 새벽부터' }} · 최근 3개</p>
+<p class="fine">iCloud · {{ bk.off_last or '내일 새벽부터' }}<small class="sub">암호 건 사본 3개</small></p>
 {% elif bk.pw %}
 <div class="pw-box">
-  <p class="fine">이 암호를 아이폰 ‘암호’ 앱 등 다른 곳에 꼭 적어 두세요. 없으면 iCloud 사본을 열 수 없어요. 이 화면에서 다시 보여 주지 않아요.</p>
+  <p class="hint">이 암호를 ‘암호’ 앱 등에 적어 두세요. 없으면 iCloud 사본을 못 열고, 다시 보여 주지 않아요.</p>
   <p class="pw num">{{ bk.pw }}</p>
   <button class="pill accent" type="button" hx-post="/api/backups/offsite" hx-vals='{"on": 1}' hx-target="#backup" hx-swap="innerHTML">적어 뒀어요 · 켜기</button>
 </div>
 {% else %}
-<div class="lms-row"><span class="fine">iCloud에 암호 건 사본(맥이 고장 나도 되살리게)</span>
-  <button class="pill" type="button" hx-post="/api/backups/password" hx-target="#backup" hx-swap="innerHTML">암호 만들기</button></div>
+<div class="lms-row"><span class="fine">iCloud 사본 꺼짐<small class="sub">맥이 고장 나도 되살리는 암호 건 사본</small></span>
+  <button class="pill" type="button" hx-post="/api/backups/password" hx-target="#backup" hx-swap="innerHTML">켜기</button></div>
 {% endif %}

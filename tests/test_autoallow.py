@@ -63,4 +63,4 @@ def test_pause_after_20_per_hour(app):
         last = prop(st, 99)
         assert st.get_proposal(last)["status"] == "pending" and app.state.autoallow.paused()   # 멈추고 기다림
         assert any("멈춤" in t for t in nf.sent)
-        assert "자동 처리를 잠깐 멈췄어요" in c.get("/f/autoallow").text
+        assert "잠깐 멈춤" in c.get("/f/autoallow").text

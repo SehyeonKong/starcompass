@@ -552,6 +552,14 @@
     htmx.ajax('GET', '/f/event/' + id, { target: '#drawer-body', swap: 'innerHTML' });
   }
 
+  // ⚙ 접어 둔 칸 펼치기(LMS 주소 바꾸기·제출 확인 켜기, 12/04): data-reveal = 펼칠 칸 id
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-reveal]'); if (!b) return;
+    var t = $(b.dataset.reveal); if (!t) return;
+    t.hidden = !t.hidden;
+    if (!t.hidden) { var i = t.querySelector('input'); if (i) i.focus(); }
+  });
+
   /* ---------- ⚙ 호서대 LMS 달력 ---------- */
   function lmsResult(d) {
     $('lms-note').textContent = d.note || ''; $('lms-sync').hidden = false;
@@ -567,7 +575,7 @@
   $('lms-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var v = $('lms-url').value.trim(); if (!v) return;
-    lmsPost('/api/lms', new FormData($('lms-form'))).then(function () { $('lms-url').value = ''; $('lms-url').placeholder = '연결됨 · 바꾸려면 새 주소'; });
+    lmsPost('/api/lms', new FormData($('lms-form'))).then(function () { $('lms-url').value = ''; $('lms-url').placeholder = '새 주소로 바꿀 때만'; });
   });
   $('lms-sync').addEventListener('click', function () { lmsPost('/api/lms/sync', new FormData()); });
 
@@ -610,7 +618,7 @@
 
   /* ---------- 분류 추가 (지도 탭) ---------- */
   var catPop = $('cat-pop');
-  function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); }
+  function closeCatPop() { catPop.hidden = true; $('add-cat').setAttribute('aria-expanded', 'false'); catOpenIds = []; }
   $('add-cat').addEventListener('click', function () {
     $('gear-pop').hidden = true; placeCatPop(false);
     catPop.hidden = !catPop.hidden; $('add-cat').setAttribute('aria-expanded', String(!catPop.hidden));
@@ -674,7 +682,6 @@
     if (act === 'hint') fd.append('hint', form.querySelector('[name="hint"]').value);
     if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
     if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
-    if (act === 'order') fd.append('pos', form.querySelector('[name="pos"]').value);
     if (act === 'about') fd.append('about', form.querySelector('[name="about"]').value);
     fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
@@ -685,6 +692,28 @@
             } } : null);
       reloadCats();
     }).catch(function (e2) { toast(e2.message); });
+  });
+  // 분류 순서(12/04 사용자 '순서 바꾸게'): 목록의 ↑↓로 한 칸씩 → 지도 궤도·검색·목록이 이 순서를 따름, 알림에 되돌리기
+  var catOpenIds = [];   // 다시 그려도 펼쳐 둔 대분류는 그대로
+  document.addEventListener('click', function (e) {
+    var mb = e.target.closest('[data-cat-move]'); if (!mb) return;
+    e.preventDefault(); e.stopPropagation();
+    if (mb.disabled) return;
+    catOpenIds = [].map.call(document.querySelectorAll('#cat-list details[open]'), function (d) { return d.dataset.gid; });
+    mb.closest('.cl-ord').querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+    var fd = new FormData(); fd.append('pos', mb.dataset.pos);
+    fetch('/api/categories/' + mb.dataset.catMove + '/order', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
+    }).then(function (d) {
+      toast('순서를 바꿨어요', d.op_id ? { label: '되돌리기', run: function () {
+        fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
+      } } : null);
+      reloadCats();
+    }).catch(function (e2) { toast(e2.message); htmx.trigger(document.body, 'sc-changed'); });
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.target.id !== 'cat-list') return;
+    catOpenIds.forEach(function (g) { var d = document.querySelector('#cat-list details[data-gid="' + g + '"]'); if (d) d.open = true; });
   });
   function reloadCats() {
     loadGraph(true, { carry: true }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
@@ -734,29 +763,10 @@
   $('list-close').addEventListener('click', function () { setList(false); });
   document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(loadList, 300); });
 
-  /* ---------- 비서 창 (⌘J) ---------- */
-  function assistOpen() { return !$('assist').hidden; }
-  function setAssist(open) {
-    $('assist').hidden = !open; $('assist-btn').setAttribute('aria-expanded', String(open));
-    if (open) {
-      htmx.ajax('GET', '/f/chat', { target: '#chat-log', swap: 'innerHTML' }).then(chatBottom);
-      setTimeout(function () { $('chat-input').focus(); }, 30);
-    }
-  }
-  function chatBottom() { var l = $('chat-log'); l.scrollTop = l.scrollHeight; }
-  $('assist-btn').addEventListener('click', function () { setAssist(!assistOpen()); });
-  $('assist-close').addEventListener('click', function () { setAssist(false); });
-  $('assist').addEventListener('click', function (e) {
-    var c = e.target.closest('[data-say]'); if (!c) return;
-    $('chat-input').value = c.dataset.say; htmx.trigger($('chat-form'), 'submit');
-  });
-  document.body.addEventListener('htmx:afterSwap', function (e) { if ($('chat-log').contains(e.detail.target)) chatBottom(); });
-  document.body.addEventListener('htmx:afterSettle', function (e) { if ($('chat-log').contains(e.detail.elt)) chatBottom(); });
-
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
     if (body.dataset.tab === 'map' || e.ctrlKey) return;                       // 지도는 확대·축소, ⌃는 화면 확대
-    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea, .assist')) return;   // 제 스크롤이 있는 곳은 그대로
+    if (e.target.closest && e.target.closest('.scroll, .drawer, .pop, .sub-sheet, .body-box, textarea')) return;   // 제 스크롤이 있는 곳은 그대로
     var sc = document.querySelector('#p-' + body.dataset.tab + ' .scroll') || $('p-' + body.dataset.tab);
     if (!sc || sc.scrollHeight <= sc.clientHeight) return;
     sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY;
@@ -765,11 +775,9 @@
 
   /* ---------- 키보드 ---------- */
   document.addEventListener('keydown', function (e) {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAssist(!assistOpen()); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); show('find'); find.select(); return; }
     if ((e.metaKey || e.ctrlKey) && /^[1-6]$/.test(e.key)) { e.preventDefault(); show(TABS[Number(e.key) - 1]); return; }
     if (e.key === 'Escape') {
-      if (assistOpen()) { setAssist(false); return; }
       if (!$('gear-pop').hidden) { $('gear-pop').hidden = true; return; }
       if (!catPop.hidden) { closeCatPop(); return; }
       if (!$('drawer').hidden) { closeDrawer(); return; }

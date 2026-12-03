@@ -113,7 +113,7 @@ MODEL_CHOICES = {"enrich": ("haiku", "sonnet"), "search": ("haiku", "sonnet"), "
 MODEL_DEFAULT = {"enrich": "haiku", "search": "haiku", "answer": ""}
 MODEL_NAME = {"": "기본", "haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
 MODEL_ROWS = [(k, label, [(v, MODEL_NAME[v]) for v in MODEL_CHOICES[k]])
-              for k, label in (("enrich", "정리"), ("search", "뜻으로 찾기"), ("answer", "답·비서"))]
+              for k, label in (("enrich", "정리"), ("search", "검색"), ("answer", "답"))]
 
 
 def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, background: bool = True, answerer=None,
@@ -1475,7 +1475,7 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                     dest = next((x for x in others if x["name"] == "모음"), others[0])
                     subs.append(dict(id=sb["id"], name=sb["name"], n=sb["count"], top=False, hint=sb["hint"], about=sb["about"], pos=si, npos=len(c["subs"]),
                                      can=(c["name"], sb["name"]) != FALLBACK, to=f"{c['name']} › {dest['name']}"))
-            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"], about=c["about"],
+            groups.append(dict(id=c["id"], name=c["name"], n=c["count"], top=True, can=c["name"] != FALLBACK[0], to=FALLBACK[0], subs=subs, hint=c["hint"], about=c["about"],   # 순서(↑↓)는 기타도
                                pos=ci, npos=len(cats)))
         tree = store.tree()
         tops = [dict(id=c["id"], name=c["name"]) for c in tree]
