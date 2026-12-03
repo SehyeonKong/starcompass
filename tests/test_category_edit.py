@@ -1,4 +1,6 @@
 """분류 손보기(FR-K2): 이름 바꾸기·옮기기·합치기 — 모두 op 하나로 되돌림, '기타' 보호, 2단계 넘지 않음."""
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -80,3 +82,28 @@ def test_category_edit_api(tmp_path):
         assert f'data-cat-form="{sub}"' in html and "로 합치기" in html and "안으로 옮기기" in html
         iid = c.post("/api/text", data={"text": "회의 기록 메모"}).json()["id"]
         assert st.get(iid)["sub_name"] == "회의 기록"                               # 흉내 분류기 규칙도 새 이름으로
+
+
+def test_reorder_tops_and_subs_then_revert(tmp_path):
+    """분류 순서 바꾸기(12/03 사용자: 개발↔생활 궤도 자리 바꾸기): 목록·지도 순서가 따라옴, op 하나씩 되돌림."""
+    app = create_app(str(tmp_path), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    st = app.state.store
+    names = lambda: [c["name"] for c in st.tree()]
+    ids = {c["name"]: c["id"] for c in st.tree()}
+    assert names() == ["업무", "개발", "음악", "공부", "생활", "기타"]
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        a = c.post(f"/api/categories/{ids['생활']}/order", data={"pos": 1}).json()
+        b = c.post(f"/api/categories/{ids['개발']}/order", data={"pos": 4}).json()
+        assert names() == ["업무", "생활", "음악", "공부", "개발", "기타"]
+        assert [x["name"] for x in c.get("/api/graph").json()["categories"]] == names()     # 지도 궤도 순서도
+        html = c.get("/f/catlist").text
+        assert 'name="pos"' in html and 'data-act="order"' in html and "(궤도 순서)" in html
+        sub = st.sub_id("업무", "발표 자료")
+        c.post(f"/api/categories/{sub}/order", data={"pos": 0})
+        assert [s["name"] for s in st.tree()[0]["subs"]][0] == "발표 자료"
+        assert c.post(f"/api/categories/{sub}/order", data={"pos": 99}).json()["pos"] == 3      # 끝을 넘으면 맨 끝
+        c.post(f"/api/ops/{b['op_id']}/revert")
+        c.post(f"/api/ops/{a['op_id']}/revert")
+    assert names() == ["업무", "개발", "음악", "공부", "생활", "기타"]
+    eng = (Path(__file__).parent.parent / "starcompass/web/static/3d/sc-engine.js").read_text(encoding="utf-8")
+    assert "var order = M.cats.slice();" in eng and "var R = 14," in eng

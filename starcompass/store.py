@@ -477,6 +477,22 @@ class Store:
                     out[(c["name"], sb["name"])] = sb["hint"]
         return out
 
+    def place_category(self, cid: int, pos: int, now: float) -> dict:
+        """분류 순서 바꾸기(12/03 사용자: 개발↔생활 자리 바꾸기): 같은 층(대분류끼리·같은 대분류의 소분류끼리)에서 pos번째(0부터)로.
+        지도 궤도 순서·목록 순서가 이 순서를 따름. 바뀐 sort만 기록해 op 하나로 되돌림"""
+        with self.conn() as db:
+            row = self._cat(db, cid)
+            sib = [r["id"] for r in db.execute("SELECT id FROM categories WHERE parent_id IS ? ORDER BY sort, id", (row["parent_id"],))]
+        sib.remove(cid)
+        pos = max(0, min(int(pos), len(sib)))
+        sib.insert(pos, cid)
+        with self.op("user", "category_order", f"분류 순서: {row['name']} → {pos + 1}번째", now=now) as op, self.conn() as db:
+            for k, i in enumerate(sib):
+                if db.execute("SELECT sort FROM categories WHERE id = ?", (i,)).fetchone()[0] != k:
+                    self._change(db, "categories", i, "sort", k)
+            op["meta"] = dict(id=cid, pos=pos)
+        return dict(id=cid, pos=pos, op_id=op["id"])
+
     def move_category(self, cid: int, parent_id: int, now: float) -> dict:
         """소분류를 다른 대분류로(대분류는 옮기지 않음: 2단계를 넘지 않게)."""
         with self.conn() as db:

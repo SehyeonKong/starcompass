@@ -638,7 +638,7 @@
       }).then(function () { renderCats(); htmx.trigger(document.body, 'sc-changed'); });
     }).catch(function (e2) { b.disabled = false; toast(e2.message); });
   });
-  // 분류 고치기(FR-K2): 이름 바꾸기·합치기·옮기기 → 알림에 되돌리기, 지도·목록 다시 그림
+  // 분류 고치기(FR-K2): 이름 바꾸기·합치기·옮기기·순서 → 알림에 되돌리기, 지도·목록 다시 그림
   document.addEventListener('click', function (e) {
     var eb = e.target.closest('[data-cat-edit]');
     if (eb) {
@@ -653,10 +653,11 @@
     if (act === 'hint') fd.append('hint', form.querySelector('[name="hint"]').value);
     if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
     if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
+    if (act === 'order') fd.append('pos', form.querySelector('[name="pos"]').value);
     fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
     }).then(function (d) {
-      toast({ hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+      toast({ order: '순서를 바꿨어요', hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
             d.op_id ? { label: '되돌리기', run: function () {
               fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
             } } : null);
