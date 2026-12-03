@@ -3,6 +3,7 @@
 {% macro form(r) %}{% if r.can %}
 <form class="cl-edit" data-cat-form="{{ r.id }}" hidden>
   <div class="cl-edit-row"><input name="name" value="{{ r.name }}" maxlength="20" aria-label="새 이름"><button class="pill" type="button" data-act="rename">이름 바꾸기</button></div>
+  <div class="cl-edit-row"><input name="hint" value="{{ r.hint or '' }}" maxlength="80" placeholder="{{ '나누는 기준 (예: 소분류 = 프로젝트 이름)' if r.top else '무엇이 들어가나 (Claude가 분류할 때 봄)' }}" aria-label="설명"><button class="pill" type="button" data-act="hint">설명 저장</button></div>
   <div class="cl-edit-row"><select name="into" aria-label="합칠 곳">{% if r.top %}{% for t in tops if t.id != r.id %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}{% else %}{% for t in allsubs if t.id != r.id %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}{% endif %}</select><button class="pill" type="button" data-act="merge">로 합치기</button></div>
   {% if not r.top %}<div class="cl-edit-row"><select name="parent_id" aria-label="옮길 대분류">{% for t in tops if t.id != r.parent %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select><button class="pill" type="button" data-act="move">안으로 옮기기</button></div>{% endif %}
 </form>{% endif %}{% endmacro %}

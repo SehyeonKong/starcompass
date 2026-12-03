@@ -80,9 +80,10 @@
       changed();
     }).catch(function (e) { toast(e.message); });
   }
-  /* 넣은 글자 날려 보내기(12/02 사용자 요청): 입력칸 글자 하나하나가 살짝 떠올라 작은 점이 되고,
-     저마다 조금씩 다른 곡선으로 하늘 너머(오른쪽 위)로 날아감. 움직임 줄이기면 안 함 */
-  var FLY_MAX = 220;
+  /* 넣은 글 → 유성(12/03 사용자 선택, 예전 '위로 슉 사라짐'이 볼품없다는 의견): 글자가 가루가 되며 한 점으로 빨려 들어
+     밝은 유성 머리가 되고, 가늘고 끝이 뾰족한 꼬리를 남기며 하늘을 비스듬히 가로질러 마지막에 한 번 번쩍하고 타 없어짐.
+     장노출 사진 속 유성처럼(흰 머리, 꼬리는 옅은 초록빛으로 식으며 잠깐 남음). 움직임 줄이기면 안 함 */
+  var FLY_MAX = 220, METEOR_MS = 1250;
   function flyText(ta) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
     if (!ta.value.trim() || !document.body.animate) return false;
@@ -99,40 +100,92 @@
     var glyphs = [];
     Array.prototype.some.call(m.children, function (sp) {
       var b = sp.getBoundingClientRect();
-      if (sp.textContent.trim() && b.width && b.bottom > r.top && b.top < r.bottom) glyphs.push({ ch: sp.textContent, x: b.left, y: b.top, h: b.height });
+      if (sp.textContent.trim() && b.width && b.bottom > r.top && b.top < r.bottom) glyphs.push({ ch: sp.textContent, x: b.left, y: b.top, w: b.width, h: b.height });
       return glyphs.length >= FLY_MAX;
     });
     m.remove();
     if (!glyphs.length) { layer.remove(); return false; }
     layer.style.font = cs.fontWeight + ' ' + cs.fontSize + '/' + cs.lineHeight + ' ' + cs.fontFamily; layer.style.color = cs.color;
-    var W = window.innerWidth, gap = Math.min(10, 700 / glyphs.length), end = 0;
+    // 모이는 곳: 글자들 가운데(입력칸 안)
+    var sx = 0, sy = 0;
+    glyphs.forEach(function (g) { sx += g.x + g.w / 2; sy += g.y + g.h / 2; });
+    var gx = Math.max(r.left + 24, Math.min(r.right - 24, sx / glyphs.length)), gy = Math.max(r.top + 10, Math.min(r.bottom - 10, sy / glyphs.length));
+    var gap = Math.min(8, 320 / glyphs.length), gathered = 0;
     glyphs.forEach(function (g, i) {
       var el = document.createElement('span'); el.className = 'fly-g';
       el.style.left = g.x + 'px'; el.style.top = g.y + 'px'; el.style.lineHeight = g.h + 'px';
       var ch = document.createElement('span'); ch.className = 'fly-ch'; ch.textContent = g.ch;
-      var dot = document.createElement('span'); dot.className = 'fly-dot' + (Math.random() < 0.18 ? ' gold' : '');
+      var dot = document.createElement('span'); dot.className = 'fly-dot';
       el.append(ch, dot); layer.appendChild(el);
-      // 목표: 화면 오른쪽 위 하늘 너머(저마다 조금씩 다르게), 가운데쯤에서 옆으로 휘었다가 빨라지며 멀어짐
-      var tx = W * (0.62 + Math.random() * 0.34) - g.x, ty = -60 - Math.random() * 140 - g.y;
-      var len = Math.hypot(tx, ty) || 1, px = -ty / len, py = tx / len;
-      var bend = (0.15 + Math.random() * 0.35) * (Math.random() < 0.5 ? -1 : 1) * Math.min(220, len * 0.35);
-      var mx = tx * 0.32 + px * bend, my = ty * 0.32 + py * bend - 6;
-      var dur = 1500 + Math.random() * 600, delay = i * gap;
-      var o = { duration: dur, delay: delay, fill: 'both' };
+      // 가운데로 빨려 듦: 살짝 떠올랐다가 옆으로 조금 휘며 빨라짐, 점점 작아져 한 점에 묻힘
+      var dx = gx - (g.x + g.w / 2), dy = gy - (g.y + g.h / 2), d = Math.hypot(dx, dy) || 1;
+      var sw = (Math.random() < 0.5 ? -1 : 1) * Math.min(40, d * 0.25);
+      var mx = dx * 0.55 - dy / d * sw, my = dy * 0.55 + dx / d * sw - 4;
+      var dur = 520 + Math.random() * 180, delay = i * gap, o = { duration: dur, delay: delay, fill: 'both' };
       el.animate([
-        { transform: 'translate(0,0) scale(1)', easing: 'cubic-bezier(.22,1,.36,1)' },
-        { transform: 'translate(0,-9px) scale(1.05)', offset: 0.16, easing: 'cubic-bezier(.45,0,.55,1)' },
-        { transform: 'translate(' + mx + 'px,' + my + 'px) scale(.6)', offset: 0.52, easing: 'cubic-bezier(.55,0,.85,.35)' },
-        { transform: 'translate(' + tx + 'px,' + ty + 'px) scale(.25)' }
+        { transform: 'translate(0,0) scale(1)', easing: 'cubic-bezier(.3,0,.6,1)' },
+        { transform: 'translate(0,-5px) scale(1.04)', offset: 0.14, easing: 'cubic-bezier(.5,0,.9,.6)' },
+        { transform: 'translate(' + mx + 'px,' + my + 'px) scale(.55)', offset: 0.62, easing: 'cubic-bezier(.4,0,.9,.5)' },
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.2)' }
       ], o);
-      ch.animate([{ opacity: 1 }, { opacity: 1, offset: 0.2 }, { opacity: 0, offset: 0.46 }, { opacity: 0 }], o);
-      dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.24 }, { opacity: 0.95, offset: 0.44 }, { opacity: 0.8, offset: 0.82 }, { opacity: 0 }], o);
-      end = Math.max(end, delay + dur);
+      ch.animate([{ opacity: 1 }, { opacity: 1, offset: 0.12 }, { opacity: 0, offset: 0.42 }, { opacity: 0 }], o);
+      dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.18 }, { opacity: 0.9, offset: 0.4 }, { opacity: 0.9, offset: 0.85 }, { opacity: 0 }], o);
+      gathered = Math.max(gathered, delay + dur);
     });
+    meteor(layer, gx, gy, gathered);
     ta.classList.add('launching');   // 글자가 떠나는 동안 안내 글은 비워 둠
     setTimeout(function () { ta.classList.remove('launching'); }, 700);
-    setTimeout(function () { layer.remove(); }, end + 120);
+    setTimeout(function () { layer.remove(); }, gathered + METEOR_MS + 2600);
     return true;
+  }
+  /* 유성: 캔버스에 머리(빛 점) + 지나온 자리(꼬리)를 그림. 꼬리는 지난 위치마다 나이에 따라 옅고 가늘어짐 */
+  function meteor(layer, x0, y0, t0) {
+    var W = window.innerWidth, H = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cv = document.createElement('canvas'); cv.className = 'fly-canvas';
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); layer.appendChild(cv);
+    var c = cv.getContext('2d'); if (!c) return;
+    c.scale(dpr, dpr);
+    var ang = -(0.28 + Math.random() * 0.17), ux = Math.cos(ang), uy = Math.sin(ang);   // 오른쪽 위로 16~26도
+    var L = Math.max(460, Math.min((W - x0) / ux, (y0 + 40) / -uy) * 0.95);   // 화면 끝 조금 앞에서 타 없어짐
+    var start = performance.now() + t0 - 140, hist = [];
+    function sm(a, b, x) { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
+    function bright(t) { return sm(0, 0.1, t) * (1 - sm(0.72, 1, t)) * 0.85 + 0.75 * Math.exp(-Math.pow((t - 0.8) / 0.06, 2)); }   // 끝에서 한 번 번쩍
+    function frame(now) {
+      if (!cv.isConnected) return;
+      var dt = now - start, t = dt / METEOR_MS;
+      c.clearRect(0, 0, W, H); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+      if (t >= 0 && t <= 1) {
+        var k = L * (0.3 * t + 0.7 * t * t);   // 점점 빨라짐
+        hist.push({ x: x0 + ux * k, y: y0 + uy * k, b: bright(t), at: now });
+      }
+      var live = 0;
+      for (var i = 1; i < hist.length; i++) {
+        var p = hist[i - 1], q = hist[i], age = now - q.at;
+        var a = q.b * (Math.exp(-age / 330) * 0.9 + Math.exp(-age / 1400) * 0.1);   // 빨리 식는 빛 + 잠깐 남는 옅은 흔적
+        if (a < 0.006) continue;
+        live++;
+        var cool = Math.min(1, age / 300), rr = Math.round(255 - 70 * cool), gg = Math.round(250 + 5 * cool), bb = Math.round(238 - 20 * cool);
+        c.strokeStyle = 'rgba(' + rr + ',' + gg + ',' + bb + ',' + (a * 0.14).toFixed(3) + ')'; c.lineWidth = 6 + 8 * a;   // 옅은 번짐
+        c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke();
+        c.strokeStyle = 'rgba(' + rr + ',' + gg + ',' + bb + ',' + Math.min(1, a).toFixed(3) + ')'; c.lineWidth = 0.5 + 1.7 * a;   // 가는 심
+        c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke();
+      }
+      var hb = t < 0 ? 0.55 * sm(-260 / METEOR_MS, 0, t) : t <= 1 ? bright(t) : 0;   // 모이는 동안 머리가 차오름
+      if (hb > 0.01) {
+        var h = t < 0 ? { x: x0, y: y0 } : hist[hist.length - 1], R = 4 + 16 * hb;
+        var halo = c.createRadialGradient(h.x, h.y, 0, h.x, h.y, R * 3);   // 머리 둘레 넓고 옅은 빛
+        halo.addColorStop(0, 'rgba(255,244,225,' + (hb * 0.14).toFixed(3) + ')'); halo.addColorStop(1, 'rgba(255,244,225,0)');
+        c.fillStyle = halo; c.beginPath(); c.arc(h.x, h.y, R * 3, 0, Math.PI * 2); c.fill();
+        var gr = c.createRadialGradient(h.x, h.y, 0, h.x, h.y, R);
+        gr.addColorStop(0, 'rgba(255,252,244,' + Math.min(1, hb).toFixed(3) + ')');
+        gr.addColorStop(0.25, 'rgba(255,240,215,' + (hb * 0.45).toFixed(3) + ')');
+        gr.addColorStop(1, 'rgba(255,230,200,0)');
+        c.fillStyle = gr; c.beginPath(); c.arc(h.x, h.y, R, 0, Math.PI * 2); c.fill();
+      }
+      if (t < 1 || live) requestAnimationFrame(frame);
+      else c.clearRect(0, 0, W, H);
+    }
+    requestAnimationFrame(frame);
   }
   add.addEventListener('input', function () { grow(add); });
   add.addEventListener('keydown', function (e) {
@@ -626,12 +679,13 @@
     e.preventDefault();
     var form = ab.closest('.cl-edit'), id = form.dataset.catForm, act = ab.dataset.act, fd = new FormData();
     if (act === 'rename') fd.append('name', form.querySelector('[name="name"]').value);
+    if (act === 'hint') fd.append('hint', form.querySelector('[name="hint"]').value);
     if (act === 'merge') fd.append('into', form.querySelector('[name="into"]').value);
     if (act === 'move') fd.append('parent_id', form.querySelector('[name="parent_id"]').value);
     fetch('/api/categories/' + id + '/' + act, { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || '바꾸지 못했어요'); return d; });
     }).then(function (d) {
-      toast({ rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
+      toast({ hint: '설명을 저장했어요', rename: '이름을 바꿨어요', merge: '합쳤어요' + (d.moved ? ' · 자료 ' + d.moved + '개' : ''), move: '옮겼어요' }[act],
             d.op_id ? { label: '되돌리기', run: function () {
               fetch('/api/ops/' + d.op_id + '/revert', { method: 'POST' }).then(function () { reloadCats(); });
             } } : null);
