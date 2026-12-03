@@ -10,8 +10,8 @@ from typing import Callable
 log = logging.getLogger("starcompass.autoallow")
 DANGEROUS = {"purge", "restore_backup", "move_calendar", "create_token", "delete_item"}
 HOURLY_MAX = 20
-ACTION_LABEL = {"add_event": "달력에 넣기", "create_subcategory": "새 소분류 만들기", "group_song": "곡 카드 묶기",
-                "attach_to_song": "곡 카드에 붙이기"}
+ACTION_LABEL = {"add_event": "달력에 넣기", "create_subcategory": "새 소분류 만들기", "group_song": "곡 위성 만들기",
+                "attach_to_song": "곡 위성에 붙이기"}
 
 
 class AutoAllow:

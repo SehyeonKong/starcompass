@@ -1,6 +1,7 @@
 """웹 화면(FastAPI + Jinja2 + HTMX). 127.0.0.1에서만 연다."""
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -743,7 +744,13 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         cat, sub = store.sub_path(sub_id)
         items = store.list(limit=300, sub_id=sub_id, light=True)
         card = about_card(store.category_about(sub_id))   # 소개 카드(12/03): 무엇인지·단계·다음 할 일·Claude Code로 이어 하기
-        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items, card=card))
+        cid = music.song_by_sub(sub_id)                   # 곡 위성: 곡 파일(버전·재생)을 맨 위에, 나머지는 '관련 자료'
+        s = music.song(cid) if cid else None
+        if s:
+            mine = {f["item_id"] for ln in s["lines"] for f in ln["files"]}
+            items = [it for it in items if it["id"] not in mine]
+        return tpl.TemplateResponse(request, "_sub.html", ctx(request, cat=cat, sub=sub, sub_id=sub_id, items=items, card=card,
+                                                              s=s, here=same_mac(request)))
 
     # ---------- 비서 ----------
     @app.get("/f/brief", response_class=HTMLResponse)
@@ -1168,10 +1175,15 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
 
     @app.post("/songs/{cid}/remove", response_class=HTMLResponse)
     def song_remove(cid: int):
-        music.remove_song(cid)
+        try:
+            r = music.remove_song(cid)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         op = store.ops(limit=1)
-        return HTMLResponse('<p class="muted pad">곡 카드를 풀었어요. 자료는 그대로예요.</p>',
-                            headers={"HX-Trigger": json.dumps({"sc-changed": True, "sc-toast": {"text": "곡 카드를 풀었어요", "op": op[0]["id"] if op else None}})})
+        msg = f"곡 위성을 풀었어요. 파일은 ‘{r['moved_to']}’로 옮겼어요." if r["moved_to"] else "곡 카드를 풀었어요. 자료는 그대로예요."
+        return HTMLResponse(f'<p class="muted pad">{html.escape(msg)}</p>',
+                            headers={"HX-Trigger": json.dumps({"sc-changed": True, "sc-toast": {"text": "곡 위성을 풀었어요" if r["moved_to"] else "곡 카드를 풀었어요",
+                                                                                                "op": op[0]["id"] if op else None}})})
 
     @app.get("/f/music", response_class=HTMLResponse)
     def music_fragment(request: Request):
@@ -1430,6 +1442,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         for e in (ingest.enricher, ingest.fallback):
             if hasattr(e, "sync_rules"):
                 e.sync_rules([(c["name"], sb["name"]) for c in store.tree() for sb in c["subs"]], store.user_subs())
+
+    music.on_tree = sync_rules          # 곡 위성을 만들거나 지움
 
     @app.post("/api/ops/{op_id}/revert")
     def revert_op(op_id: int):
