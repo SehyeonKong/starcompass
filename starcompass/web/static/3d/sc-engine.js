@@ -308,6 +308,24 @@
     M.items.forEach(function (it) { solarItem(M, it, it.ref != null ? rng(hstr('i' + it.ref)) : r); });
     solarPlace(M);
   }
+  /* 기본 시점 거리: 바깥 궤도(가장 바깥 행성의 위성까지)가 화면 안에 다 들어오게(12/03 사용자: 궤도가 커지니 다른 분류가 안 보임,
+     기본 화면을 더 와이드하게). 예전엔 바깥 반지름 × 1.85로 고정이라 기울인 원반의 앞쪽 고리가 화면 아래로 잘렸음.
+     장면은 pitch만큼 숙여 있고 카메라는 정면 거리 d: 원반 위 점 (E cosθ, 0, E sinθ) → 화면 x = E cosθ/(d − E sinθ cos p), y = E sinθ sin p/(…).
+     화면 비율을 보고, 왼쪽 분류 목록·위 탭 자리만큼 여백(가로 0.86·세로 0.8)을 남김. aspect는 시험용 */
+  function solarFitDist(E, pitch, aspect) {
+    var asp = aspect || Math.max(0.5, (window.innerWidth || 1200) / Math.max(1, window.innerHeight || 800));
+    var tv = Math.tan(38 * Math.PI / 360), tx = tv * asp * 0.86, ty = tv * 0.8, cp = Math.cos(pitch), sp = Math.sin(pitch);
+    function fits(d) {
+      for (var i = 0; i < 96; i++) {
+        var th = i / 96 * Math.PI * 2, sn = Math.sin(th), z = d - E * sn * cp;
+        if (z <= 0 || Math.abs(E * Math.cos(th)) / z > tx || Math.abs(E * sn * sp) / z > ty) return false;
+      }
+      return true;
+    }
+    var lo = E, hi = E * 8;
+    for (var k = 0; k < 28; k++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    return Math.min(hi, E * 3.2);   // 세로로 긴 폰 화면은 다 넣으면 너무 작아져서 이만큼까지만
+  }
   function solarItem(M, it, ri) {   // 자료 하나가 위성 궤도에서 앉을 자리(자기 번호로)
     var s = M.subs[it.sub];
     it.dA = clamp(gauss(ri) * s.spread * 0.5, -s.spread, s.spread);
@@ -1092,7 +1110,7 @@
     else if (layout === 'sphere') layoutSphere(M);
     else if (layout === 'galaxy') layoutGalaxy(M);
     else if (layout === 'stars') layoutStars(M);
-    else if (layout === 'solar') { layoutSolar(M); V.dist = clamp(M.geo.extent * 1.85, 110, 240); V.maxDist = V.dist * 1.8; }
+    else if (layout === 'solar') { layoutSolar(M); V.dist = Math.max(110, solarFitDist(M.geo.extent, V.pitch)); V.maxDist = V.dist * 1.8; }
     else if (layout === 'nebula') layoutOrbit(M, 50, 7.5);
     else layoutOrbit(M, 46, 11.5);
     var N = M.items.length, CAP = N + 48;   // CAP: 다시 그리지 않고 새 자료를 더할 여유 자리(absorb)
