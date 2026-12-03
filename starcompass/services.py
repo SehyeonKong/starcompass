@@ -1112,3 +1112,18 @@ class Ask:
             job["status"], job["error"] = "error", str(e)
         except Exception as e:   # 무엇이 터져도 화면이 '답하는 중'에 갇히지 않게
             job["status"], job["error"] = "error", f"답하지 못했어요: {e}"[:300]
+
+
+def trash_examples(store, now: float) -> tuple[list[dict], int]:
+    """예시 자료를 휴지통으로(30일 뒤 정해진 청소가 영구 삭제, 그 전엔 되살릴 수 있음) + 그 자료에서 나온 기다리는 제안은 거절.
+    (지운 자료, 거절한 제안 수)."""
+    items = store.example_items()
+    ids = {it["id"] for it in items}
+    for iid in sorted(ids):
+        store.trash(iid, now)
+    n = 0
+    for p in store.proposals("pending"):
+        if p.get("item_id") in ids:
+            store.resolve_proposal(p["id"], "dismissed", now)
+            n += 1
+    return items, n

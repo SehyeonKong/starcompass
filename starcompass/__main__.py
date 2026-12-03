@@ -101,6 +101,31 @@ def restore_cmd(a) -> int:
     return 0 if r["ok"] else 1
 
 
+def clean_examples_cmd(a) -> int:
+    """프로토 때 넣은 예시 자료(--seed)만 휴지통으로. --yes 없이는 무엇을 지울지만 보여 줌."""
+    import time
+    from .services import trash_examples
+    from .store import Store
+    db = os.path.join(a.data, "starcompass.db")
+    if not os.path.exists(db):
+        print("데이터 폴더에 DB가 없어요:", a.data, file=sys.stderr)
+        return 1
+    store = Store(db)
+    items = store.example_items()
+    if not items:
+        print("예시 자료가 없어요. 지울 것 없음")
+        return 0
+    print(f"예시 자료 {len(items)}개 (프로토 때 --seed로 넣은 것, 다른 입구로도 넣은 자료는 뺌):")
+    for it in items[:80]:
+        print("  ·", it["title"] or "(제목 없음)")
+    if not a.yes:
+        print("\n지우려면 같은 명령에 --yes 를 붙여요. 휴지통으로 가고 30일 안엔 되살릴 수 있어요")
+        return 0
+    gone, n = trash_examples(store, time.time())
+    print(f"휴지통으로 {len(gone)}개" + (f", 그 자료에서 나온 제안 {n}개 거절" if n else "") + ". 화면은 새로 고치면 반영돼요")
+    return 0
+
+
 def doctor(a) -> int:
     from . import service
     for ok, msg in service.checks():
@@ -132,6 +157,8 @@ def main(argv=None) -> int:
     pr.add_argument("--out", required=True)
     pr.add_argument("--claude", action="store_true")
     sub.add_parser("doctor", help="켤 수 있는지 점검", parents=[common])
+    ce = sub.add_parser("clean-examples", help="프로토 때 넣은 예시 자료만 휴지통으로(--yes 없으면 목록만)", parents=[common])
+    ce.add_argument("--yes", action="store_true")
     rs = sub.add_parser("restore", help="백업 되살리기(빈 폴더로)")
     rs.add_argument("src", help="backups/날짜 폴더 또는 iCloud의 Starcompass-….dmg")
     rs.add_argument("--to", required=True, help="되살릴 빈 폴더")
@@ -149,6 +176,8 @@ def main(argv=None) -> int:
         return doctor(a)
     if a.cmd == "restore":
         return restore_cmd(a)
+    if a.cmd == "clean-examples":
+        return clean_examples_cmd(a)
     return serve(a)
 
 

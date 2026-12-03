@@ -899,6 +899,15 @@ class Store:
                    LEFT JOIN field_overrides ft ON ft.item_id = i.id AND ft.field = 'title'
                    WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC LIMIT ?""", (limit,))]
 
+    def example_items(self) -> list[dict]:
+        """프로토 때 --seed로 넣은 예시 자료: 저장 기록이 모두 'seed'인 것(다른 입구로도 넣은 적 있으면 실제로 쓴 것이라 뺌)."""
+        with self.conn() as db:
+            return [dict(r) for r in db.execute(
+                """SELECT v.id, v.title, v.kind FROM item_view v
+                   WHERE EXISTS (SELECT 1 FROM captures c WHERE c.item_id = v.id AND c.channel = 'seed')
+                     AND NOT EXISTS (SELECT 1 FROM captures c WHERE c.item_id = v.id AND c.channel != 'seed')
+                   ORDER BY v.id""")]
+
     def expired_trash(self, now: float) -> list[int]:
         with self.conn() as db:
             return [r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?",
