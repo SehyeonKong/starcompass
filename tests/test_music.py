@@ -409,3 +409,47 @@ def test_rename_keeps_item_and_title_follows(env, mus, band):
     assert titles[b] == "하트어택 첫 녹음"
     assert mus.link_row(logic)["path"] == str(band / "망각 완성.logicx")
     assert a in [r["item"]["id"] for r in Search(env["store"]).run("최종")["results"]]
+
+
+def test_link_race_leaves_no_empty_item_and_orphan_is_not_stuck(env, mus, band):
+    """12/03 사고: 폴더 훑기와 Finder 연결이 같은 파일을 동시에 넣어 경로 없는 빈 자료가 '정리 중'에 영원히 남음
+    → 지도 갱신·날아드는 연출이 통째로 멈춤. 이제 뒤쪽은 빈 자료를 치우고 먼저 연결된 자료를 돌려주고,
+    예전에 남은 빈 자료는 다시 정리할 때 '정리 중'에서 빠짐."""
+    store, p = env["store"], str(band / "존 기타 톤.mp3")
+    real_create = store.create_item
+    winner = {}
+
+    def racing_create(*a, **k):   # 내가 자료를 만드는 사이 다른 쪽이 같은 경로를 먼저 연결함
+        iid = real_create(*a, **k)
+        if not winner:
+            other = real_create("linked", 1.0, "music", raw=p)
+            with store.conn() as db:
+                db.execute("INSERT INTO linked_files(item_id, path, meta_state, checked_at) VALUES(?,?, 'waiting_local', 0)", (other, p))
+            winner["id"] = other
+        return iid
+    store.create_item = racing_create
+    got = mus.link(p, channel="finder")
+    store.create_item = real_create
+    assert got == winner["id"]
+    with store.conn() as db:
+        live = [r[0] for r in db.execute("SELECT id FROM items WHERE kind = 'linked' AND deleted_at IS NULL")]
+    assert live == [winner["id"]]                                                 # 빈 자료는 휴지통으로
+    orphan = real_create("linked", 2.0, "finder", raw="/없는/경로.mp3")           # 예전에 남은 빈 자료
+    env["ingest"].process(orphan)
+    assert orphan not in store.unfinished()                                       # 더는 '정리 중'이 아님
+    assert store.get(orphan)["error"] == "연결한 파일 경로가 없어요"
+
+
+def test_counts_tell_map_which_items_to_wait_for(env, tmp_path):
+    """지도는 자기가 넣은 것·막 생긴 것(3분 안)만 기다림: 오래 안 끝나는 자료가 갱신을 막지 않게(12/03)."""
+    from starcompass.web.app import create_app
+    app = create_app(str(tmp_path / "d"), fetcher=FakeFetcher(), clock=FakeClock(), background=False)
+    st = app.state.store
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        old_id = st.create_item("linked", 0.0, "finder", raw="/x.mp3")   # 오래전에 멈춘 자료
+        c0 = c.get("/api/counts").json()
+        assert old_id in c0["working_ids"] and c0["working"] >= 1 and c0["fresh_working"] == 0
+    js = (M.__file__.replace("music.py", "web/static/app.js"))
+    src = open(js, encoding="utf-8").read()
+    assert "var wait = mine || c.fresh_working > 0;" in src and "if (!wait) refreshGraph();" in src
+    assert "if (!c.working) refreshGraph();" not in src

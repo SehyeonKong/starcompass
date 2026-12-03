@@ -1074,6 +1074,11 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                               OR kind IN ('proposal_approve', 'revert')""").fetchone()[0])   # 분류 옮김·만들기도 지도에
             c["cal_version"] = db.execute("SELECT COALESCE(MAX(updated_at), 0) || ':' || COUNT(*) FROM events").fetchone()[0] + \
                 ":" + str(db.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0])
+            # 지도 갱신은 '방금 넣은 것'만 기다림(12/03): 예전엔 정리 중이 하나라도 있으면 안 그렸는데, 끝나지 않는 자료 하나 때문에
+            # 새 자료가 날아드는 연출·지도 갱신이 통째로 멈췄음 → 화면이 자기가 넣은 id와 막 생긴 것(3분 안)만 기다림
+            busy = "deleted_at IS NULL AND 'pending' IN (extract_state, ai_state, index_state)"
+            c["working_ids"] = [r[0] for r in db.execute(f"SELECT id FROM items WHERE {busy} ORDER BY id DESC LIMIT 200")]
+            c["fresh_working"] = db.execute(f"SELECT COUNT(*) FROM items WHERE {busy} AND created_at > ?", (clock.now() - 180,)).fetchone()[0]
         c["check"] = check_count()
         return c
 
