@@ -20,6 +20,7 @@
 
   /* ---------- 탭 ---------- */
   var TABS = ['find', 'add', 'map', 'cal', 'due', 'check'];   // 위 막대 순서 = ⌘1~6 (검색이 맨 왼쪽, 12/03 사용자 요청)
+  var HOME = document.body.classList.contains('phone') ? 'find' : 'map';   // 첫 화면: 맥 = 지도(12/04 사용자), 폰 = 검색(지도 탭 없음)
   function show(tab, opts) {
     opts = opts || {};
     var prev = body.dataset.tab;
@@ -30,7 +31,7 @@
       $('t-' + t).setAttribute('aria-selected', String(t === tab));
       $('p-' + t).hidden = t !== tab;
     });
-    if (!opts.keepHash) history.replaceState(null, '', tab === 'find' ? '/' : '#' + tab);   // 첫 화면 = 검색(12/03 사용자 결정)
+    if (!opts.keepHash) history.replaceState(null, '', tab === HOME ? '/' : '#' + tab);   // 첫 화면: 맥 = 지도(12/04 사용자, 그 전엔 검색), 폰 = 검색
     if (tab === 'add') setTimeout(function () { $('add-input').focus(); }, 30);
     if (tab === 'find') {   // 다른 탭에 있는 동안 자료가 바뀌었으면 '최근 넣은 것'·결과를 새로
       if (!$('results').dataset.loaded) runSearch(''); else if (findStale) runSearch(lastQ, browseView);
@@ -853,7 +854,7 @@
         prev: extra && extra.prev, enter: extra && extra.enter, arrive: extra && extra.arrive,   // 분류가 생기고 없어질 때 이어지는 움직임
         follow: old ? function () { return old && old.snapshot ? old.snapshot() : null; } : null,   // 첫 장면 직전 예전 지도의 바로 지금 모습
         catFirst: true,   // 전체 화면에선 카테고리만 누름, 들어간 뒤에 자료
-        intro: extra && extra.intro ? { dur: 2.5, at: window.SC_INTRO_AT } : null, onIntroEnd: introDone,   // 첫 화면 비행
+        intro: extra && extra.intro ? { dur: 4, at: window.SC_INTRO_AT } : null, onIntroEnd: introDone,   // 첫 화면 비행
         labelFont: '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif', labelWeights: [300, 500], labelScale: 0.78,
         itemScreenX: function () {   // 자료는 서랍(오른쪽)을 뺀 나머지의 가운데에
           var w = window.innerWidth, dw = Math.min(Math.max(440, w * 0.34), 660);   // CSS의 서랍 너비와 같게
@@ -942,17 +943,13 @@
   window.scSub = function (ref, name) { curSub = { ref: ref, name: name }; ctrl.focusSubRef(ref); openSubDrawer(ref); };
 
   /* ---------- 첫 화면 비행 ----------
-     12/04 사용자: 첫 실행 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로 들어오는 화면(three.js 3D, 약 2.5초).
+     12/04 사용자: 첫 실행 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로 들어오는 화면(three.js 3D).
+     → '훨씬 더 멀리서 느리게 → 빨라짐 → 가까워지며 느려짐, 첫 화면은 지도 탭'(약 4초).
      브라우저 탭 처음 열 때만(같은 탭 새로고침은 생략), 폰에선 안 함. 날아오는 동안 위 글자·버튼은 감췄다가(누를 수도 없음) 도착하며 천천히 띄움 */
   var introOn = false;
-  function introWanted() {
-    if (body.classList.contains('phone') || /^item=/.test(location.hash.slice(1))) return false;   // 자료 바로 열기 주소면 안 함
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-    try { if (sessionStorage.getItem('sc-intro')) return false; sessionStorage.setItem('sc-intro', '1'); } catch (e) {}
-    return true;
-  }
+  function introWanted() { return body.classList.contains('intro'); }   // index.html 맨 앞 스크립트가 첫 그림 전에 정함
   function introChrome(on) {
-    document.querySelectorAll('.bar, .panes').forEach(function (el) { el.inert = on; });
+    document.querySelectorAll('.bar, .panes, .add-cat').forEach(function (el) { el.inert = on; });
     body.classList.toggle('intro', on);
   }
   function introDone() {
@@ -967,7 +964,7 @@
     if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
     syncShape();
     var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
-    show(TABS.indexOf(h) >= 0 ? h : 'find', { keepHash: true });
+    show(TABS.indexOf(h) >= 0 ? h : HOME, { keepHash: true });
     introOn = introWanted();
     if (introOn) { introChrome(true); setTimeout(function () { if (!ctrl) introDone(); }, 8000); }   // 지도를 못 받아도 8초 뒤엔 화면을 돌려줌
     loadGraph(false, introOn ? { intro: true } : null).then(function () { if (m) openDrawer(Number(m[1])); if (!ctrl) introDone(); }, introDone);

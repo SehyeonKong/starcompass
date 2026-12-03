@@ -19,7 +19,17 @@
 <script src="/static/3d/sc-engine.js?v={{ asset_v }}" defer></script>
 <script src="/static/app.js?v={{ asset_v }}" defer></script>
 </head>
-<body data-tab="find" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}"{% if phone_mode %} class="phone"{% endif %}>
+{% set home = "find" if phone_mode else "map" %}{# 첫 화면: 맥 = 지도(12/04 사용자), 폰 = 검색(폰엔 지도 탭 없음) #}
+<body data-tab="{{ home }}" data-prefs='{{ prefs|tojson }}' data-total="{{ counts.total }}"{% if phone_mode %} class="phone"{% endif %}>
+<script>/* 첫 화면 비행(탭 처음 열 때만, 폰·움직임 줄이기·자료 바로 열기 주소면 안 함): 첫 그림 전에 정해야
+   글자·버튼이 잠깐 보였다 사라지지 않음. app.js는 body.intro로 비행 여부를 앎 */
+(function () { try {
+  var b = document.body;
+  if (b.classList.contains('phone') || /^item=/.test(location.hash.slice(1)) || sessionStorage.getItem('sc-intro')) return;
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  sessionStorage.setItem('sc-intro', '1'); b.classList.add('intro');
+} catch (e) {} })();
+</script>
 <div id="stage" class="stage"><canvas id="sky" tabindex="-1" aria-label="내 자료 지도"></canvas></div>
 <div class="scrim" aria-hidden="true"></div>
 
@@ -29,9 +39,9 @@
     <span>STARCOMPASS</span>
   </a>
   <nav class="tabs" role="tablist" aria-label="화면">
-    <button role="tab" id="t-find" data-tab="find" aria-selected="true" aria-controls="p-find">검색</button>
+    <button role="tab" id="t-find" data-tab="find" aria-selected="{{ 'true' if home == 'find' else 'false' }}" aria-controls="p-find">검색</button>
     <button role="tab" id="t-add" data-tab="add" aria-selected="false" aria-controls="p-add">넣기</button>
-    <button role="tab" id="t-map" class="no-phone" data-tab="map" aria-selected="false" aria-controls="p-map">지도</button>
+    <button role="tab" id="t-map" class="no-phone" data-tab="map" aria-selected="{{ 'true' if home == 'map' else 'false' }}" aria-controls="p-map">지도</button>
     <button role="tab" id="t-cal" data-tab="cal" aria-selected="false" aria-controls="p-cal">달력</button>
     <button role="tab" id="t-due" data-tab="due" aria-selected="false" aria-controls="p-due">일정<span class="count" id="due-count" {% if not due_n %}hidden{% endif %}>{{ due_n }}</span></button>
     <button role="tab" id="t-check" data-tab="check" aria-selected="false" aria-controls="p-check">확인<span class="count" id="review-count" {% if not check_n %}hidden{% endif %}>{{ check_n }}</span></button>
@@ -65,7 +75,7 @@
     <p class="add-more"><button type="button" class="textbtn" id="new-doc">새 문서 쓰기</button></p>
   </section>
 
-  <section id="p-find" class="pane" role="tabpanel" aria-labelledby="t-find">
+  <section id="p-find" class="pane" role="tabpanel" aria-labelledby="t-find"{% if home != "find" %} hidden{% endif %}>
     <div class="field hero">
       <label for="find-input" class="sr">찾을 말</label>
       <button class="scope-chip" id="scope-chip" type="button" title="전체에서 검색" hidden><span id="scope-name"></span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 2l6 6M8 2 2 8"/></svg></button>
@@ -95,7 +105,7 @@
     </div>
   </section>
 
-  <section id="p-map" class="pane map" role="tabpanel" aria-labelledby="t-map" hidden>
+  <section id="p-map" class="pane map" role="tabpanel" aria-labelledby="t-map"{% if home != "map" %} hidden{% endif %}>
     <div id="map-cats" class="map-cats" aria-label="대분류로 가기"></div>
     <div id="nogl" class="nogl" hidden>
       <p class="nogl-h">3D를 그릴 수 없어요</p>

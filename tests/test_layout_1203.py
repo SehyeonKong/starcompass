@@ -10,8 +10,9 @@ def test_layout_after_1203(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         page = c.get("/").text
         assert page.index('id="t-find"') < page.index('id="t-add"') < page.index('id="t-map"')
-        assert '<body data-tab="find" ' in page and 'id="t-find" data-tab="find" aria-selected="true"' in page   # 첫 화면 = 검색
-        assert 'aria-labelledby="t-find">' in page and 'aria-labelledby="t-add" hidden>' in page
+        # 첫 화면: 맥 = 지도(12/04 사용자, 그 전엔 검색)
+        assert '<body data-tab="map" ' in page and 'id="t-map" class="no-phone" data-tab="map" aria-selected="true"' in page
+        assert 'aria-labelledby="t-map">' in page and 'aria-labelledby="t-find" hidden>' in page and 'aria-labelledby="t-add" hidden>' in page
         add = page[page.index('id="p-add"'):page.index('id="p-find"')]
         assert 'id="brief"' not in add and "recent" not in add
         due = page[page.index('id="p-due"'):page.index('id="p-check"')]

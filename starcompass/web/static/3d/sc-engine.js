@@ -2138,15 +2138,17 @@
       }
     }
 
-    /* 첫 화면 비행(12/04 사용자: 탭 처음 열 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로, three.js 3D, 약 2.5초).
-       카메라 길(z축)을 둘러싼 별 기둥을 만들고, 기본 시점 거리의 7배에서 빠르게 출발해 점점 느려지며 기본 시점에 도착.
+    /* 첫 화면 비행(12/04 사용자: 탭 처음 열 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로, three.js 3D).
+       → 사용자 '훨씬 더 멀리서 느리게 가다가 빨라지다가 가까워지면서 느려지게'(약 4초).
+       카메라 길(z축)을 둘러싼 별 기둥을 만들고, 기본 시점 거리의 25배에서 천천히 출발 → 가운데서 가장 빠르게 → 살며시 도착.
+       방향·기울기는 뒤쪽 절반에서 기본 시점으로(태양계가 보이기 시작할 때).
        하늘 별은 그동안 카메라와 같이 움직임(먼 하늘), 도착하면 제자리. 끝나면 별 기둥은 지움.
        at: 진행을 그 자리(0~1)에 멈춤(화면 캡처 확인용) */
     var intro = null;
     function startIntro(o) {
-      var dur = o.dur || 2.5, to = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
-      var far = to.dist * 7, z0 = to.dist + 12, z1 = far + 1300;   // 도착 바로 앞까지 별(느려지는 동안에도 천천히 스쳐 감)
-      var n = Math.round(15000 * Q.qp), r = rng(9090), c = new T.Color();
+      var dur = o.dur || 4, to = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
+      var far = to.dist * 25, z0 = to.dist + 12, z1 = far + 1300;   // 도착 바로 앞까지 별(느려지는 동안에도 천천히 스쳐 감)
+      var n = Math.min(60000, Math.round(4.5 * (z1 - z0) * Q.qp)), r = rng(9090), c = new T.Color();   // 길이에 맞춘 밀도
       var p = new Float32Array(n * 3), col = new Float32Array(n * 3), mag = new Float32Array(n);
       var temps = ['#A9BEFF', '#D6E0FF', '#F4F5FA', '#FFEBD2', '#FFC995'];
       for (var i = 0; i < n; i++) {
@@ -2167,7 +2169,7 @@
         transparent: true, depthWrite: false, blending: glow ? T.AdditiveBlending : T.NormalBlending }));
       pts.frustumCulled = false; pts.renderOrder = -9;
       scene.add(pts);
-      camera.far = z1 + 200; camera.updateProjectionMatrix();
+      camera.near = 2; camera.far = z1 + 200; camera.updateProjectionMatrix();   // 먼 거리 깊이 정밀도(코앞 별은 어차피 옅어짐)
       intro = { pts: pts, fade: fade, dur: dur, t0: t, at: o.at, told: false, to: to,
                 from: { yaw: to.yaw - 0.35, pitch: to.pitch * 0.45, dist: far } };
       introStep();
@@ -2176,20 +2178,20 @@
       var I = intro;
       if (anim) { endIntro(); return; }   // 다른 움직임(분류 보기 등)이 시작되면 거기서 넘겨줌
       if (I.at != null) I.t0 = t - I.at * I.dur;
-      var k = clamp((t - I.t0) / I.dur, 0, 1), s = easeInOut(k);
-      cam.dist = I.to.dist + (I.from.dist - I.to.dist) * (1 - easeOut(k));   // 빠르게 출발 → 살며시 도착
+      var k = clamp((t - I.t0) / I.dur, 0, 1), s = easeInOut(clamp((k - 0.45) / 0.55, 0, 1));
+      cam.dist = I.to.dist + (I.from.dist - I.to.dist) * (1 - easeInOut(k));   // 천천히 출발 → 가운데서 가장 빠르게 → 살며시 도착
       cam.yaw = I.from.yaw + (I.to.yaw - I.from.yaw) * s;
       cam.pitch = I.from.pitch + (I.to.pitch - I.from.pitch) * s;
       I.fade.value = clamp((t - I.t0) / 0.35, 0, 1);
       if (starField) starField.position.z = cam.dist - I.to.dist;
-      if (!I.told && k >= 0.78) { I.told = true; if (opts.onIntroEnd) opts.onIntroEnd(); }   // 도착 조금 전부터 화면 글자를 띄움
+      if (!I.told && k >= 1 - 0.7 / I.dur) { I.told = true; if (opts.onIntroEnd) opts.onIntroEnd(); }   // 도착 0.7초 전부터 화면 글자를 띄움
       if (k >= 1 && I.at == null) endIntro();
     }
     function endIntro() {
       var I = intro;
       intro = null;
       scene.remove(I.pts); I.pts.geometry.dispose(); I.pts.material.dispose();
-      camera.far = 2000; camera.updateProjectionMatrix();
+      camera.near = 0.5; camera.far = 2000; camera.updateProjectionMatrix();
       if (starField) starField.position.z = 0;
       if (!I.told && opts.onIntroEnd) opts.onIntroEnd();
     }
