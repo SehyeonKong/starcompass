@@ -24,6 +24,7 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable
@@ -133,6 +134,15 @@ def fingerprint(path: str) -> tuple[int, float] | None:
         return size, mt
     except OSError:
         return None
+
+
+def readable(path: str) -> bool:
+    """폴더 안을 볼 수 있나. 바탕화면·문서처럼 맥이 지키는 곳은 서버(launchd 파이썬)에 권한이 없으면 못 봄."""
+    try:
+        with os.scandir(path):
+            return True
+    except OSError:
+        return False
 
 
 def scan(root: str, max_depth: int = MAX_DEPTH) -> list[str]:
@@ -427,6 +437,7 @@ class Music:
     model: str = "haiku"
     pending_settle: dict = field(default_factory=dict)               # 아직 저장 중인 패키지: 경로 → 처음 본 시각
     fetching: dict = field(default_factory=dict)                     # iCloud 받기를 부탁한 자료 → 부탁한 시각
+    _busy: threading.Lock = field(default_factory=threading.Lock, repr=False)   # 1분 예약과 '지금 훑기'가 겹치면 같은 파일을 두 번 연결하려 함
 
     def __post_init__(self):
         with self.store.conn() as db:
@@ -465,18 +476,32 @@ class Music:
 
     # ---- 훑기 ----
     def scan_all(self) -> str | None:
-        """1분마다(stat만). 새 파일 연결 · 바뀐 것 다시 읽기 · 내려온 것 읽기 · 없어진 것 다시 찾기 → 곡 카드 제안."""
+        """1분마다(stat만). 새 파일 연결 · 바뀐 것 다시 읽기 · 내려온 것 읽기 · 없어진 것 다시 찾기 → 곡 카드 제안.
+        이미 훑는 중이면 그냥 넘어감."""
+        if not self._busy.acquire(blocking=False):
+            return None
+        try:
+            return self._scan_all()
+        finally:
+            self._busy.release()
+
+    def _scan_all(self) -> str | None:
         now = self.clock.now()
         made = changed = moved = lost = 0
         known, ignored = self._links(), self._ignored()
         seen: dict[str, int] = {}
+        blocked: list[str] = []
         for f in self.folders():
             if not f["enabled"] or not os.path.isdir(f["path"]):
+                continue
+            if not readable(f["path"]):
+                blocked.append(f["path"])      # 권한이 없을 뿐 → 안의 자료를 '원본 없음'으로 만들지 않음
                 continue
             for p in scan(f["path"], f["max_depth"]):
                 seen[p] = f["id"]
         new = [p for p in seen if p not in known and p not in ignored]
-        known = {p: r for p, r in known.items() if not r["trashed"]}     # 휴지통에 있는 건 그대로 둠(다시 만들지도 않음)
+        known = {p: r for p, r in known.items() if not r["trashed"]
+                 and not any(p.startswith(b + os.sep) for b in blocked)}   # 휴지통에 있는 건 그대로 둠(다시 만들지도 않음)
         # 없어진 것: 새로 보인 파일 중 이름·크기가 같으면 옮긴 것, 아니면 Spotlight
         for path, row in known.items():
             if os.path.exists(path):
@@ -492,7 +517,8 @@ class Music:
             elif not row["missing_since"]:
                 self._set_link(row["item_id"], missing_since=now)
                 lost += 1
-        known = {p: r for p, r in self._links().items() if not r["trashed"]}
+        known = {p: r for p, r in self._links().items() if not r["trashed"]
+                 and not any(p.startswith(b + os.sep) for b in blocked)}
         for p in new:
             if self._settling(p, now):
                 continue
@@ -515,8 +541,10 @@ class Music:
                                         (lost, "개 원본 없음"), (proposed, "개 곡 카드 제안")) if n]
         note = " · ".join(parts) or None
         last = json.loads(self.store.get_setting("music_last", "{}") or "{}")
-        self.store.set_setting("music_last", json.dumps(dict(at=now, note=note or last.get("note"),
+        self.store.set_setting("music_last", json.dumps(dict(at=now, note=note or last.get("note"), blocked=blocked,
                                                              changed_at=now if note else last.get("changed_at")), ensure_ascii=False))
+        if blocked:
+            log.warning("음악 폴더를 못 열어요(맥 권한): %s", ", ".join(blocked))
         return note
 
     def last(self) -> dict:

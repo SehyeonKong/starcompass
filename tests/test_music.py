@@ -339,3 +339,27 @@ def test_phone_cannot_open_on_mac(web):
     assert "로직에서 열기" not in web.get(f"/f/item/{iid}", headers={"host": "phone.example"}).text
     assert web.post(f"/items/{iid}/open", headers={"host": "phone.example"}).status_code == 403
     assert web.post(f"/items/{iid}/reveal", headers={"host": "phone.example"}).status_code == 403
+
+
+def test_folder_without_mac_permission_is_not_missing(env, mus, band, monkeypatch):
+    """바탕화면 권한이 없는 서버: 폴더를 못 열면 안의 자료를 '원본 없음'으로 만들지 않고 ⚙에 알림."""
+    mus.add_folder(str(band))
+    mus.scan_all()
+    monkeypatch.setattr(M, "readable", lambda p: False)
+    real_exists = os.path.exists
+    monkeypatch.setattr(os.path, "exists", lambda p: False if str(p).startswith(str(band)) else real_exists(p))
+    assert mus.scan_all() is None
+    with env["store"].conn() as db:
+        assert not db.execute("SELECT COUNT(*) FROM linked_files WHERE missing_since IS NOT NULL").fetchone()[0]
+    assert mus.last()["blocked"] == [str(band)]
+
+
+def test_scan_skips_when_already_running(env, mus, band):
+    mus.add_folder(str(band))
+    assert mus._busy.acquire()
+    try:
+        assert mus.scan_all() is None
+        assert not env["store"].list(limit=50)
+    finally:
+        mus._busy.release()
+    assert "7개 연결" in mus.scan_all()

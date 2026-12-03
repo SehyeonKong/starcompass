@@ -2,7 +2,7 @@
 <ul class="mf-list">
   {% for f in folders %}
   <li class="lms-row">
-    <span class="fine mf-path" title="{{ f.path }}">{{ f.shown }} · <span class="num">{{ f.n }}</span>개</span>
+    <span class="fine mf-path" title="{{ f.path }}">{{ f.shown }} · <span class="num">{{ f.n }}</span>개{% if f.path in (last.blocked or []) %}<br><span class="warn-line">맥 권한이 없어 못 열어요 — 시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더(또는 전체 디스크 접근)에서 Python을 켜 주세요</span>{% endif %}</span>
     <button class="pill" type="button" hx-post="/api/music/folders/{{ f.id }}/delete" hx-target="#music" title="감시만 멈춰요(연결한 자료는 그대로)">빼기</button>
   </li>
   {% endfor %}
