@@ -10,6 +10,8 @@
   다시 찾고, 못 찾으면 missing_since('원본 없음'). macOS 북마크는 Swift 도우미가 더 필요해서 이번엔 안 씀(SRS §6.10에 적음).
 - **곡 카드**: 이름 규칙(날짜·번호·확장자 떼기, 로직 프로젝트 폴더 안 파일은 그 폴더의 곡)으로 묶을 후보를 찾고
   항상 제안(proposals: group_song / attach_to_song) → 승인. 규칙으로 못 정한 것만 Claude(haiku)에 한 번 물음(group_files).
+- **곡 위성**(12/03): 곡 카드 = '음악 › 곡 제목' 소분류. 묶기를 승인하면 소분류를 만들고(같은 이름이 있으면 그걸 씀) 파일을 그리로
+  옮김(한 op). 사용자가 음악 아래 소분류를 먼저 만들면 이름이 맞는 파일을 '넣을까?'로 제안. 제목은 소분류 이름을 따름.
 - **작은 음원 보관**: 30MB 이하 mp3·m4a는 맥에 내려와 있을 때만 데이터 폴더 files/music/<id>/에 복사(설정에서 끄기).
 """
 from __future__ import annotations
@@ -52,6 +54,8 @@ MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aif": 
         ".mp4": "video/mp4", ".logicx": "application/x-logic-project", ".band": "application/x-garageband-project"}
 FORMAT = {".logicx": "로직 프로젝트", ".band": "개러지밴드 프로젝트", ".mp4": "영상"}
 MUSIC_SUB = ("음악", "곡 작업")
+SONG_HINT = "곡 ‘{}’의 녹음·프로젝트·가사·메모"     # 곡 위성 설명: Claude 정리가 가사·메모도 이 위성에 넣게
+SUB_MAX = 20                                       # 분류 이름 길이(store.add_category)
 
 
 # ---------------- 파일 보기 (stat만) ----------------
@@ -368,6 +372,15 @@ def song_key(name: str) -> str:
     return song_title(name).lower()
 
 
+def loose(key: str) -> str:
+    """띄어쓰기만 다른 이름도 같은 곡: '구인류의사랑' = '구인류의 사랑'."""
+    return "".join((key or "").lower().split())
+
+
+def sub_name(title: str) -> str:
+    return " ".join(title.split())[:SUB_MAX].strip()
+
+
 def version_label(name: str) -> str:
     """같은 버전의 다른 형식(Heart Attack_first1.mp3·.wav)을 한 줄로: 확장자만 뗀 이름."""
     return display_name(name)
@@ -412,6 +425,11 @@ CREATE TABLE IF NOT EXISTS collection_members(
   UNIQUE(collection_id, item_id));
 CREATE INDEX IF NOT EXISTS collection_members_item ON collection_members(item_id);
 """
+# 곡 위성(12/03): 곡 카드가 이어진 '음악 › 곡 제목' 소분류, 승인이 만든 소분류인가(풀면 지움)
+COLLECTION_COLS = (("sub_id", "INTEGER"), ("own_sub", "INTEGER NOT NULL DEFAULT 0"))
+# 곡 카드 제목 = 이어진 소분류 이름(소분류를 바꾸면 곡 제목도)
+SONG_SELECT = """SELECT c.id, c.type, COALESCE(s.name, c.title) AS title, c.note_md, c.song_key, c.created_at, c.deleted_at,
+  s.id AS sub_id, c.own_sub FROM collections c LEFT JOIN categories s ON s.id = c.sub_id"""
 META_COLS = ("format", "duration_s", "bpm", "song_key", "signature", "track_count", "sample_rate", "width", "height")
 
 GROUP_SCHEMA = {
@@ -435,6 +453,7 @@ class Music:
     downloader: Callable[[str], None] | None = None                  # iCloud 내려받기 부탁
     runner: object | None = None                                     # Claude(group_files). 없으면 규칙만
     on_call: Callable[[dict], None] | None = None
+    on_tree: Callable[[], None] | None = None                        # 분류가 바뀜(곡 위성 만듦·지움·이름) → 낱말 규칙 맞추기
     model: str = "haiku"
     pending_settle: dict = field(default_factory=dict)               # 아직 저장 중인 패키지: 경로 → 처음 본 시각
     fetching: dict = field(default_factory=dict)                     # iCloud 받기를 부탁한 자료 → 부탁한 시각
@@ -444,6 +463,10 @@ class Music:
     def __post_init__(self):
         with self.store.conn() as db:
             db.executescript(SCHEMA)
+            have = {r[1] for r in db.execute("PRAGMA table_info(collections)")}
+            for col, ddl in COLLECTION_COLS:
+                if col not in have:
+                    db.execute(f"ALTER TABLE collections ADD COLUMN {col} {ddl}")
 
     # ---- 음악 작업 폴더 ----
     def folders(self) -> list[dict]:
@@ -808,20 +831,21 @@ class Music:
     # ---- 곡 카드 ----
     def song_of(self, iid: int) -> dict | None:
         with self.store.conn() as db:
-            r = db.execute("""SELECT c.id, c.title FROM collection_members m JOIN collections c ON c.id = m.collection_id
-                              WHERE m.item_id = ? AND c.deleted_at IS NULL ORDER BY c.id LIMIT 1""", (iid,)).fetchone()
-            return dict(r) if r else None
+            r = db.execute(f"""SELECT * FROM ({SONG_SELECT}) c WHERE c.deleted_at IS NULL
+                               AND c.id IN (SELECT collection_id FROM collection_members WHERE item_id = ?) ORDER BY c.id LIMIT 1""",
+                           (iid,)).fetchone()
+            return dict(id=r["id"], title=r["title"], sub_id=r["sub_id"]) if r else None
 
     def songs(self) -> list[dict]:
         with self.store.conn() as db:
-            rows = [dict(r) for r in db.execute("""SELECT c.*, COUNT(v.id) n FROM collections c
+            rows = [dict(r) for r in db.execute(f"""SELECT c.*, COUNT(v.id) n FROM ({SONG_SELECT}) c
                        LEFT JOIN collection_members m ON m.collection_id = c.id LEFT JOIN item_view v ON v.id = m.item_id
                        WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.title""")]
         return rows
 
     def song(self, cid: int) -> dict | None:
         with self.store.conn() as db:
-            c = db.execute("SELECT * FROM collections WHERE id = ? AND deleted_at IS NULL", (cid,)).fetchone()
+            c = db.execute(f"SELECT * FROM ({SONG_SELECT}) c WHERE c.id = ? AND c.deleted_at IS NULL", (cid,)).fetchone()
             if not c:
                 return None
             mem = [dict(r) for r in db.execute("""SELECT m.item_id, m.role, m.version_label, m.added_at, v.title, v.file_name
@@ -841,6 +865,43 @@ class Music:
             ln["files"].sort(key=lambda f: (0 if ext_of(f["file_name"] or "") in KEEP_EXTS else 1, f["file_name"] or ""))
         meta = next((m["view"] for m in mem if m["role"] == "project" and m["view"] and m["view"]["facts"]), None)
         return dict(c, lines=out, n=len(mem), facts=meta["facts"] if meta else [])
+
+    def song_by_sub(self, sub_id: int) -> int | None:
+        """이 소분류에 이어진 곡 카드 id."""
+        with self.store.conn() as db:
+            r = db.execute("SELECT id FROM collections WHERE sub_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1", (sub_id,)).fetchone()
+            return r[0] if r else None
+
+    def song_subs(self) -> dict[str, dict]:
+        """곡 카드를 기다리는 곡 위성: 음악 아래 사용자가 만든 소분류 중 곡 카드와 이어진 적이 없는 것 → {느슨한 열쇠: 소분류}.
+        (이어졌다가 푼 것은 빼서 다시 묻지 않음)"""
+        with self.store.conn() as db:
+            rows = db.execute("""SELECT s.id, s.name FROM categories s JOIN categories p ON p.id = s.parent_id
+                                 WHERE p.parent_id IS NULL AND p.name = ? AND s.created_by = 'user'
+                                 AND NOT EXISTS (SELECT 1 FROM collections c WHERE c.sub_id = s.id) ORDER BY s.id""",
+                              (MUSIC_SUB[0],)).fetchall()
+        out: dict[str, dict] = {}
+        for r in rows:
+            out.setdefault(loose(song_key(r["name"])), dict(id=r["id"], name=r["name"]))
+        return out
+
+    def _song_sub(self, title: str, want: int | None, now: float) -> tuple[int | None, bool]:
+        """곡 위성 정하기: 제안이 가리킨 소분류 → 이름이 맞는 기다리는 위성 → 같은 이름 소분류 → 새로 만듦. (소분류 id, 새로 만들었나)"""
+        name = sub_name(title)
+        with self.store.conn() as db:
+            top = db.execute("SELECT id FROM categories WHERE parent_id IS NULL AND name = ?", (MUSIC_SUB[0],)).fetchone()
+            if not top:
+                return None, False                     # '음악' 대분류를 지웠으면 곡 카드만
+            if want and db.execute("SELECT 1 FROM categories WHERE id = ? AND parent_id = ?", (want, top[0])).fetchone():
+                return want, False
+            same = db.execute("SELECT id FROM categories WHERE parent_id = ? AND name = ?", (top[0], name)).fetchone()
+        waiting = self.song_subs().get(loose(song_key(title)))
+        if waiting:
+            return waiting["id"], False
+        if same:
+            return same[0], False
+        made = self.store.add_category(name, top[0], now, hint=SONG_HINT.format(name))
+        return made["id"], True
 
     def _pending_items(self) -> set[int]:
         out: set[int] = set()
@@ -878,11 +939,16 @@ class Music:
         if not free:
             return 0
         now, made = self.clock.now(), 0
-        songs = {c["song_key"]: c for c in self.songs() if c.get("song_key")}
+        songs: dict[str, dict] = {}
+        for c in self.songs():
+            for k in (c.get("song_key"), song_key(c["title"])):
+                if k:
+                    songs.setdefault(loose(k), c)
+        subs = self.song_subs()
         groups: dict[str, dict] = {}
         for r in free:
             k, title = self._key(r)
-            g = groups.setdefault(k, dict(title=title, rows=[]))
+            g = groups.setdefault(loose(k), dict(title=title, rows=[]))
             g["rows"].append(r)
             if is_package(r["path"]) or len(title) < len(g["title"]):    # 프로젝트 이름 → 가장 짧은 이름을 곡 제목으로
                 g["title"] = title
@@ -890,20 +956,26 @@ class Music:
         for k, g in groups.items():
             if k in songs:
                 made += self._propose_attach(songs[k], g["rows"], now)
+            elif k in subs:                                 # 사용자가 만든 곡 위성: 파일 하나여도 '넣을까?'
+                made += self._propose_group(subs[k]["name"], k, g["rows"], now, sub=subs[k])
             elif len(g["rows"]) >= 2:
                 made += self._propose_group(g["title"], k, g["rows"], now)
             else:
                 alone.extend(g["rows"])
-        made += self._ask_claude(alone, now)
+        made += self._ask_claude(alone, now, subs)
         return made
 
     def _members(self, rows: list[dict]) -> list[dict]:
         return [dict(item_id=r["item_id"], role=role_of(r["path"]), version=version_label(os.path.basename(r["path"])),
                      name=nfc(os.path.basename(r["path"]))) for r in rows]
 
-    def _propose_group(self, title: str, key: str, rows: list[dict], now: float, source: str = "음악 폴더") -> int:
-        pid = self.store.add_proposal("group_song", dict(title=title, key=key, members=self._members(rows)), now,
-                                      dedupe_key="song:" + ",".join(str(i) for i in sorted(r["item_id"] for r in rows)),   # 같은 파일 묶음이면 이름이 달라도 한 번만
+    def _propose_group(self, title: str, key: str, rows: list[dict], now: float, source: str = "음악 폴더", sub: dict | None = None) -> int:
+        ids = ",".join(str(i) for i in sorted(r["item_id"] for r in rows))
+        pl = dict(title=title, key=key, members=self._members(rows))
+        if sub:                                      # 이미 있는 곡 위성에 넣기
+            pl["sub_id"] = sub["id"]
+        pid = self.store.add_proposal("group_song", pl, now,
+                                      dedupe_key=f"songsub:{sub['id']}:{ids}" if sub else "song:" + ids,   # 같은 파일 묶음이면 이름이 달라도 한 번만
                                       source=source)
         return 1 if pid else 0
 
@@ -912,12 +984,18 @@ class Music:
                                       dedupe_key=f"attach:{song['id']}:{','.join(str(r['item_id']) for r in rows)}", source=source)
         return 1 if pid else 0
 
-    def _ask_claude(self, alone: list[dict], now: float) -> int:
+    def _ask_claude(self, alone: list[dict], now: float, subs: dict[str, dict] | None = None) -> int:
+        subs = subs or {}
         asked = set(json.loads(self.store.get_setting("music_asked", "[]") or "[]"))
+        names = {s["name"] for s in subs.values()}
+        told = set(json.loads(self.store.get_setting("music_asked_subs", "[]") or "[]"))
+        if names - told:
+            asked = set()                            # 새 곡 위성이 생김 → 혼자 남은 파일을 그 이름과 함께 한 번 더 물음
         todo = [r for r in alone if r["item_id"] not in asked]
         if not self.runner or not todo:
             return 0
-        titles = sorted({c["title"] for c in self.songs()} | {p["payload"]["title"] for p in self.store.proposals() if p["action"] == "group_song"})
+        titles = sorted({c["title"] for c in self.songs()} | names |
+                        {p["payload"]["title"] for p in self.store.proposals() if p["action"] == "group_song"})
         lines = [f"{r['item_id']}: {nfc(os.path.basename(r['path']))} (폴더: {nfc(os.path.basename(os.path.dirname(r['path'])))})" for r in todo]
         prompt = ("이미 있는 곡 제목:\n" + ("\n".join(f"- {t}" for t in titles) or "(없음)") + "\n\n묶을 파일(id: 이름):\n" + "\n".join(lines) +
                   "\n\n같은 곡끼리 groups로. 이미 있는 곡이면 title을 그 제목 그대로.")
@@ -930,6 +1008,7 @@ class Music:
             log.warning("곡 묶기 Claude 실패: %s", e)
             return 0
         self.store.set_setting("music_asked", json.dumps(sorted(asked | {r["item_id"] for r in todo})))
+        self.store.set_setting("music_asked_subs", json.dumps(sorted(names | told), ensure_ascii=False))
         by_id = {r["item_id"]: r for r in todo}
         songs = {c["title"]: c for c in self.songs()}
         made = 0
@@ -943,6 +1022,9 @@ class Music:
             if title in songs:
                 made += self._propose_attach(songs[title], rows, now, source="Claude 묶기")
                 continue
+            if (sub := subs.get(loose(song_key(title)))) is not None:
+                made += self._propose_group(sub["name"], loose(song_key(title)), rows, now, source="Claude 묶기", sub=sub)
+                continue
             pend = next((p for p in self.store.proposals() if p["action"] == "group_song" and p["payload"]["title"] == title), None)
             if pend:                                         # 규칙으로 만든 제안에 더함
                 pl = pend["payload"]
@@ -955,7 +1037,7 @@ class Music:
         return made
 
     def approve(self, pid: int) -> int:
-        """곡 카드 묶기·붙이기 승인(한 op로 되돌릴 수 있음). 곡 카드 id."""
+        """곡 카드 묶기·붙이기 승인(한 op로 되돌릴 수 있음): 곡 위성(음악 › 곡 제목)을 만들고 파일을 그리로 옮김. 곡 카드 id."""
         p = self.store.get_proposal(pid)
         if not p or p["status"] != "pending" or p["action"] not in ("group_song", "attach_to_song"):
             raise ValueError("없는 제안이에요")
@@ -965,31 +1047,43 @@ class Music:
         if not free:
             self.dismiss(pid)
             raise ValueError("이미 다른 곡 카드에 들어간 파일이에요")
-        label = f"곡 카드 {'만듦' if p['action'] == 'group_song' else '에 붙임'}: {pl['title']}"
-        with self.store.op("user", "proposal_approve", label, now=now, proposal_id=pid, meta=dict(items=[m["item_id"] for m in pl["members"]])), \
-                self.store.conn() as db:
+        label = f"곡 위성 {'만듦' if p['action'] == 'group_song' else '에 붙임'}: {pl['title']}"
+        made_sub = False
+        with self.store.op("user", "proposal_approve", label, now=now, proposal_id=pid, meta=dict(items=[m["item_id"] for m in pl["members"]])):
             if p["action"] == "group_song":
-                cid = db.execute("INSERT INTO collections(type, title, song_key, created_at) VALUES('song', ?, ?, ?)",
-                                 (pl["title"], pl.get("key") or song_key(pl["title"]), now)).lastrowid
-                self.store._rec(db, "collections", cid, "*", _absent(), self.store._get(db, "collections", cid, "*"))
-            else:
-                cid = pl["collection_id"]
-                if not db.execute("SELECT 1 FROM collections WHERE id = ? AND deleted_at IS NULL", (cid,)).fetchone():
-                    raise ValueError("곡 카드가 없어졌어요")
-            for m in free:
-                if not db.execute("SELECT 1 FROM items WHERE id = ? AND deleted_at IS NULL", (m["item_id"],)).fetchone():
-                    continue
-                mid = db.execute("""INSERT OR IGNORE INTO collection_members(collection_id, item_id, role, version_label, added_at)
-                                    VALUES(?,?,?,?,?)""", (cid, m["item_id"], m["role"], m["version"], now)).lastrowid
-                if mid:
-                    self.store._rec(db, "collection_members", mid, "*", _absent(), self.store._get(db, "collection_members", mid, "*"))
-            self.store._change(db, "proposals", pid, "status", "approved")
-            self.store._change(db, "proposals", pid, "resolved_at", now)
+                sub, made_sub = self._song_sub(pl["title"], pl.get("sub_id"), now)
+            with self.store.conn() as db:
+                if p["action"] == "group_song":
+                    cid = db.execute("INSERT INTO collections(type, title, song_key, created_at, sub_id, own_sub) VALUES('song', ?, ?, ?, ?, ?)",
+                                     (pl["title"], pl.get("key") or song_key(pl["title"]), now, sub, int(made_sub))).lastrowid
+                    self.store._rec(db, "collections", cid, "*", _absent(), self.store._get(db, "collections", cid, "*"))
+                else:
+                    cid = pl["collection_id"]
+                    c = db.execute(f"SELECT * FROM ({SONG_SELECT}) c WHERE c.id = ? AND c.deleted_at IS NULL", (cid,)).fetchone()
+                    if not c:
+                        raise ValueError("곡 카드가 없어졌어요")
+                    sub = c["sub_id"]
+                moved = []
+                for m in free:
+                    if not db.execute("SELECT 1 FROM items WHERE id = ? AND deleted_at IS NULL", (m["item_id"],)).fetchone():
+                        continue
+                    moved.append(m["item_id"])
+                    mid = db.execute("""INSERT OR IGNORE INTO collection_members(collection_id, item_id, role, version_label, added_at)
+                                        VALUES(?,?,?,?,?)""", (cid, m["item_id"], m["role"], m["version"], now)).lastrowid
+                    if mid:
+                        self.store._rec(db, "collection_members", mid, "*", _absent(), self.store._get(db, "collection_members", mid, "*"))
+                self.store._change(db, "proposals", pid, "status", "approved")
+                self.store._change(db, "proposals", pid, "resolved_at", now)
+            if sub:
+                for iid in moved:                       # 파일을 곡 위성으로(직접 옮긴 것처럼 → 다시 정리해도 그대로)
+                    self.store.set_override(iid, "category_id", str(sub), now)
         for m in free:
             self._write_text(m["item_id"])          # 검색 글에 '곡: …'
         for q in self.pending():                    # 같은 파일을 다른 이름으로 묶자던 제안은 닫음
             if all(self.song_of(m["item_id"]) for m in q["payload"]["members"]):
                 self.dismiss(q["id"])
+        if made_sub and self.on_tree:
+            self.on_tree()
         return cid
 
     def dismiss(self, pid: int) -> None:
@@ -998,23 +1092,45 @@ class Music:
     def pending(self) -> list[dict]:
         return [p for p in self.store.proposals() if p["action"] in ("group_song", "attach_to_song")]
 
-    def remove_song(self, cid: int) -> None:
-        """곡 카드 풀기(자료는 그대로). 이력에 남아 되돌릴 수 있음."""
-        with self.store.op("user", "song_remove", "곡 카드 풂", now=self.clock.now()), self.store.conn() as db:
-            self.store._change(db, "collections", cid, "deleted_at", self.clock.now())
-            ids = [r[0] for r in db.execute("SELECT item_id FROM collection_members WHERE collection_id = ?", (cid,))]
+    def remove_song(self, cid: int) -> dict:
+        """곡 카드 풀기. 승인이 만든 곡 위성이면 위성도 지우고 그 안 자료는 '음악 › 곡 작업'으로(사용자가 만든 위성은 그대로).
+        한 op로 남아 되돌릴 수 있음."""
+        now = self.clock.now()
+        with self.store.op("user", "song_remove", "곡 위성 풂", now=now):
+            with self.store.conn() as db:
+                c = db.execute(f"SELECT * FROM ({SONG_SELECT}) c WHERE c.id = ? AND c.deleted_at IS NULL", (cid,)).fetchone()
+                if not c:
+                    raise ValueError("이미 풀린 곡 카드예요")
+                self.store._change(db, "collections", cid, "deleted_at", now)
+                ids = [r[0] for r in db.execute("SELECT item_id FROM collection_members WHERE collection_id = ?", (cid,))]
+            gone = None
+            if c["sub_id"] and c["own_sub"]:
+                dest = self.store.sub_id(*MUSIC_SUB)
+                if dest != c["sub_id"]:
+                    gone = self.store.delete_category(c["sub_id"], now, into=dest)
         for iid in ids:
             self._write_text(iid)
+        if gone and self.on_tree:
+            self.on_tree()
+        return dict(title=c["title"], moved_to=gone["to"] if gone else None)
 
     def rename_song(self, cid: int, title: str) -> None:
         title = " ".join((title or "").split())[:60]
         if not title:
             raise ValueError("곡 제목을 써 주세요")
-        with self.store.op("user", "song_rename", f"곡 제목 바꿈: {title}", now=self.clock.now()), self.store.conn() as db:
-            self.store._change(db, "collections", cid, "title", title)
-            ids = [r[0] for r in db.execute("SELECT item_id FROM collection_members WHERE collection_id = ?", (cid,))]
+        now = self.clock.now()
+        with self.store.op("user", "song_rename", f"곡 제목 바꿈: {title}", now=now):
+            with self.store.conn() as db:
+                c = db.execute(f"SELECT * FROM ({SONG_SELECT}) c WHERE c.id = ?", (cid,)).fetchone()
+            if c and c["sub_id"]:
+                self.store.rename_category(c["sub_id"], title, now)    # 곡 위성 이름 = 곡 제목(20자까지)
+            with self.store.conn() as db:
+                self.store._change(db, "collections", cid, "title", title)
+                ids = [r[0] for r in db.execute("SELECT item_id FROM collection_members WHERE collection_id = ?", (cid,))]
         for iid in ids:
             self._write_text(iid)
+        if c and c["sub_id"] and self.on_tree:
+            self.on_tree()
 
 
 def _absent():

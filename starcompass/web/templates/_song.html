@@ -1,6 +1,6 @@
 <article class="sheet it song">
   <div class="it-head">
-    <p class="crumb"><span class="shape song" aria-hidden="true"></span><span>곡 카드</span></p>
+    <p class="crumb"><span class="shape song" aria-hidden="true"></span><span>{{ '음악 › 곡 위성' if s.sub_id else '곡 카드' }}</span></p>
   </div>
   <div class="it-main">
     <form hx-post="/songs/{{ s.id }}/rename" hx-target="#drawer-body" hx-trigger="change">
@@ -8,22 +8,9 @@
       <textarea id="s-title" name="title" class="sheet-title" rows="1">{{ s.title }}</textarea>
     </form>
     <p class="facts"><span>파일 <span class="num">{{ s.n }}</span>개</span>{% for k, v in s.facts %}<span>{{ k }} {{ v }}</span>{% endfor %}</p>
-    {% for ln in s.lines %}
-    <section class="song-line">
-      <p class="song-h"><span class="tag">{{ ln.role_label }}</span><span class="song-label">{{ ln.label }}</span>{% if ln.mtime %}<span class="fine num">{{ ln.mtime|md }}</span>{% endif %}</p>
-      {% for f in ln.files %}
-      <div class="song-file">
-        <button type="button" class="textbtn link" data-item="{{ f.item_id }}">{{ f.file_name }}</button>
-        {% if f.view and f.view.missing %}<span class="fine">원본 없음</span>
-        {% elif f.view and f.view.project %}{% if here and f.view.exists %}<button class="pill" type="button" hx-post="/items/{{ f.item_id }}/open" hx-swap="none">로직에서 열기</button>{% endif %}
-        {% elif f.view and f.view.playable and not f.view.video %}<audio controls preload="none" src="/items/{{ f.item_id }}/media"></audio>
-        {% elif f.view and f.view.media %}<span class="fine">iCloud</span>{% endif %}
-      </div>
-      {% endfor %}
-    </section>
-    {% endfor %}
+    {% include "_song_lines.html" %}
     <div class="it-foot">
-      <button class="btn-sub" type="button" hx-post="/songs/{{ s.id }}/remove" hx-target="#drawer-body" title="곡 카드만 풀고 자료는 그대로 둬요">곡 카드 풀기</button>
+      <button class="btn-sub" type="button" hx-post="/songs/{{ s.id }}/remove" hx-target="#drawer-body" title="{{ '곡 위성을 지우고 파일은 ‘음악 › 곡 작업’으로 옮겨요. 되돌리기 할 수 있어요' if s.own_sub and s.sub_id else '곡 카드만 풀고 자료는 그대로 둬요' }}">{{ '곡 위성 풀기' if s.own_sub and s.sub_id else '곡 카드 풀기' }}</button>
     </div>
   </div>
 </article>

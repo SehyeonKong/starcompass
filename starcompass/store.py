@@ -120,7 +120,7 @@ TRACKED = {
     "proposals": ("proposals", ("status", "resolved_at")),
     "items": ("items", ("private", "deleted_at")),
     # 곡 카드(music.py가 표를 만듦): 승인으로 만든 카드·붙인 자료는 op 하나로 되돌림
-    "collections": ("collections", ("type", "title", "note_md", "song_key", "created_at", "deleted_at")),
+    "collections": ("collections", ("type", "title", "note_md", "song_key", "created_at", "deleted_at", "sub_id", "own_sub")),
     "collection_members": ("collection_members", ("collection_id", "item_id", "role", "version_label", "added_at")),
 }
 SPECIAL = {   # 자료 id로 찾는 칸: (표, 자료 칸, 값 칸)
@@ -334,8 +334,8 @@ class Store:
             r = db.execute("SELECT s.id FROM categories s JOIN categories p ON p.id = s.parent_id WHERE p.name = ? AND s.name = ?", FALLBACK).fetchone()
             return r["id"]
 
-    def add_category(self, name: str, parent_id: int | None = None, now: float = 0.0) -> dict:
-        """사용자가 만든 분류. 대분류면 '모음' 소분류를 같이 만듦(자료는 소분류에 들어가니까)."""
+    def add_category(self, name: str, parent_id: int | None = None, now: float = 0.0, hint: str = "") -> dict:
+        """사용자가 만든 분류. 대분류면 '모음' 소분류를 같이 만듦(자료는 소분류에 들어가니까). hint = 처음부터 붙일 분류 설명."""
         name = " ".join((name or "").split())
         if not name or len(name) > 20:
             raise ValueError("이름은 1~20자로 써 주세요")
@@ -352,7 +352,7 @@ class Store:
             if parent_id is None:   # 비어 있는 색 중 첫 번째
                 used = {r[0] for r in db.execute("SELECT color FROM categories WHERE parent_id IS NULL AND color IS NOT NULL")}
                 color = next(k for k in range(64) if k not in used)
-            cid = self._insert_category(db, parent_id, name, sort, "user", color)
+            cid = self._insert_category(db, parent_id, name, sort, "user", color, " ".join(hint.split())[:80] or None)
             sub = cid
             if parent_id is None:
                 sub = self._insert_category(db, cid, "모음", 0, "user", None)
@@ -361,9 +361,9 @@ class Store:
             self._local.op["meta"] = dict(id=cid, top=parent_id is None)
         return dict(id=cid, sub_id=sub, cat=cat_name, sub=sub_name, top=parent_id is None)
 
-    def _insert_category(self, db, parent_id, name, sort, created_by, color) -> int:
-        cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by, color) VALUES(?,?,?,?,?)",
-                         (parent_id, name, sort, created_by, color)).lastrowid
+    def _insert_category(self, db, parent_id, name, sort, created_by, color, hint=None) -> int:
+        cid = db.execute("INSERT INTO categories(parent_id, name, sort, created_by, color, hint) VALUES(?,?,?,?,?,?)",
+                         (parent_id, name, sort, created_by, color, hint)).lastrowid
         self._rec(db, "categories", cid, "*", ABSENT, self._get(db, "categories", cid, "*"))
         return cid
 

@@ -1,7 +1,13 @@
 <section class="sheet sub-sheet" data-sub-id="{{ sub_id }}" data-sub-name="{{ sub }}">
   <p class="crumb"><span>{{ cat }}</span></p>
   <h2 class="sub-title">{{ sub }}</h2>
+  {% if s %}
+  <p class="facts"><span>곡 파일 <span class="num">{{ s.n }}</span>개</span>{% for k, v in s.facts %}<span>{{ k }} {{ v }}</span>{% endfor %}</p>
+  <div class="sub-song">{% include "_song_lines.html" %}</div>
+  {% if items %}<p class="dl-h">관련 자료 <span class="num">{{ items|length }}</span></p>{% endif %}
+  {% else %}
   <p class="facts"><span>{{ items|length }}</span></p>
+  {% endif %}
   {% if card %}
   <div class="proj">
     {% for p in card.intro %}<p class="proj-intro">{{ p }}</p>{% endfor %}
@@ -31,5 +37,5 @@
     </button>
     {% endfor %}
   </div>
-  {% else %}<p class="lead dim">아직 자료가 없어요</p>{% endif %}
+  {% elif not s %}<p class="lead dim">아직 자료가 없어요</p>{% endif %}
 </section>

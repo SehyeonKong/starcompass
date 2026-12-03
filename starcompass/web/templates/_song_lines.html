@@ -1,0 +1,15 @@
+{# 곡 파일 줄(프로젝트·음원·데모 버전마다 한 줄): 곡 카드 창과 곡 위성(소분류) 창이 같이 씀. s = music.song(), here = 이 맥에서 보나 #}
+{% for ln in s.lines %}
+<section class="song-line">
+  <p class="song-h"><span class="tag">{{ ln.role_label }}</span><span class="song-label">{{ ln.label }}</span>{% if ln.mtime %}<span class="fine num">{{ ln.mtime|md }}</span>{% endif %}</p>
+  {% for f in ln.files %}
+  <div class="song-file">
+    <button type="button" class="textbtn link" data-item="{{ f.item_id }}">{{ f.file_name }}</button>
+    {% if f.view and f.view.missing %}<span class="fine">원본 없음</span>
+    {% elif f.view and f.view.project %}{% if here and f.view.exists %}<button class="pill" type="button" hx-post="/items/{{ f.item_id }}/open" hx-swap="none">로직에서 열기</button>{% endif %}
+    {% elif f.view and f.view.playable and not f.view.video %}<audio controls preload="none" src="/items/{{ f.item_id }}/media"></audio>
+    {% elif f.view and f.view.media %}<span class="fine">iCloud</span>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}

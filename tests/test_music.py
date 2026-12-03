@@ -297,7 +297,7 @@ def test_web_folder_settings_item_play_and_song(web):
     assert r.status_code == 200 and "band" in r.text
     web.post("/api/music/scan")
     rev = web.get("/f/review").text
-    assert "곡 카드" in rev and "묶을까요" in rev
+    assert "곡 위성을 만들어 묶을까요" in rev
     items = {it["title"]: it for it in web.app.state.store.list(limit=20)}
     mp3 = items["Heart Attack_first1"]["id"]
     d = web.get(f"/f/item/{mp3}").text
@@ -317,12 +317,19 @@ def test_web_folder_settings_item_play_and_song(web):
     assert "data-song=" in s
     song_id = int(s.split('data-song="')[1].split('"')[0])
     card = web.get(f"/f/song/{song_id}").text
-    assert "Heart Attack" in card and "곡 카드 풀기" in card
+    assert "Heart Attack" in card and "곡 위성 풀기" in card
+    # 곡 위성(음악 › Heart Attack) 창: 곡 파일 줄(재생)이 맨 위, 같은 파일이 아래 목록에 또 나오지 않음
+    sid = web.app.state.store.get(mp3)["sub_id"]
+    sub = web.get(f"/f/sub/{sid}").text
+    assert "Heart Attack" in sub and "song-line" in sub and f'src="/items/{mp3}/media"' in sub
+    assert f'class="sub-item" data-item="{mp3}"' not in sub
     assert web.post(f"/songs/{song_id}/rename", data={"title": "하트 어택"}).status_code == 200
     assert "하트 어택" in web.get("/f/music").text
+    assert web.app.state.store.get(mp3)["sub_name"] == "하트 어택"            # 위성 이름도 같이
     r = web.post(f"/songs/{song_id}/remove")
-    assert "sc-toast" in r.headers["HX-Trigger"]
+    assert "sc-toast" in r.headers["HX-Trigger"] and "곡 작업" in r.text
     assert "풀린 곡 카드" in web.get(f"/f/song/{song_id}").text
+    assert web.app.state.store.get(mp3)["sub_name"] == "곡 작업"
 
 
 def test_web_link_api_checks_path(web, tmp_path):
@@ -453,3 +460,106 @@ def test_counts_tell_map_which_items_to_wait_for(env, tmp_path):
     src = open(js, encoding="utf-8").read()
     assert "var wait = mine || c.fresh_working > 0;" in src and "if (!wait) refreshGraph();" in src
     assert "if (!c.working) refreshGraph();" not in src
+
+
+def _sub_of(store, iid):
+    it = store.get(iid)
+    return (it["cat_name"], it["sub_name"])
+
+
+def test_song_card_is_a_satellite(env, mus, band):
+    """곡 카드 묶기 = '음악 › 곡 제목' 소분류(위성)를 만들고 파일을 옮김. 붙이기도 그 위성으로. 되돌리면 위성도 사라짐."""
+    store = env["store"]
+    mus.add_folder(str(band))
+    mus.scan_all()
+    ha = next(p for p in mus.pending() if p["payload"]["title"] == "Heart Attack")
+    ids = [m["item_id"] for m in ha["payload"]["members"]]
+    assert {_sub_of(store, i) for i in ids} == {("음악", "곡 작업")}
+    cid = mus.approve(ha["id"])
+    music = next(c for c in store.tree() if c["name"] == "음악")
+    sat = next(sb for sb in music["subs"] if sb["name"] == "Heart Attack")
+    assert sat["count"] == 3 and "Heart Attack" in sat["hint"]           # 가사·메모도 Claude가 여기로 넣게 설명을 붙임
+    assert {_sub_of(store, i) for i in ids} == {("음악", "Heart Attack")}
+    assert mus.song(cid)["sub_id"] == sat["id"] and mus.song_by_sub(sat["id"]) == cid
+    mus.scan_all()
+    assert _sub_of(store, ids[0]) == ("음악", "Heart Attack")            # 다시 훑어도 그대로
+    (band / "Heart Attack_first4.mp3").write_bytes(b"z" * 100)
+    old(str(band / "Heart Attack_first4.mp3"), env["clock"].t)
+    mus.scan_all()
+    att = next(p for p in mus.pending() if p["action"] == "attach_to_song")
+    new = att["payload"]["members"][0]["item_id"]
+    mus.approve(att["id"])
+    assert _sub_of(store, new) == ("음악", "Heart Attack")
+    store.revert(store.ops(limit=1)[0]["id"], env["clock"].now())
+    assert _sub_of(store, new) == ("음악", "곡 작업")
+    made = next(o for o in store.ops(limit=20) if o["kind"] == "proposal_approve" and "만듦" in (o["summary"] or ""))
+    store.revert(made["id"], env["clock"].now())
+    assert "Heart Attack" not in [sb["name"] for sb in next(c for c in store.tree() if c["name"] == "음악")["subs"]]
+    assert {_sub_of(store, i) for i in ids} == {("음악", "곡 작업")}
+
+
+def test_rename_and_remove_song_follow_satellite(env, mus, band):
+    store = env["store"]
+    mus.add_folder(str(band))
+    mus.scan_all()
+    jae = next(p for p in mus.pending() if p["payload"]["title"] == "재")
+    ids = [m["item_id"] for m in jae["payload"]["members"]]
+    cid = mus.approve(jae["id"])
+    sid = mus.song(cid)["sub_id"]
+    store.rename_category(sid, "재 (2026)", env["clock"].now())            # 분류 화면에서 위성 이름을 바꾸면 곡 제목도
+    assert mus.song(cid)["title"] == "재 (2026)" and mus.song_of(ids[0])["title"] == "재 (2026)"
+    mus.rename_song(cid, "재와 불")                                         # 곡 제목을 바꾸면 위성 이름도
+    assert _sub_of(store, ids[0]) == ("음악", "재와 불")
+    with pytest.raises(ValueError):
+        mus.rename_song(cid, "가" * 25)                                     # 위성 이름은 20자까지
+    r = mus.remove_song(cid)
+    assert r["moved_to"] == "음악 › 곡 작업"
+    assert {_sub_of(store, i) for i in ids} == {("음악", "곡 작업")}
+    assert "재와 불" not in [sb["name"] for c in store.tree() for sb in c["subs"]]
+    store.revert(store.ops(limit=1)[0]["id"], env["clock"].now())           # 풀기 되돌리기 → 위성과 파일이 돌아옴
+    assert mus.song(cid) and {_sub_of(store, i) for i in ids} == {("음악", "재와 불")}
+
+
+def test_user_made_satellite_pulls_matching_files(env, mus, band):
+    """사용자가 '음악 › 구인류의 사랑'을 먼저 만들면 띄어쓰기만 다른 파일도(하나여도) 그 위성에 넣을까 물음. 풀어도 위성은 그대로."""
+    store = env["store"]
+    make_logic(band / "구인류의사랑(26.11.20).logicx")
+    old(str(band), env["clock"].t)
+    music = next(c for c in store.tree() if c["name"] == "음악")
+    made = store.add_category("구인류의 사랑", music["id"], env["clock"].now())
+    mus.add_folder(str(band))
+    mus.scan_all()
+    p = next(p for p in mus.pending() if p["payload"].get("sub_id"))
+    assert p["payload"]["title"] == "구인류의 사랑" and len(p["payload"]["members"]) == 1
+    iid = p["payload"]["members"][0]["item_id"]
+    n_subs = len(music["subs"]) + 1
+    cid = mus.approve(p["id"])
+    music = next(c for c in store.tree() if c["name"] == "음악")
+    assert len(music["subs"]) == n_subs                                     # 새로 안 만들고 그 위성을 씀
+    assert _sub_of(store, iid) == ("음악", "구인류의 사랑") and mus.song(cid)["sub_id"] == made["id"]
+    assert mus.remove_song(cid)["moved_to"] is None                         # 사용자가 만든 위성은 지우지 않음
+    assert "구인류의 사랑" in [sb["name"] for sb in next(c for c in store.tree() if c["name"] == "음악")["subs"]]
+    mus.scan_all()
+    assert not [q for q in mus.pending() if q["payload"].get("sub_id") == made["id"]]   # 푼 위성은 다시 안 물음
+
+
+def test_new_satellite_asks_claude_again_for_lonely_files(env, mus, band):
+    """혼자라 못 묶은 파일(구인류.m4a)도 곡 위성이 새로 생기면 그 이름과 함께 Claude에 한 번 더 물음."""
+    store = env["store"]
+    (band / "구인류.m4a").write_bytes(b"k" * 500)
+    old(str(band), env["clock"].t)
+    mus.runner = FakeRunner([])
+    mus.add_folder(str(band))
+    mus.scan_all()
+    asked = len(mus.runner.calls)
+    mus.scan_all()
+    assert len(mus.runner.calls) == asked                                   # 물어본 건 다시 안 물음
+    music = next(c for c in store.tree() if c["name"] == "음악")
+    store.add_category("구인류의 사랑", music["id"], env["clock"].now())
+    mus.runner = FakeRunner([("구인류의 사랑", ["구인류.m4a"])])
+    mus.scan_all()
+    assert len(mus.runner.calls) == 1 and "구인류의 사랑" in mus.runner.calls[0]
+    p = next(p for p in mus.pending() if p["payload"].get("sub_id"))
+    assert p["source"] == "Claude 묶기" and [m["name"] for m in p["payload"]["members"]] == ["구인류.m4a"]
+    mus.scan_all()
+    assert len(mus.runner.calls) == 1
