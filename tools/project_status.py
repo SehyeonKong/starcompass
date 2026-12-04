@@ -93,10 +93,12 @@ def memo(files: list[str]) -> str:
     return "\n\n".join(out)
 
 
-def summarize(name: str, text: str, runner, model: str = "haiku") -> str:
+def summarize(name: str, text: str, runner, model: str = "haiku", on_call=None) -> str:
     from starcompass.outbound import mask
     text, _ = mask(text)                          # 비밀값 가리기(정리·묻기와 같은 규칙)
     out = runner.run_json(SYSTEM, f"프로젝트: {name}\n<메모>\n{text}\n</메모>", SCHEMA, model, 300)
+    if on_call:
+        on_call(model, out)
     body = str((out.get("data") or {}).get("body") or "").strip()
     if len(body) < 20:
         raise ValueError("Haiku가 현황을 못 썼어요")
@@ -113,6 +115,17 @@ def post(url: str, path: str, fields: dict) -> tuple[int, str]:
         return e.code, e.read().decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as e:
         raise ServerDown(str(e)) from None
+
+
+def report(cfg: dict, model: str, out: dict) -> None:
+    """부른 Haiku를 스타컴퍼스 ⚙ 사용량에 남김. 서버가 꺼져 있거나 거절해도 현황 작업은 그대로."""
+    u = out.get("usage") or {}
+    try:
+        post(cfg["url"], "/api/ai-calls", {"task": "project_status", "model": model, "sec": out.get("sec") or 0,
+                                           "tok_in": u.get("input") or 0, "tok_out": u.get("output") or 0,
+                                           "cache_read": u.get("cache_read") or 0, "cost": out.get("cost") or 0})
+    except ServerDown:
+        pass
 
 
 def write(cfg: dict, name: str, title: str, body: str) -> tuple[int, bool]:
@@ -146,7 +159,7 @@ def sync(cfg: dict, name: str, runner, preview: bool = False, now: float | None 
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(name) if not preview else None
-    body = hit["body"] if hit and hit.get("hash") == h else summarize(name, text, runner)
+    body = hit["body"] if hit and hit.get("hash") == h else summarize(name, text, runner, on_call=lambda m, o: report(cfg, m, o))
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now or time.time()))
     full = f"{body}\n\n---\n출처: Claude 메모({', '.join(p['memory'])}) · {stamp} 갱신 · 프로젝트 작업이 끝날 때 Claude가 고쳐 씀"
     title = f"{name} 프로젝트 현황"

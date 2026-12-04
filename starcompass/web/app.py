@@ -1267,6 +1267,18 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return {"id": iid, "dup": dup, "events": [dict(title=e["title"], day=e["day"]) for e in r["events"]] if r else [],
                 "op": r["op"] if r else None}
 
+    @app.post("/api/ai-calls")
+    def record_tool_call(task: str = Form(...), model: str = Form(""), sec: float = Form(0.0), tok_in: int = Form(0),
+                         tok_out: int = Form(0), cache_read: int = Form(0), cost: float = Form(0.0)):
+        """밖 도구(tools/project_status.py 등)가 직접 부른 Claude도 ⚙ 사용량·5시간 예산에 셈(정리 줄로)."""
+        if not re.fullmatch(r"[a-z_]{1,32}", task) or not re.fullmatch(r"[a-z0-9.\-]{0,48}", model):
+            raise HTTPException(400, "작업·모델 이름이 이상해요")
+        clamp = lambda v, hi: max(0, min(v, hi))
+        store.record_ai_call(clock.now(), "tool_" + task, model or None, "bg", clamp(sec, 3600),
+                             {"input": clamp(tok_in, 10**7), "output": clamp(tok_out, 10**7), "cache_read": clamp(cache_read, 10**8)},
+                             clamp(cost, 100))
+        return {"ok": True}
+
     @app.post("/api/docs")
     def new_doc(title: str = Form(""), body: str = Form(""), private: int = Form(0)):
         """새 문서(D36): 직접 쓴 마크다운."""

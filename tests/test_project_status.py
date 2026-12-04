@@ -21,7 +21,8 @@ class Fake:
 
     def run_json(self, system, prompt, schema, model, timeout):
         self.calls.append(prompt)
-        return {"data": {"body": f"## 무엇\n시험 프로젝트\n## 어디까지 됐나\n- 구현 중 ({len(self.calls)}번째)"}}
+        return {"data": {"body": f"## 무엇\n시험 프로젝트\n## 어디까지 됐나\n- 구현 중 ({len(self.calls)}번째)"},
+                "sec": 3.2, "cost": 0.004, "usage": {"input": 900, "output": 300, "cache_read": 0}}
 
 
 @pytest.fixture
@@ -109,3 +110,18 @@ def test_secrets_are_masked_before_ai(setup):
     fake = Fake()
     ps.summarize("시험", ps.memo(["project_t.md"]), fake)
     assert "sk-ant-api03-aaaa" not in fake.calls[0]
+
+
+def test_haiku_call_counts_in_usage(server, setup):
+    """도구가 직접 부른 Haiku도 ⚙ 사용량·5시간 예산(정리 줄)에 셈. 이상한 값은 거절."""
+    app, url = server
+    store = app.state.store
+    before = store.ai_calls_since(0, lane="bg")
+    cfg = ps.load()
+    cfg["url"] = url
+    ps.sync(cfg, "시험", Fake(), log=lambda s: None)
+    assert store.ai_calls_since(0, lane="bg") == before + 1
+    with store.conn() as db:
+        row = db.execute("SELECT task, model, input_tokens, cost_usd FROM ai_calls ORDER BY id DESC LIMIT 1").fetchone()
+    assert tuple(row) == ("tool_project_status", "haiku", 900, 0.004)
+    assert ps.post(url, "/api/ai-calls", {"task": "Drop Table"})[0] == 400
