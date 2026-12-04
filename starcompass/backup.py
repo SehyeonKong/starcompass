@@ -1,7 +1,7 @@
 """백업(FR-M3, SRS §6.15, 결정 D16): 매일 맥 안 사본 + 암호 건 바깥 사본(iCloud Drive).
 
 - 맥 안: 데이터 폴더 backups/YYYYmmdd-HHMM/ 에 DB(SQLite 온라인 백업, 켜 둔 채로도 안전) + 원본 파일(files/, 같은 디스크면
-  하드 링크라 자리를 거의 안 씀 — 원본은 바뀌지 않으므로). 최근 14개.
+  하드 링크라 자리를 거의 안 씀 — 원본은 바뀌지 않으므로). 최근 7개(12/04 사용자: 14→7, DB 사본만 하루 약 9MB씩 늘어서).
 - 바깥: 맥 안 백업 하나를 `hdiutil create -encryption AES-256 -stdinpass`로 암호 건 디스크 이미지 하나로 → 임시 이름으로 쓴 뒤
   옮김(iCloud가 반쯤 올린 상태로 깨지지 않게) → 최근 3개. 암호는 키체인에, 처음 한 번 화면에 보여 줌(사용자가 따로 적어 둠).
   사용자가 암호를 적어 두었다고 누르기 전엔 바깥 사본을 만들지 않음.
@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import time
 
-LOCAL_KEEP = 14
+LOCAL_KEEP = 7
 OFFSITE_KEEP = 3
 PASS_KEY = "backup_password"
 FAIL_ALERT_DAYS = 3

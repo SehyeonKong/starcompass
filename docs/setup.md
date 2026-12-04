@@ -66,7 +66,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## 4. 백업과 되살리기
 
-- 매일 3시(맥이 자고 있었으면 깨어난 뒤): 맥 안 `~/StarcompassData/backups/`(최근 14개) + (켰으면) iCloud Drive `스타컴퍼스 백업/`에 암호 건 이미지(최근 3개).
+- 매일 3시(맥이 자고 있었으면 깨어난 뒤): 맥 안 `~/StarcompassData/backups/`(최근 7개) + (켰으면) iCloud Drive `스타컴퍼스 백업/`에 암호 건 이미지(최근 3개).
 - 되살리기(빈 폴더로):
   ```sh
   .venv/bin/python -m starcompass restore ~/StarcompassData/backups/20261202-030000 --to ~/StarcompassRestore
