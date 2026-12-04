@@ -625,8 +625,7 @@ body.list-open .map-cats { opacity: 0.35; }
 .sub-ask .fine { margin: 6px 0 10px; }
 
 /* 서랍: Claude 정리 결과(D14) */
-.ai-sum { margin-top: 18px; padding-left: 12px; border-left: 2px solid var(--line2); color: var(--t2); font-size: calc(14px * var(--fs)); line-height: 1.65; }
-.ai-sum p { margin: 0 0 4px; }
+.ai-one { margin: 14px 0 0; color: var(--t2); font-size: calc(14px * var(--fs)); line-height: 1.5; }   /* 자료 창 첫 줄: 무엇에 대한 자료인지만 */
 .notice.stale { margin-top: 16px; }
 .phrases summary { cursor: pointer; list-style: none; } .phrases summary::-webkit-details-marker { display: none; }
 .phrases .chips { margin-top: 8px; }

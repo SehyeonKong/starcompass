@@ -32,7 +32,8 @@ def test_drawer_shows_claude_result_and_edits(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         iid = c.post("/api/text", data={"text": "FastAPI 백그라운드 작업 메모"}).json()["id"]
         d = c.get(f"/f/item/{iid}").text
-        assert "튜토리얼" in d and "요청 처리 뒤에" in d and "찾을 말" in d and "BackgroundTasks" in d and "Claude가 정리" in d
+        assert "튜토리얼" in d and "찾을 말" in d and "BackgroundTasks" in d and "Claude가 정리" in d
+        assert 'class="ai-one"' in d and "요청 처리 뒤에" not in d   # 12/04: 자료 창엔 한 줄만(3~5줄은 안 보임)
         assert "오래된 정보일 수 있어요 · 2024년 가격 기준" in d
         d = c.post(f"/items/{iid}/fresh").text
         assert "오래된 정보일 수 있어요" not in d
