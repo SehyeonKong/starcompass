@@ -1733,6 +1733,9 @@
     var selected = null, searchSet = null, flash = new Float32Array(CAP);
     var typeOn = [true, true, true, true, true];
     var lastInteract = -1e9, spinF = 1, t = 0, lastT = 0, frameNo = 0, raf = 0, disposed = false, firstDrawn = false;
+    // 12/04 사용자: 지도가 가만히 1분이면 그리기를 쉼(사파리 CPU 반 코어 → 거의 0). 마우스를 올리거나·만지거나·앱이 부르면 바로 다시
+    var SLEEP_MS = window.SC_SLEEP_MS || 60000, wakeAt = performance.now();   // SC_SLEEP_MS: 캡처 확인용으로만 짧게
+    function wake() { wakeAt = performance.now(); }
     var hoverReq = null, hovered = -1, hoverCat = -1;
     var newcomer = null, nextNew = 14, background = !!opts.background, skipped = 0, selfSpin = 0;
     var W = 1, H = 1, _cw = new T.Vector3(), _lw = new T.Vector3(), labelsOn = opts.labels !== false;
@@ -1767,6 +1770,7 @@
 
     /* 크기 */
     function resize() {
+      wake();
       W = Math.max(1, stage.clientWidth); H = Math.max(1, stage.clientHeight);
       var pr = Math.min(window.devicePixelRatio || 1, Q.pr);
       renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
@@ -1881,7 +1885,7 @@
       touch(); focused = false; focusedCat = -1; itemView = null; subView = null;
       animateTo({ yaw: cam.yaw, pitch: V.pitch, dist: V.dist, target: new T.Vector3() }, 1.3);
     }
-    function touch() { lastInteract = t; spinF = 0; }
+    function touch() { lastInteract = t; spinF = 0; wake(); }
 
     /* 고르기 */
     function info(i) {
@@ -1947,6 +1951,7 @@
       canvas.style.cursor = 'grabbing';
     }
     function onMove(e) {
+      wake();
       var rect = canvas.getBoundingClientRect();
       if (drag) {
         var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -1970,7 +1975,7 @@
       drag = null;
       canvas.style.cursor = hovered >= 0 || hoverCat !== -1 ? 'pointer' : '';   // 누를 수 있는 것 위에서만 손가락, 평소엔 화살표
     }
-    function onLeave() { hoverReq = null; if (hovered >= 0 && opts.onHover) opts.onHover(null); hovered = -1; hoverCat = -1; }
+    function onLeave() { wake(); hoverReq = null; if (hovered >= 0 && opts.onHover) opts.onHover(null); hovered = -1; hoverCat = -1; }
     var zoomGoal = null;   // 확대·축소 목표 거리(매 장면 조금씩 다가감)
     function zoomBy(f) {
       zoomGoal = clamp((zoomGoal != null ? zoomGoal : cam.dist) * f, V.minDist, V.maxDist);
@@ -2206,6 +2211,8 @@
       var idle = t - lastInteract > 60;
       frameNo++;
       var busy = intro || anim || mixAnim || newcomer || fx.length || drag || zoomGoal != null;
+      if (busy) wakeAt = now;
+      else if (firstDrawn && now - wakeAt > SLEEP_MS) { frameNo--; return; }   // 쉬는 중: 그리지 않음(lastT는 위에서 갱신돼 깨어날 때 튀지 않음)
       var every = busy ? 1 : background ? (idle ? 4 : 2) : (idle ? 2 : 1);   // 배경 30fps(가만히 15), 지도 탭 60fps(가만히 30)
       if (every > 1 && frameNo % every) { skipped += dt; return; }
       dt = Math.min(0.4, dt + skipped); skipped = 0;
@@ -2676,6 +2683,11 @@
         renderer.dispose();
       }
     };
+    Object.keys(api).forEach(function (k) {
+      var f = api[k];
+      if (typeof f !== 'function' || k === 'view' || k === 'snapshot' || k === 'dispose') return;
+      api[k] = function () { wake(); return f.apply(this, arguments); };
+    });
     return api;
   }
 
