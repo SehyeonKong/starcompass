@@ -63,9 +63,9 @@
     </form>
     {% endif %}
 
-    {% if it.summary_long %}
-    <div class="ai-sum" aria-label="요약">{% for ln in it.summary_long.split('\n') if ln.strip() %}<p>{{ ln.strip().lstrip('-• ').strip() }}</p>{% endfor %}</div>
-    {% endif %}
+    {# 12/04 사용자: 처음엔 '무엇에 대한 자료'인지 짧은 한 줄만(3~5줄 요약은 안 보임). 자세한 건 아래 '요약' 단추로 Claude에게 #}
+    {% set one = (it.summary or '').strip() %}
+    {% if one and one != title_n and one.lstrip('#').strip() != show_txt %}<p class="ai-one" aria-label="요약">{{ one }}</p>{% endif %}
 
     {% if it.note %}<div class="memo-view" aria-label="메모">{{ it.note|mdtext }}</div>{% endif %}
 

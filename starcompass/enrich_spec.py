@@ -24,7 +24,8 @@ SYSTEM = """너는 개인 자료 보관함 '스타컴퍼스'의 정리 담당이
 - 맞는 소분류가 없으면 가장 가까운 것을 고르고 confidence를 낮게 주고, 같은 대분류 안에 새로 만들 소분류 이름을 new_sub에 제안해요(없으면 null). new_sub는 2~8자 짧은 이름(괄호·설명 없이, 예: 반려동물·캠핑·React). 프로젝트 이름이면 그 이름 그대로.
 - <분류 목록>에서 소분류 뒤 '—' 다음 글은 사용자가 적은 그 소분류 설명이고, <분류 기준>은 대분류마다 사용자가 정한 나누는 기준이에요. 이름보다 설명·기준을 먼저 보고 골라요. 기준이 '프로젝트 이름'이면 어느 프로젝트의 자료인지로 고르고, 목록에 없는 프로젝트면 new_sub에 그 프로젝트 이름을 제안해요(기술·언어 이름으로 새 소분류를 만들지 말아요).
 - confidence는 0~1. 확실하면 0.85 이상, 두 분류 사이에서 헷갈리면 0.6 미만. alternatives에는 다음으로 맞을 분류 2개(목록 안에서).
-- summary_short: 한국어 한 줄(60자 안팎). summary_long: 한국어 3~5줄, 핵심 사실 위주. 원문이 외국어여도 요약은 한국어.
+- summary_short: 무엇에 대한 자료인지 한국어 명사구 하나, 20자 안팎(길어도 30자). '~예요'·'~다'·마침표 없이 명사로 끝내요
+  (예: 'HTTP 서버 장 확인문제 답안', '된장 구입 장보기 메모', '투자 대가 규칙 AI 스킬 안내'). 원문이 외국어여도 한국어.
 - tags: 3~7개, 짧은 명사. <자주 쓰는 태그>에 비슷한 게 있으면 그걸 그대로 써요.
 - search_phrases: 나중에 사용자가 이 자료를 찾을 때 칠 법한 말 15개(한국어 위주, 영어 용어·줄임말·다른 표현 섞어서, 각 2~20자).
 - item_type: <자료 종류> 중 하나.
@@ -37,7 +38,6 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "summary_short": {"type": "string"},
-        "summary_long": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "category": {
             "type": "object",
@@ -57,7 +57,7 @@ SCHEMA = {
         "stale": {"type": ["string", "null"]},
         "has_code": {"type": "boolean"},
     },
-    "required": ["summary_short", "summary_long", "tags", "category", "item_type", "lang", "search_phrases", "dates", "stale", "has_code"],
+    "required": ["summary_short", "tags", "category", "item_type", "lang", "search_phrases", "dates", "stale", "has_code"],
 }
 
 
@@ -110,7 +110,7 @@ def prompt(spec: Spec, title: str, text: str, meta: str = "", today: str = "") -
 def prompt_text_json(spec: Spec, title: str, text: str, meta: str = "", today: str = "") -> tuple[str, int]:
     """--json-schema 없이 글자로 받는 방식: 같은 지시 + 모양 설명."""
     p, n = prompt(spec, title, text, meta, today)
-    shape = ('{"summary_short": "", "summary_long": "", "tags": [], "category": {"path": "대분류 > 소분류", "confidence": 0.0, '
+    shape = ('{"summary_short": "", "tags": [], "category": {"path": "대분류 > 소분류", "confidence": 0.0, '
              '"alternatives": ["", ""]}, "new_sub": null, "item_type": "", "lang": "ko", "search_phrases": [], '
              '"dates": [{"title": "", "start": "", "kind": "deadline"}], "stale": null, "has_code": false}')
     return p + f"\n\n이 모양의 JSON 하나만, 다른 글 없이 답해요:\n{shape}", n

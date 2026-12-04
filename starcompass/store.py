@@ -116,7 +116,7 @@ ITEM_SELECT_LIGHT = ITEM_SELECT.replace("v.*", LIGHT_COLS, 1)
 TRACKED = {
     "events": ("events", ("title", "start_at", "end_at", "all_day", "location", "note_md", "kind", "item_id", "deleted_at", "done_at")),
     "categories": ("categories", ("parent_id", "name", "sort", "created_by", "color", "hint", "about")),
-    "enrichments": ("enrichments", ("category_id",)),
+    "enrichments": ("enrichments", ("category_id", "summary_short")),   # 한 줄 요약 짧게(shorten.py)도 op 하나로 되돌림
     "proposals": ("proposals", ("status", "resolved_at")),
     "items": ("items", ("private", "deleted_at")),
     # 곡 카드(music.py가 표를 만듦): 승인으로 만든 카드·붙인 자료는 op 하나로 되돌림
@@ -569,6 +569,26 @@ class Store:
         for iid in moved:
             self.reindex(iid)
         return dict(id=cid, into=into, moved=len(moved), op_id=op["id"])
+
+    # ---- 한 줄 요약 짧게(shorten.py, 12/04) ----
+    def short_summary_targets(self) -> list[dict]:
+        """다시 쓸 한 줄 요약(가장 최근 정리 결과). 비공개·휴지통·직접 고친 요약은 뺌."""
+        with self.conn() as db:
+            rows = db.execute("""SELECT v.id, v.title, e.summary_short AS summary, e.id AS eid FROM item_view v
+                JOIN enrichments e ON e.id = (SELECT id FROM enrichments WHERE item_id = v.id ORDER BY version DESC LIMIT 1)
+                WHERE v.private = 0 AND COALESCE(e.summary_short, '') != ''
+                  AND NOT EXISTS (SELECT 1 FROM field_overrides f WHERE f.item_id = v.id AND f.field = 'summary')
+                ORDER BY v.id""").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_short_summary(self, eid: int, text: str, expect: str | None = None) -> bool:
+        """정리 결과의 한 줄 요약을 바꿈(이력에 남음). 지금 값이 expect와 다르면(그 사이 다시 정리됨) 안 바꿈."""
+        with self.conn() as db:
+            cur = self._get(db, "enrichments", eid, "summary_short")
+            if cur is ABSENT or (expect is not None and cur != expect):
+                return False
+            self._change(db, "enrichments", eid, "summary_short", text)
+        return True
 
     # ---- 이력(ops·history)과 되돌리기 (FR-E4) ----
     @contextmanager

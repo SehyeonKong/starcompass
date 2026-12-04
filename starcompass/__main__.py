@@ -126,6 +126,40 @@ def clean_examples_cmd(a) -> int:
     return 0
 
 
+def shorten_cmd(a) -> int:
+    """이미 있는 자료의 한 줄 요약을 Claude(Haiku)로 짧게: --preview 파일(Claude 호출, 바꾸지 않음) → 확인 → --apply 파일."""
+    import json
+    import time
+    from . import shorten
+    from .store import Store
+    db = os.path.join(a.data, "starcompass.db")
+    if not os.path.exists(db):
+        print("데이터 폴더에 DB가 없어요:", a.data, file=sys.stderr)
+        return 1
+    store = Store(db)
+    if a.apply:
+        with open(a.apply, encoding="utf-8") as f:
+            changes = json.load(f)
+        r = shorten.apply(store, changes, time.time())
+        print(f"{r['n']}개 바꿈" + (f", {r['skipped']}개는 그 사이 다시 정리돼서 건너뜀" if r["skipped"] else "") +
+              (f". 되돌리기: 기록 {r['op_id']}번" if r["op_id"] else ""))
+        return 0
+    from .adapters.claude_cli import ClaudeJsonRunner
+    from .outbound import GuardedRunner, Outbound
+    runner = GuardedRunner(ClaudeJsonRunner(os.path.join(a.data, "ai")), Outbound(store))   # 비밀값 가리기·비공개 검사
+    model = store.get_setting("ai_model_enrich", "haiku")
+
+    def on_call(out: dict) -> None:
+        store.record_ai_call(time.time(), "shorten", model, "bg", out.get("sec"), out.get("usage"), out.get("cost"))
+    changes = shorten.preview(store, runner, model=model, limit=a.limit, on_call=on_call)
+    with open(a.preview, "w", encoding="utf-8") as f:
+        json.dump(changes, f, ensure_ascii=False, indent=1)
+    for c in changes:
+        print(f"  {c['id']:>4}  {c['before']}\n        → {c['after']}")
+    print(f"\n{len(changes)}개 미리보기: {a.preview}  (아직 안 바꿈. 바꾸려면 --apply {a.preview})")
+    return 0
+
+
 def doctor(a) -> int:
     from . import service
     for ok, msg in service.checks():
@@ -159,6 +193,12 @@ def main(argv=None) -> int:
     sub.add_parser("doctor", help="켤 수 있는지 점검", parents=[common])
     ce = sub.add_parser("clean-examples", help="프로토 때 넣은 예시 자료만 휴지통으로(--yes 없으면 목록만)", parents=[common])
     ce.add_argument("--yes", action="store_true")
+    sh = sub.add_parser("shorten-summaries", help="이미 있는 자료의 한 줄 요약을 Claude(Haiku)로 짧게(--preview 파일 → 확인 → --apply 파일)",
+                        parents=[common])
+    g = sh.add_mutually_exclusive_group(required=True)
+    g.add_argument("--preview", metavar="파일", help="Claude가 쓴 결과를 파일로(자료는 안 바꿈)")
+    g.add_argument("--apply", metavar="파일", help="미리보기 파일대로 바꿈(기록 하나 = 한 번에 되돌리기)")
+    sh.add_argument("--limit", type=int, help="앞에서 몇 개만(시험)")
     rs = sub.add_parser("restore", help="백업 되살리기(빈 폴더로)")
     rs.add_argument("src", help="backups/날짜 폴더 또는 iCloud의 Starcompass-….dmg")
     rs.add_argument("--to", required=True, help="되살릴 빈 폴더")
@@ -178,6 +218,8 @@ def main(argv=None) -> int:
         return restore_cmd(a)
     if a.cmd == "clean-examples":
         return clean_examples_cmd(a)
+    if a.cmd == "shorten-summaries":
+        return shorten_cmd(a)
     return serve(a)
 
 
