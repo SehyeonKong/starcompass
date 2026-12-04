@@ -282,7 +282,7 @@ body:not([data-tab="map"]) .add-cat, body:not([data-tab="map"]) .cat-pop { displ
 @media (min-width: 2200px) { .drawer .sheet, .drawer .drawer-back { zoom: 1.4; } }
 
 /* 달력 */
-#p-cal { top: 112px; }
+#p-cal { top: 112px; max-height: calc(100vh - 132px); max-height: calc(100dvh - 132px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin; }   /* 12/04 사용자: 아래로 안 내려감 → body가 overflow:hidden이라 칸 안에서 스크롤 */
 .calbox { display: flex; flex-direction: column; gap: 12px; }
 .cal, .day { padding: 18px 20px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
 .cal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -704,7 +704,7 @@ details.low > summary::-webkit-details-marker { display: none; }
   .pane { top: calc(118px + env(safe-area-inset-top)); width: calc(100% - 24px); }
   #p-add { top: 42%; }   /* 폰: 키보드가 올라와도 칸이 가리지 않게 가운데보다 조금 위 */
   #p-find, #p-check, #p-due, #p-cal { top: calc(112px + env(safe-area-inset-top)); }
-  #p-cal { max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }   /* 노치 밑에서 시작, 길면 칸 안에서 스크롤 */
+  #p-cal { max-height: calc(100vh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }   /* 노치 밑에서 시작, 길면 칸 안에서 스크롤 */
   .cal, .day { padding: 14px 12px; }
   .cal-day { height: 46px; }
   .ev-add input { font-size: 16px; }   /* 16px 밑이면 아이폰이 확대해 버림 */
