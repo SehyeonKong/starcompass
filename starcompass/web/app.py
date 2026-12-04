@@ -320,7 +320,8 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
                   on_call=lambda c: store.record_ai_call(clock.now(), c.get("task", "group_files"), c.get("model"), "bg", c.get("sec"),
                                                          c.get("usage"), c.get("cost")))
     ingest.on_linked = music.refresh
-    jobs.append(Job("music", "음악 작업 폴더", music.scan_all, every=60, show=lambda: bool(music.folders())))
+    jobs.append(Job("music", "음악 작업 폴더", music.scan_all, every=300,   # 12/04 사용자: 1분→5분(급하면 음악 칸 '지금' 단추)
+                     show=lambda: bool(music.folders())))
     # 자동 허용(FR-G7~9): 제안이 생길 때 켜진 규칙이 있으면 바로(1시간 20건 넘으면 멈춤)
     autoallow = AutoAllow(store, clock, {"add_event": lambda pid: (deadlines.approve(pid), phone_kick()),
                                          "create_subcategory": lambda pid: (subs.approve(pid), sync_rules()),

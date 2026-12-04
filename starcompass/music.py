@@ -501,7 +501,7 @@ class Music:
 
     # ---- 훑기 ----
     def scan_all(self) -> str | None:
-        """1분마다(stat만). 새 파일 연결 · 바뀐 것 다시 읽기 · 내려온 것 읽기 · 없어진 것 다시 찾기 → 곡 카드 제안.
+        """5분마다(stat만, 12/04에 1분→5분). 새 파일 연결 · 바뀐 것 다시 읽기 · 내려온 것 읽기 · 없어진 것 다시 찾기 → 곡 카드 제안.
         이미 훑는 중이면 그냥 넘어감."""
         if not self._busy.acquire(blocking=False):
             return None
