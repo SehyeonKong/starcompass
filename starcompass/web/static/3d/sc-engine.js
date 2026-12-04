@@ -446,6 +446,14 @@
     '  vA = (0.14 + 0.86 * aMag) * uAmt; }'
   ].join('\n');
   var SFS = 'varying vec3 vColor; varying float vA; void main(){ float d = length(gl_PointCoord * 2.0 - 1.0); float a = 1.0 - smoothstep(0.15, 1.0, d); if (a * vA < 0.01) discard; gl_FragColor = vec4(vColor, a * vA); }';
+  // 첫 화면 비행의 지나가는 별: 가까울수록 커지고 밝아짐(상한 있음), 아주 멀거나 바로 코앞이면 옅어짐
+  var IVS = [
+    'attribute float aMag; attribute vec3 aColor; uniform float uPR; uniform float uFade; varying vec3 vColor; varying float vA;',
+    'void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; float z = -mv.z;',
+    '  gl_PointSize = clamp(1.2 + 1.8 * aMag + 120.0 / max(z, 1.0), 1.0, 5.0) * uPR;',
+    '  vColor = aColor;',
+    '  vA = (0.5 + 0.5 * aMag) * uFade * smoothstep(1500.0, 500.0, z) * smoothstep(3.0, 14.0, z) * (0.55 + 0.45 * smoothstep(500.0, 60.0, z)); }'
+  ].join('\n');
 
   /* 성운 조각: 노이즈 질감을 입힌 큰 반투명 판 여러 장 (빛 = 더하기, 먼지 = 덮기) */
   var PUFF_VS = [
@@ -2130,6 +2138,64 @@
       }
     }
 
+    /* 첫 화면 비행(12/04 사용자: 탭 처음 열 때 별이 무수히 많은 우주를 빠르게 지나 이 태양계로, three.js 3D).
+       → 사용자 '훨씬 더 멀리서 느리게 가다가 빨라지다가 가까워지면서 느려지게'(약 4초).
+       카메라 길(z축)을 둘러싼 별 기둥을 만들고, 기본 시점 거리의 25배에서 천천히 출발 → 가운데서 가장 빠르게 → 살며시 도착.
+       방향·기울기는 뒤쪽 절반에서 기본 시점으로(태양계가 보이기 시작할 때).
+       하늘 별은 그동안 카메라와 같이 움직임(먼 하늘), 도착하면 제자리. 끝나면 별 기둥은 지움.
+       at: 진행을 그 자리(0~1)에 멈춤(화면 캡처 확인용) */
+    var intro = null;
+    function startIntro(o) {
+      var dur = o.dur || 4, to = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
+      var far = to.dist * 25, z0 = to.dist + 12, z1 = far + 1300;   // 도착 바로 앞까지 별(느려지는 동안에도 천천히 스쳐 감)
+      var n = Math.min(60000, Math.round(4.5 * (z1 - z0) * Q.qp)), r = rng(9090), c = new T.Color();   // 길이에 맞춘 밀도
+      var p = new Float32Array(n * 3), col = new Float32Array(n * 3), mag = new Float32Array(n);
+      var temps = ['#A9BEFF', '#D6E0FF', '#F4F5FA', '#FFEBD2', '#FFC995'];
+      for (var i = 0; i < n; i++) {
+        var a = r() * Math.PI * 2, rad = 6 + 240 * Math.sqrt(r());   // 카메라 길 둘레에 고르게(가까이 지나가는 별이 많게)
+        p[i * 3] = Math.cos(a) * rad; p[i * 3 + 1] = Math.sin(a) * rad; p[i * 3 + 2] = z0 + r() * (z1 - z0);
+        mag[i] = Math.pow(r(), 2.6);
+        var tp = r();
+        c.set(temps[tp < 0.12 ? 0 : tp < 0.45 ? 1 : tp < 0.85 ? 2 : tp < 0.96 ? 3 : 4]);
+        if (glow) c.convertSRGBToLinear();
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      var g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(p, 3));
+      g.setAttribute('aColor', new T.BufferAttribute(col, 3));
+      g.setAttribute('aMag', new T.BufferAttribute(mag, 1));
+      var fade = { value: 0 };
+      var pts = new T.Points(g, new T.ShaderMaterial({ vertexShader: IVS, fragmentShader: SFS, uniforms: { uPR: starUniforms.uPR, uFade: fade },
+        transparent: true, depthWrite: false, blending: glow ? T.AdditiveBlending : T.NormalBlending }));
+      pts.frustumCulled = false; pts.renderOrder = -9;
+      scene.add(pts);
+      camera.near = 2; camera.far = z1 + 200; camera.updateProjectionMatrix();   // 먼 거리 깊이 정밀도(코앞 별은 어차피 옅어짐)
+      intro = { pts: pts, fade: fade, dur: dur, t0: t, at: o.at, told: false, to: to,
+                from: { yaw: to.yaw - 0.35, pitch: to.pitch * 0.45, dist: far } };
+      introStep();
+    }
+    function introStep() {
+      var I = intro;
+      if (anim) { endIntro(); return; }   // 다른 움직임(분류 보기 등)이 시작되면 거기서 넘겨줌
+      if (I.at != null) I.t0 = t - I.at * I.dur;
+      var k = clamp((t - I.t0) / I.dur, 0, 1), s = easeInOut(clamp((k - 0.45) / 0.55, 0, 1));
+      cam.dist = I.to.dist + (I.from.dist - I.to.dist) * (1 - easeInOut(k));   // 천천히 출발 → 가운데서 가장 빠르게 → 살며시 도착
+      cam.yaw = I.from.yaw + (I.to.yaw - I.from.yaw) * s;
+      cam.pitch = I.from.pitch + (I.to.pitch - I.from.pitch) * s;
+      I.fade.value = clamp((t - I.t0) / 0.35, 0, 1);
+      if (starField) starField.position.z = cam.dist - I.to.dist;
+      if (!I.told && k >= 1 - 0.7 / I.dur) { I.told = true; if (opts.onIntroEnd) opts.onIntroEnd(); }   // 도착 0.7초 전부터 화면 글자를 띄움
+      if (k >= 1 && I.at == null) endIntro();
+    }
+    function endIntro() {
+      var I = intro;
+      intro = null;
+      scene.remove(I.pts); I.pts.geometry.dispose(); I.pts.material.dispose();
+      camera.near = 0.5; camera.far = 2000; camera.updateProjectionMatrix();
+      if (starField) starField.position.z = 0;
+      if (!I.told && opts.onIntroEnd) opts.onIntroEnd();
+    }
+
     /* 그리기 루프 */
     function frame(now) {
       if (disposed) return;
@@ -2139,7 +2205,7 @@
       lastT = now;
       var idle = t - lastInteract > 60;
       frameNo++;
-      var busy = anim || mixAnim || newcomer || fx.length || drag || zoomGoal != null;
+      var busy = intro || anim || mixAnim || newcomer || fx.length || drag || zoomGoal != null;
       var every = busy ? 1 : background ? (idle ? 4 : 2) : (idle ? 2 : 1);   // 배경 30fps(가만히 15), 지도 탭 60fps(가만히 30)
       if (every > 1 && frameNo % every) { skipped += dt; return; }
       dt = Math.min(0.4, dt + skipped); skipped = 0;
@@ -2158,11 +2224,12 @@
         cam.dist += (zoomGoal - cam.dist) * (1 - Math.exp(-dt * 7));
         if (Math.abs(zoomGoal - cam.dist) < 0.01) { cam.dist = zoomGoal; zoomGoal = null; }
       }
-      if (!anim && !drag && !focused && !reduced) {
+      if (!intro && !anim && !drag && !focused && !reduced) {
         var since = t - lastInteract;
         spinF = since < 5 ? 0 : clamp((since - 5) / 1.5, 0, 1);
         cam.yaw += dt * Math.PI * 2 / cfg.rev * easeInOut(spinF);
       }
+      if (intro) introStep();   // 끌기·휠보다 먼저: 날아오는 동안엔 카메라를 비행이 잡음
       if (!anim && anchor) cam.target.copy(anchorTarget(anchor, cam.yaw, cam.pitch));
       applyCamera();
 
@@ -2267,6 +2334,7 @@
         canvas.style.cursor = hi >= 0 || hc !== -1 ? 'pointer' : '';
       }
     }
+    if (opts.intro && !reduced && !opts.view && !opts.follow) startIntro(opts.intro);
     raf = requestAnimationFrame(frame);
 
     if (document.fonts && document.fonts.load) {
@@ -2517,7 +2585,8 @@
         M.subs.forEach(function (sb) { if (sb.ref != null) { ss[sb.ref] = sb.ang; if (sb.orb) os[sb.ref] = sb.orb.a; } });
         return { solar: isSolar, cats: cs, subs: ss, orbs: os, belt: M.belt ? (M.belt.a + M.belt.b) / 2 : null,
                  clock: { t: t, lastInteract: lastInteract, spinF: spinF, revF: revF, moonF: moonF },
-                 view: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, focused: focused },
+                 view: intro ? { yaw: intro.to.yaw, pitch: intro.to.pitch, dist: intro.to.dist, focused: false }   // 날아오는 중이면 도착할 자리
+                       : { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, focused: focused },
                  rot: { belt: belt ? belt.rotation.y : 0, sun: sunMesh ? sunMesh.rotation.y : 0, self: selfSpin } };
       },
       vanish: function (what, dest) {   // 지운 분류가 사그라드는 동안 기다렸다가 끝나면 알려 줌
@@ -2558,7 +2627,7 @@
       backToCat: backToCat,
       focusSubRef: function (ref) { for (var g = 0; g < M.subs.length; g++) if (M.subs[g].ref === ref) { focusSub(g, true); return true; } return false; },
       isFocused: function () { return focused; },
-      view: function () { return { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist }; },
+      view: function () { var v = intro ? intro.to : cam; return { yaw: v.yaw, pitch: v.pitch, dist: v.dist }; },
       selectRef: function (ref) { for (var k = 0; k < N; k++) if (M.items[k].ref === ref) { select(k); return true; } return false; },
       focusCategory: focusCat,
       reset: function () { select(null); reset(); },
