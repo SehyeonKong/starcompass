@@ -86,3 +86,15 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | 파일 글 꺼내기 | 따로 떨어진 프로세스(시간 600초·메모리 2GB), 압축 폭탄 검사, 매크로 실행 안 함 |
 | Claude 호출 | 도구 없음·빈 폴더·설정 안 읽음·API 키 뺌, 자료는 감싸서(닫는 표시 바꿔 넣기) |
 | 자동 허용 | 위험한 일 규칙 거절, 1시간 20건 넘으면 멈춤, 모든 변경은 이력·되돌리기 |
+
+## 프로젝트 현황 문서 (12/04)
+
+`tools/project_status.py` — Claude 메모리의 프로젝트 메모(`project_*.md`)를 Haiku가 '현황·다음 할 일'(2천5백 자 안쪽)로 줄여, 스타컴퍼스의 직접 쓴 문서 하나를 제자리에서 고침(고친 기록·되돌리기 그대로). 메모가 그대로면 건너뜀, 서버가 꺼져 있으면 조용히 건너뜀.
+
+```sh
+.venv/bin/python tools/project_status.py list                  # 프로젝트 ↔ 메모 ↔ 자료 번호
+.venv/bin/python tools/project_status.py sync 스타컴퍼스 --preview   # 미리보기(안 바꿈, 승인 뒤 같은 글 그대로 씀)
+.venv/bin/python tools/project_status.py sync 스타컴퍼스
+.venv/bin/python tools/project_status.py add 이름 project_x.md
+```
+설정·자료 번호: `~/.config/starcompass/project_status.json`. 언제 고칠지는 사용자가 정함(작업 마칠 때 Claude가 물어봄).
