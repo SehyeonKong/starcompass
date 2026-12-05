@@ -171,6 +171,7 @@ def test_map_list_groups_everything(tmp_path):
         html = c.get("/f/maplist").text
         assert "전체 목록" in html and ">2</span>개" in html
         assert html.index("음악") < html.index("합주 셋리스트 정리") and "fastapi 서버 배포 체크리스트" in html
+        assert "<details" in html and " open>" not in html and " open " not in html   # 처음엔 대분류·소분류 모두 접힘(12/05)
         assert 'id="list-btn"' in c.get("/").text
 
 

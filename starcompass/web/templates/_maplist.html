@@ -2,10 +2,10 @@
   <h2 class="sub-title">전체 목록</h2>
   <p class="facts"><span class="num">{{ total }}</span>개 · 대분류 › 소분류 › 자료</p>
   {% for c in groups %}
-  <details class="lc"{% if c.count %} open{% endif %}>
+  <details class="lc" data-k="c:{{ c.name }}">
     <summary><i class="dot c{{ loop.index0 }}" aria-hidden="true"></i><span class="lc-name">{{ c.name }}</span><span class="n num">{{ c.count }}</span></summary>
     {% for s in c.subs %}{% if s.docs %}
-    <details class="ls"{% if s.docs|length <= 6 %} open{% endif %}>
+    <details class="ls" data-k="s:{{ s.id }}">
       <summary><span class="ls-name">{{ s.name }}</span><span class="n num">{{ s.docs|length }}</span></summary>
       <div class="sub-list">
         {% for it in s.docs %}

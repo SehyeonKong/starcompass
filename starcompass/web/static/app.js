@@ -754,7 +754,14 @@
 
   /* ---------- 지도 옆 '목록으로 보기' (많아지면 지도만으로 찾기 어려우니) ---------- */
   function listOpen() { return !$('map-list').hidden; }
-  function loadList() { htmx.ajax('GET', '/f/maplist', { target: '#list-body', swap: 'innerHTML' }); }
+  // 처음 열 땐 대분류·소분류 모두 접힌 채로. 열어 둔 채 자료가 바뀌어 다시 그릴 땐 펼쳐 둔 칸은 그대로 둠
+  function loadList(keep) {
+    var openKs = keep ? [].map.call(document.querySelectorAll('#list-body details[open]'), function (d) { return d.dataset.k; }) : [];
+    var p = htmx.ajax('GET', '/f/maplist', { target: '#list-body', swap: 'innerHTML' });
+    if (openKs.length && p && p.then) p.then(function () {
+      [].forEach.call(document.querySelectorAll('#list-body details[data-k]'), function (d) { if (openKs.indexOf(d.dataset.k) >= 0) d.open = true; });
+    });
+  }
   function setList(open) {
     $('map-list').hidden = !open; body.classList.toggle('list-open', open);
     $('list-btn').setAttribute('aria-expanded', String(open));
@@ -762,7 +769,7 @@
   }
   $('list-btn').addEventListener('click', function () { setList(!listOpen()); });
   $('list-close').addEventListener('click', function () { setList(false); });
-  document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(loadList, 300); });
+  document.body.addEventListener('sc-changed', function () { if (listOpen()) setTimeout(function () { loadList(true); }, 300); });
 
   /* ---------- 빈 곳에서 굴려도 목록이 스크롤되게 ---------- */
   document.addEventListener('wheel', function (e) {
