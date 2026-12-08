@@ -89,8 +89,8 @@ def test_seed_and_graph(client):
 
 
 def test_graph_settings_validated(client):
-    assert client.post("/api/settings/graph", data={"shape": "stars"}).json()["shape"] == "stars"
-    assert client.post("/api/settings/graph", data={"shape": "cube"}).status_code == 400
+    assert client.post("/api/settings/graph", data={"quality": "saver"}).json()["quality"] == "saver"
+    assert client.post("/api/settings/graph", data={"quality": "cube"}).status_code == 400
 
 
 def test_text_size_setting(client):

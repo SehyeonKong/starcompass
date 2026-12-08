@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var body = document.body;
   var prefs = JSON.parse(body.dataset.prefs || '{}');
-  var view = { shape: prefs.shape || 'solar', look: 'rich' };   // 화려하게 고정(11/26 사용자)
+  var view = { look: 'rich' };   // 화려하게 고정(11/26 사용자). 모양은 태양계 하나(12/08 사용자: 별 모양 뺌)
   var QUALITY = { high: '높음', normal: '보통', saver: '절전' };
   var URL_RE = /^https?:\/\/\S+$/i;
   /* ---------- 움직임: 사라질 때도 천천히(.leaving 움직임이 끝나면 숨김, 12/02 사용자 요청) ---------- */
@@ -829,7 +829,7 @@
   }
   function variant() {
     var rich = view.look === 'rich';
-    return view.shape === 'stars' ? (rich ? 'starsGlow' : 'stars') : (rich ? 'solarGlow' : 'solar');
+    return rich ? 'solarGlow' : 'solar';
   }
   function mountGraph(keepView, extra) {
     if (introOn && !(extra && extra.intro)) introDone();   // 날아오는 중에 지도를 다시 그리면(새 자료 등) 비행은 거기서 끝
@@ -849,7 +849,6 @@
       if (oldCanvas) { oldCanvas.remove(); oldCanvas = null; }
     }
     if (old) setTimeout(retire, 2500);   // 혹시 첫 장면 알림이 안 와도
-    syncShape();
     if (!graphData) { retire(); return; }
     var n = 0; graphData.categories.forEach(function (c) { c.subs.forEach(function (s) { n += s.items.length; }); });
     if (!n) { retire(); return; }
@@ -923,17 +922,6 @@
     ed.addEventListener('click', function (e) { e.stopPropagation(); openCatPop(); });
     box.appendChild(ed);
   }
-  function syncShape() {
-    document.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.shape === view.shape)); });
-  }
-  function setView(patch) {
-    var fd = new FormData(); Object.keys(patch).forEach(function (k) { view[k] = patch[k]; fd.append(k, patch[k]); });
-    fetch('/api/settings/graph', { method: 'POST', body: fd }).catch(function () {});
-    mountGraph(true);
-  }
-  document.querySelectorAll('[data-shape]').forEach(function (b) {
-    b.addEventListener('click', function () { if (view.shape !== b.dataset.shape) setView({ shape: b.dataset.shape }); });
-  });
 
   // ⚙ 글씨: 누르면 바로 바뀌고 저장(보통·크게·아주 크게)
   document.querySelectorAll('#gear-pop [data-text]').forEach(function (b) {
@@ -969,7 +957,6 @@
   /* ---------- 시작 ---------- */
   function start() {
     if (!window.THREE || !window.StarcompassScene || !window.htmx) { setTimeout(start, 50); return; }
-    syncShape();
     var h = location.hash.replace('#', ''), m = h.match(/^item=(\d+)/);
     show(TABS.indexOf(h) >= 0 ? h : HOME, { keepHash: true });
     introOn = introWanted();

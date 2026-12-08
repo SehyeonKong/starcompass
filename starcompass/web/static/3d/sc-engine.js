@@ -1,7 +1,7 @@
 /* 스타컴퍼스 3D 구조 시안 엔진 (three.js r147, 빌드 없음)
    variant: orbit(A 궤도) | strata(B 지층) | sphere(C 천구)
             glowOrbit(D 빛나는 궤도) | nebula(E 성운) | galaxy(F 은하)
-            stars·starsGlow(A-1 별) | solar·solarGlow(A-2 궤도 맞춤)
+            solar·solarGlow(A-2 궤도 맞춤 = 앱의 지도. A-1 별 모양은 12/08 사용자 결정으로 뺌)
    빛 번짐: 13탭 내려받기 + 텐트 올리기 (UnrealBloomPass는 번짐을 1σ에서 잘라 네모 상자가 생겨서 안 씀)
    window.StarcompassScene.mount(canvas, stage, opts) -> controller */
 (function () {
@@ -28,8 +28,6 @@
     glowOrbit: { layout: 'orbit', look: 'glow', dist: 142, pitch: 0.3, yaw: 0.4, minDist: 30, maxDist: 260, focusDist: 40, tilt: 0 },
     nebula: { layout: 'nebula', look: 'glow', dist: 150, pitch: 0.24, yaw: 0.3, minDist: 30, maxDist: 280, focusDist: 44, tilt: 0 },
     galaxy: { layout: 'galaxy', look: 'glow', dist: 150, pitch: 0.62, yaw: 0, minDist: 30, maxDist: 300, focusDist: 46, tilt: 0 },
-    stars: { layout: 'stars', look: 'calm', dist: 140, pitch: 0.3, yaw: 0.4, minDist: 22, maxDist: 260, focusDist: 34, tilt: 0 },
-    starsGlow: { layout: 'stars', look: 'glow', dist: 140, pitch: 0.3, yaw: 0.4, minDist: 22, maxDist: 260, focusDist: 34, tilt: 0 },
     solar: { layout: 'solar', look: 'calm', dist: 190, pitch: 0.36, yaw: 0.5, minDist: 16, maxDist: 360, focusDist: 26, tilt: 0 },
     solarGlow: { layout: 'solar', look: 'glow', dist: 190, pitch: 0.36, yaw: 0.5, minDist: 16, maxDist: 360, focusDist: 26, tilt: 0 }
   };
@@ -228,38 +226,6 @@
       it.posA = onArm(it.cat, s.r + gauss(r) * 2.8, gauss(r) * 1.3, gauss(r) * 0.45);
       it.posB = onArm(it.cat, r0 + 3 + (R1 - r0 - 4) * it.recency, gauss(r) * 1.1, gauss(r) * 0.4);
     });
-  }
-
-  /* A-1 별: 대분류 = 큰 별, 소분류 = 곁의 작은 별, 자료 = 그 둘레 별 무리. 모두 제자리 (궤도 없음) */
-  function layoutStars(M) {
-    var r = rng(23), n = M.cats.length, R = 44;
-    M.cats.forEach(function (c, i) {
-      var y = 1 - (i + 0.5) / n * 2, rad = Math.sqrt(1 - y * y), th = i * 2.39996323 + 0.6;
-      var u = new T.Vector3(Math.cos(th) * rad, y * 0.62, Math.sin(th) * rad).normalize();
-      c.center = u.clone().multiplyScalar(R * (0.92 + 0.16 * r())); c.dir = u;
-      var ns = c.subs.length, spin = new T.Quaternion().setFromEuler(new T.Euler(r() * 6.28, r() * 6.28, 0));
-      c.subs.forEach(function (s, j) {
-        var d;
-        if (ns === 1) d = u.clone();
-        else {
-          var yy = 1 - (j + 0.5) / ns * 2, rr = Math.sqrt(1 - yy * yy), tt = j * 2.39996323;
-          d = new T.Vector3(Math.cos(tt) * rr, yy * 0.7, Math.sin(tt) * rr).applyQuaternion(spin).normalize();
-          if (d.dot(u) < -0.5) d.addScaledVector(u, 0.9).normalize();   // 가운데 쪽으로 파고들지 않게
-        }
-        s.center = c.center.clone().addScaledVector(d, (ns === 1 ? 5.2 : 7.6 + 2.4 * (j % 2)) + 1.2 * r());
-        s.radius = 1.2 + 0.7 * Math.cbrt(s.items.length);
-        s.orb = null;
-      });
-    });
-    M.items.forEach(function (it) { starsPlace(M, it, it.ref != null ? rng(hstr('i' + it.ref)) : r); });
-  }
-  function starsPlace(M, it, r) {   // 자료 하나 자리(자기 번호로 정해서 다른 자료가 늘어도 안 움직임)
-    var s = M.subs[it.sub];
-    var off = new T.Vector3(gauss(r), gauss(r), gauss(r)).multiplyScalar(s.radius * 0.48);
-    if (off.length() > s.radius * 1.25) off.setLength(s.radius * (0.85 + 0.4 * r()));
-    it.posA = s.center.clone().add(off);
-    var dir = it.posA.clone().normalize();
-    it.posB = dir.multiplyScalar(14 + 50 * it.recency).add(ball(r, 1.2));
   }
 
   /* A-2 궤도 맞춤: 가운데 별 둘레를 행성(대분류)이 한 평면에서 각자 다른 반지름으로 돎.
@@ -1070,7 +1036,7 @@
       return makeLabel(text, o);
     }
     var glow = V.look === 'glow', layout = V.layout, isOrbit = layout === 'orbit', isSolar = layout === 'solar';
-    var tuned = isSolar || layout === 'stars';   // 최종 두 모양: 자료 점 크기 상한·은하수·가까운 이름만
+    var tuned = isSolar;   // 앱의 지도(태양계): 자료 점 크기 상한·은하수·가까운 이름만
     var hasStars = layout !== 'strata' && layout !== 'sphere';
     var Q = QUALITY[opts.quality] || (glow ? QUALITY['보통'] : QUALITY['높음']);
     var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -1125,7 +1091,6 @@
     if (layout === 'strata') layoutStrata(M);
     else if (layout === 'sphere') layoutSphere(M);
     else if (layout === 'galaxy') layoutGalaxy(M);
-    else if (layout === 'stars') layoutStars(M);
     else if (layout === 'solar') { layoutSolar(M); V.dist = Math.max(110, solarFitDist((M.geo.Rmax + M.geo.extent) / 2, V.pitch)); V.maxDist = V.dist * 1.8; }
     else if (layout === 'nebula') layoutOrbit(M, 50, 7.5);
     else layoutOrbit(M, 46, 11.5);
@@ -1168,7 +1133,7 @@
       M.items.forEach(function (it, i) {
         c.set(catTint(it.cat));
         if (glow) { c.convertSRGBToLinear(); c.lerp(WHITE, tuned ? 0.1 + it.whiten * 0.7 : 0.3 + it.whiten * 1.6); }
-        else if (isOrbit || isSolar || layout === 'stars') c.lerp(WHITE, it.whiten);
+        else if (isOrbit || isSolar) c.lerp(WHITE, it.whiten);
         if (it.synthetic) c.lerp(DIM, 0.35);
         aColor[i * 3] = c.r; aColor[i * 3 + 1] = c.g; aColor[i * 3 + 2] = c.b;
       });
@@ -1191,7 +1156,6 @@
     else if (layout === 'sphere') buildSphereDecor();
     else if (layout === 'nebula') buildNebulaDecor();
     else if (layout === 'galaxy') buildGalaxyDecor();
-    else if (layout === 'stars') buildStarsDecor();
     else if (layout === 'solar') buildSolarDecor();
     else buildOrbitDecor();
 
@@ -1216,13 +1180,6 @@
       m.renderOrder = 4;
       return m;
     }
-    function gapSeg(arr, a, b, ga, gb) {
-      var d = b.clone().sub(a), L = d.length();
-      if (L <= ga + gb) return;
-      d.divideScalar(L);
-      var p = a.clone().addScaledVector(d, ga), q = b.clone().addScaledVector(d, -gb);
-      arr.push(p.x, p.y, p.z, q.x, q.y, q.z);
-    }
     function makePlanet(body, col, i, bands) {
       var pm = new T.ShaderMaterial({ vertexShader: PVS, fragmentShader: PFS, uniforms: {
         uColor: { value: col }, uLight: planetLight, uNoise: { value: getNoise() }, uSeed: { value: i * 0.137 },
@@ -1234,38 +1191,6 @@
           uniforms: { uColor: { value: col.clone().multiplyScalar(1.3) }, uLight: planetLight } })));
       }
       return planet;
-    }
-
-    /* A-1 별: 큰 별(대분류) — 작은 별(소분류)을 별자리 선으로 잇고, 둘레 별 무리가 자료 */
-    function buildStarsDecor() {
-      if (glow) addSun(1.6, false); else addCenter(1.15);
-      uniforms.uItemGain.value = glow ? 0.45 : 1; uniforms.uItemSize.value = 0.7;
-      var bearing = [], cons = [], WHITE_S = new T.Color(1, 1, 1);
-      M.cats.forEach(function (c, i) {
-        var col = glow ? lin(COSMIC[hue(i) % COSMIC.length]) : new T.Color(catTint(i));
-        var coreR = 0.5 + 0.16 * Math.log10(c.items.length + 1);
-        var st = breathe(starSprite(col, coreR, 5, glow ? 2.4 : 1.0, glow ? 0.5 : 1.0), 'scale', 1);
-        st.position.copy(c.center); st.userData.cat = i; c.sprite = st;
-        decor.add(st); billboards.push(st); breathers.push(st);
-        gapSeg(bearing, new T.Vector3(), c.center, 5.2, coreR * 3);
-        c.subs.forEach(function (s) {
-          var sc = col.clone().lerp(WHITE_S, 0.3);
-          var ss = starSprite(sc, 0.3, 4.5, glow ? 1.7 : 0.9, glow ? 0.3 : 0.75);
-          ss.position.copy(s.center); decor.add(ss); billboards.push(ss); s.sprite = ss;
-          var sh = new T.Mesh(new T.SphereGeometry(1.6, 10, 8), new T.MeshBasicMaterial());
-          sh.visible = false; sh.position.copy(s.center); sh.userData.sub = s.gid; decor.add(sh); subTargets.push(sh);
-          gapSeg(cons, c.center, s.center, coreR * 2.6, 1.0);
-        });
-        var lb = mkLabel(c.name, { h: 2.6, weight: 600, layer: LBL });
-        lb.position.copy(c.center).add(new T.Vector3(0, coreR * 3 + 1.8, 0)); lb.userData.cat = i;
-        decor.add(lb); catLabels.push(lb); catTargets.push(lb);
-        pickSphere(c, i, 5.5);
-        subLabelsFor(c);
-      });
-      decor.add(segs(bearing, lineMat(glow ? 0.05 : 0.06)));
-      decor.add(segs(cons, lineMat(glow ? 0.15 : 0.2)));
-      memberMat.opacity = memberBase = 0;
-      placeSubDecor();
     }
 
     /* A-2 궤도 맞춤: 한 평면의 동심원 궤도 + 행성마다 기울어진 적도면의 위성 궤도 */
@@ -1812,8 +1737,7 @@
       var yaw = Math.atan2(-p.x, p.z);
       var pitch = V.pitch;
       if (isSolar) { yaw += 1.0; pitch = V.pitch + 0.14; }
-      if (layout === 'stars') yaw += 0.55;   // 가운데 별이 바로 뒤에 겹치지 않게
-      if (layout === 'orbit' || layout === 'nebula' || layout === 'stars') {
+      if (layout === 'orbit' || layout === 'nebula') {
         var z1 = Math.sqrt(p.x * p.x + p.z * p.z);
         pitch = clamp(Math.atan2(p.y, z1), -1.3, 1.3);
       }
@@ -2528,7 +2452,7 @@
        제목만 고침. 지도를 통째로 새로 만들면 0.5초쯤 화면이 멈춰서 회전이 끊겼음.
        분류가 생기거나 없어짐·자료를 옮기거나 지움·여유 자리 부족이면 false → 부르는 쪽이 이어서 다시 그림. */
     function absorb(data) {
-      if (!data || !data.categories || M.real !== M.items.length || !(isSolar || layout === 'stars')) return false;
+      if (!data || !data.categories || M.real !== M.items.length || !isSolar) return false;
       var D = buildModel(data, opts.density);
       if (D.items.length !== D.real || D.cats.length !== M.cats.length) return false;
       for (var ci = 0; ci < D.cats.length; ci++) {
@@ -2553,7 +2477,7 @@
           recency: clamp(1 - src.days / M.maxDays, 0, 1), dateStr: src.dateStr, phase: src.phase, mag: src.mag, whiten: src.whiten, related: [] };
         M.items.push(it); M.subs[it.sub].items.push(i); M.cats[it.cat].items.push(i); M.real++;
         var ri = rng(hstr('i' + it.ref));
-        if (isSolar) solarItem(M, it, ri); else starsPlace(M, it, ri);
+        solarItem(M, it, ri);
         aVis[i] = typeOn[it.type] ? 1 : 0; aSize[i] = TYPE_SIZE[it.type]; aType[i] = it.type; aPhase[i] = it.phase; aMag[i] = it.mag;
         aHL[i] = 0; flash[i] = 0;
         N++;

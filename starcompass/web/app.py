@@ -56,7 +56,7 @@ from ..store import Store
 log = logging.getLogger("starcompass")
 HERE = os.path.dirname(os.path.abspath(__file__))
 TYPE_LABEL = {"web": "웹 자료", "doc": "문서", "memo": "메모", "photo": "사진", "song": "곡 카드"}
-GRAPH_DEFAULTS = {"shape": "solar", "look": "rich", "quality": "normal"}
+GRAPH_DEFAULTS = {"look": "rich", "quality": "normal"}   # 지도 모양은 태양계 하나(12/08 사용자: 별 모양 뺌, 남은 graph_shape 설정은 안 읽음)
 TEXT_SIZES = ("m", "l", "xl")   # 글씨: 보통 · 크게(처음 값) · 아주 크게
 # 이 이름으로 들어온 요청만 받음(DNS 리바인딩 막기). 폰에서 tailscale serve 등으로 열면 STARCOMPASS_ALLOWED_HOSTS에 그 이름을 더함
 DEFAULT_HOSTS = ("127.0.0.1", "localhost")
@@ -1539,9 +1539,9 @@ def create_app(data_dir: str, fetcher=None, enricher=None, clock=None, backgroun
         return graph.export()
 
     @app.post("/api/settings/graph")
-    def graph_settings(shape: str = Form(None), look: str = Form(None), quality: str = Form(None)):
-        allowed = {"shape": {"stars", "solar"}, "look": {"rich", "calm"}, "quality": {"high", "normal", "saver"}}
-        for k, v in (("shape", shape), ("look", look), ("quality", quality)):
+    def graph_settings(look: str = Form(None), quality: str = Form(None)):
+        allowed = {"look": {"rich", "calm"}, "quality": {"high", "normal", "saver"}}
+        for k, v in (("look", look), ("quality", quality)):
             if v is not None:
                 if v not in allowed[k]:
                     raise HTTPException(400, f"{k} 값이 틀려요")
