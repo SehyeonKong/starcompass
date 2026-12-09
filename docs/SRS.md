@@ -1000,7 +1000,7 @@ Claude 구독에는 임베딩(글을 뜻 좌표로 바꾸는 기능)이 없다. 
 
 ### 구현 메모 (2026-12-02, 폰 웹앱 — v0.3을 앞당김, 사용자 요청)
 - 아이폰 '홈 화면에 추가': `manifest.webmanifest`(standalone), apple-touch-icon(180·192·512), `viewport-fit=cover`·노치 피하기, 폰 폭(≤560px) 화면(탭 둘째 줄 한 줄, 서랍 화면 전체).
-- 길: Tailscale(맥북·아이폰 같은 계정) + `tailscale serve --bg 8765` → `https://macbookpro.tailafd876.ts.net`(사설망 전용 HTTPS, 맥이 깨어 있을 때만). 서버는 그 이름을 `STARCOMPASS_ALLOWED_HOSTS`로 받음(`service install --allow-host`).
+- 길: Tailscale(맥북·아이폰 같은 계정) + `tailscale serve --bg 8765` → `https://<맥 이름>.<tailnet>.ts.net`(사설망 전용 HTTPS, 맥이 깨어 있을 때만). 서버는 그 이름을 `STARCOMPASS_ALLOWED_HOSTS`로 받음(`service install --allow-host`).
 - 폰 모드: 맥 밖 이름(127.0.0.1·localhost가 아님)으로 온 요청은 폰 폭 화면 + 지도 탭·'지도에서 보기'·'목록으로 보기' 숨김(탭 넷). 처음엔 보기·검색·저장만 허용했으나 **사용자 결정(12/02)으로 맥과 똑같이 전부 가능**(PRD D15 갱신). 막힌 요청(403 등)은 알림으로 이유를 보여 줌. **SRS의 폰용 포트 8767·접속 토큰 대신**, 지금은 같은 포트 + Tailscale 사설망(내 기기만)으로 간단히. 토큰 로그인은 v0.3에.
 - 처음 접속은 인증서 받느라 약 30초, 그다음 0.07초(12/02).
 

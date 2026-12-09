@@ -3,6 +3,10 @@
 던져 넣기만 하면 AI가 요약·분류·정리하고, 말로 물어보면 원문과 함께 찾아주는 1인용 자료 보관함.
 내 컴퓨터에서 실행하고, AI는 Claude 구독(Claude Code `claude -p`)으로만 쓴다.
 
+> 2026-2학기 「생성형 AI와 서비스 개발」 기말 프로젝트 · FastAPI + Jinja + HTMX + three.js, SQLite FTS5 · 시험 451개(pytest)
+
+![3D 태양계 지도 — 대분류는 행성, 소분류는 위성, 자료 하나는 작은 빛](docs/screenshots/map.jpg)
+
 - 기획: [docs/PRD.md](docs/PRD.md) — v0.1 실제 모습은 §0
 - 요구사항: [docs/SRS.md](docs/SRS.md) — v0.1 구현 상태는 §7.0
 - 구현 계획: [docs/PLAN.md](docs/PLAN.md) (v0.1 = M0~M5, D01~D44)
